@@ -220,12 +220,27 @@ html.lenis body {
 
 /* Hero headline: huge condensed type */
 .ln-hero-title {
-  font-size: clamp(3.2rem, 11.5vw, 10.5rem);
-  line-height: 0.88;
+  font-size: clamp(3rem, 8.4vw, 8.6rem);
+  line-height: 0.9;
 }
 .ln-root[dir='rtl'] .ln-hero-title {
-  font-size: clamp(2.4rem, 8vw, 6.6rem);
-  line-height: 1.25;
+  font-size: clamp(2.1rem, 4.4vw, 4.4rem);
+  line-height: 1.22;
+}
+@media (max-width: 767px) {
+  .ln-hero-title {
+    font-size: clamp(2.7rem, 12.5vw, 4rem);
+  }
+  .ln-root[dir='rtl'] .ln-hero-title {
+    font-size: clamp(2rem, 9vw, 3rem);
+  }
+}
+/* The section right after the hero slides up over its last 30vh: no black gap */
+.ln-hero + .ln-after-hero {
+  margin-top: -30vh;
+  padding-top: calc(14vh + 1.5rem);
+  background: linear-gradient(180deg, rgba(10, 17, 34, 0) 0, #0a1122 18vh);
+  z-index: 5;
 }
 
 /* Eyebrow: gold line that draws in, then the label */
@@ -359,9 +374,9 @@ html.lenis body {
   position: fixed;
   top: 0;
   bottom: 0;
-  inset-inline-start: 14px;
+  inset-inline-end: 12px;
   width: 1px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.1);
   z-index: 40;
   pointer-events: none;
 }
@@ -376,6 +391,31 @@ html.lenis body {
   .ln-page-line {
     display: none;
   }
+}
+
+/* How it works: small brand tile per step */
+.ln-step-mark {
+  position: relative;
+  display: inline-flex;
+  width: 72px;
+  height: 72px;
+  align-items: center;
+  justify-content: center;
+  color: var(--ln-gold-2);
+  border: 1px solid rgba(212, 175, 55, 0.55);
+  background: radial-gradient(circle at 30% 25%, rgba(154, 32, 26, 0.55), rgba(10, 17, 34, 0.95) 70%);
+  box-shadow: 0 18px 40px -18px rgba(154, 32, 26, 0.8), inset 0 0 0 4px rgba(5, 7, 13, 0.6);
+}
+.ln-step-mark-n {
+  position: absolute;
+  top: -9px;
+  inset-inline-end: -9px;
+  padding: 1px 5px;
+  font-family: 'Oswald', 'Arial Narrow', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1b1405;
+  background: var(--ln-gold);
 }
 
 /* Scroll cue: a gold drop sliding down a thin line */
@@ -524,12 +564,33 @@ html.lenis body {
 
 /* CTA: red field with a slow light sweep */
 .ln-cta {
-  background: linear-gradient(135deg, #9a201a 0%, #711612 45%, #2a0807 100%);
+  background: linear-gradient(135deg, #7a1712 0%, #5a110d 45%, #3b0907 100%);
 }
+/* slow living gradient under the CTA */
+.ln-cta-glow {
+  background: radial-gradient(60% 80% at 20% 30%, rgba(154, 32, 26, 0.55), transparent 70%),
+    radial-gradient(50% 70% at 85% 70%, rgba(212, 175, 55, 0.12), transparent 70%);
+  background-size: 160% 160%;
+  animation: ln-glow-drift 14s ease-in-out infinite alternate;
+}
+@keyframes ln-glow-drift {
+  from { background-position: 0% 0%, 100% 100%; }
+  to { background-position: 100% 60%, 0% 30%; }
+}
+/* one sharp light sweep */
 .ln-sweep {
-  background: linear-gradient(105deg, transparent 35%, rgba(255, 230, 170, 0.22) 48%, rgba(255, 255, 255, 0.05) 52%, transparent 62%);
-  background-size: 250% 100%;
-  animation: ln-sweep 6.5s ease-in-out infinite;
+  background: linear-gradient(105deg, transparent 44%, rgba(255, 240, 210, 0.12) 49.5%, rgba(255, 240, 210, 0.12) 50.5%, transparent 56%);
+  background-size: 260% 100%;
+  animation: ln-sweep 7s cubic-bezier(0.7, 0, 0.3, 1) infinite;
+}
+/* fine film grain */
+.ln-grain {
+  opacity: 0.18;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+.ln-logo-ring {
+  pointer-events: none;
 }
 @keyframes ln-sweep {
   0% { background-position: 130% 0; }
@@ -604,6 +665,7 @@ html.lenis body {
   .ln-dot-pulse,
   .ln-route-line,
   .ln-sweep,
+  .ln-cta-glow,
   .ln-shimmer,
   .ln-orb::before,
   .ln-logo-halo,

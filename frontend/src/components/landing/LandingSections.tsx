@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ArrowUpRight, MessageCircle, Phone, Plane } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, DoorOpen, Link as LinkIcon, MessageCircle, Phone, Plane, Receipt } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import type { LandingContent } from './useLandingContent';
 import { ClipReveal, CountUp, Eyebrow, Magnetic, Object3D, RevealHeading, objectAvailable, useObjectAvailable, type ObjectName } from './kit';
@@ -220,14 +221,25 @@ export function StoreMarquee({ data }: { data: LandingContent }) {
 // ── 4. Stats: real CMS numbers, counted up, on parallax layers ───────────────────────
 export function StatsSection({ data }: { data: LandingContent }) {
   const { t } = useLanguage();
+  const reduced = useReducedMotion();
+  const list = useRef<HTMLDListElement>(null);
+  const fill = useRef<HTMLSpanElement>(null);
+  // the connected-dots line draws down the rows as they scroll past
+  useScrollProgress(
+    list,
+    (p) => {
+      if (fill.current) fill.current.style.transform = `scaleY(${p})`;
+    },
+    { start: 'top 75%', end: 'bottom 55%', enabled: !reduced, deps: [data.stats.length] }
+  );
   if (data.stats.length === 0) return null;
   return (
-    <section data-parallax-root data-bg="#0a1122" className="relative overflow-hidden py-24 sm:py-36">
-      {/* background layers at different speeds */}
+    <section data-parallax-root data-bg="#0a1122" className="ln-after-hero relative overflow-hidden pb-24 pt-20 sm:pb-32 sm:pt-28">
+      {/* background layers at different speeds (the rows themselves never move) */}
       <div className="pointer-events-none absolute inset-0" aria-hidden>
         <div data-speed="-30" className="ln-grid-bg absolute inset-[-20%_0] opacity-50 [mask-image:radial-gradient(ellipse_at_center,black,transparent_70%)]" />
-        <div data-speed="20" className="absolute -end-40 top-0 h-[560px] w-[560px] rounded-full bg-[#711612]/35 blur-[140px]" />
-        <div data-speed="-15" className="ln-display ln-outline-text ln-outline-faint absolute -start-[5%] top-[8%] whitespace-nowrap text-[22vw] leading-none" dir="ltr">
+        <div data-speed="20" className="absolute -end-40 top-1/4 h-[560px] w-[560px] rounded-full bg-[#711612]/35 blur-[140px]" />
+        <div data-speed="-15" className="ln-display ln-outline-text ln-outline-faint absolute -start-[5%] top-[28%] whitespace-nowrap text-[22vw] leading-none" dir="ltr">
           ORDER CENTER
         </div>
       </div>
@@ -235,18 +247,30 @@ export function StatsSection({ data }: { data: LandingContent }) {
         <div className="grid gap-10 lg:grid-cols-12">
           <div className="lg:col-span-4">
             <Eyebrow>{t('landing.stats.label')}</Eyebrow>
-            <RevealHeading lines={[t('landing.stats.title')]} className="mt-5 text-[clamp(2.2rem,5vw,4.2rem)] rtl:text-[clamp(1.8rem,3.8vw,3rem)] text-white" />
+            <RevealHeading lines={[t('landing.stats.title')]} className="ln-balance mt-5 text-[clamp(2.2rem,5vw,4.2rem)] rtl:text-[clamp(1.8rem,3.8vw,3rem)] text-white" />
           </div>
-          <dl className="lg:col-span-8">
+          <dl ref={list} className="relative ps-9 sm:ps-12 lg:col-span-8">
+            <span className="absolute bottom-10 start-[7px] top-10 w-px bg-white/10" aria-hidden />
+            <span ref={fill} className="ln-progress-bar-v absolute bottom-10 start-[6px] top-10 w-[3px]" style={{ transform: reduced ? 'none' : 'scaleY(0)' }} aria-hidden />
             {data.stats.map((s, i) => (
-              <ClipReveal key={s.id} delay={i * 90} className={`border-t border-white/15 py-6 sm:py-8 ${i % 2 ? 'md:ps-[22%]' : ''}`}>
-                <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2" data-speed={i % 2 ? '8' : '-6'}>
-                  <dd className="ln-display ln-big-num text-[clamp(3.8rem,11vw,9.5rem)] leading-[0.85] text-white">
-                    <CountUp value={s.value} />
-                  </dd>
-                  <dt className="pb-2 text-sm font-semibold uppercase tracking-[0.2em] text-[#f0d27a] rtl:tracking-normal sm:text-base">{s.label}</dt>
-                </div>
-              </ClipReveal>
+              <div key={s.id} className="relative border-t border-white/15 py-7 first:border-t-0 sm:py-9">
+                <span className="absolute -start-9 top-1/2 h-[15px] w-[15px] -translate-y-1/2 rotate-45 border border-[#d4af37] bg-[#0a1122] sm:-start-12" aria-hidden>
+                  <span className="absolute inset-[3px] bg-[#d4af37]" />
+                </span>
+                <ClipReveal delay={i * 90}>
+                  <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+                    <dd className="ln-display ln-big-num order-1 text-[clamp(3.6rem,10vw,9rem)] text-white">
+                      <CountUp value={s.value} />
+                    </dd>
+                    <dt className="order-2 flex items-baseline gap-3 pb-2 text-base font-semibold text-white/80 sm:text-lg">
+                      <span className="ln-display text-sm text-[#d4af37]">
+                        <bdi dir="ltr">{pad(i + 1)}</bdi>
+                      </span>
+                      {s.label}
+                    </dt>
+                  </div>
+                </ClipReveal>
+              </div>
             ))}
           </dl>
         </div>
@@ -410,7 +434,24 @@ export function ServicesStory() {
 }
 
 // ── 6. How it works: pinned horizontal scroll ────────────────────────────────────────
-const STEPS = ['landing.how.1', 'landing.how.2', 'landing.how.3', 'landing.how.4'];
+const STEPS: { key: string; icon: LucideIcon }[] = [
+  { key: 'landing.how.1', icon: LinkIcon },
+  { key: 'landing.how.2', icon: Receipt },
+  { key: 'landing.how.3', icon: Plane },
+  { key: 'landing.how.4', icon: DoorOpen },
+];
+
+/** Small brand mark per step: a gold-framed square tile with a red glow and the icon. */
+function StepMark({ icon: Icon, n }: { icon: LucideIcon; n: number }) {
+  return (
+    <span className="ln-step-mark" aria-hidden>
+      <Icon className="ln-flip h-7 w-7" strokeWidth={1.6} />
+      <span className="ln-step-mark-n">
+        <bdi dir="ltr">{pad(n)}</bdi>
+      </span>
+    </span>
+  );
+}
 
 export function HowItWorks() {
   const { t, direction } = useLanguage();
@@ -419,14 +460,25 @@ export function HowItWorks() {
   const horizontal = !reduced && !compact;
   const section = useRef<HTMLElement>(null);
   const track = useRef<HTMLDivElement>(null);
+  const last = useRef<HTMLElement>(null);
   const fill = useRef<HTMLDivElement>(null);
   const [distance, setDistance] = useState(0);
   const rtl = direction === 'rtl';
 
+  // The track stops when the last step sits in the middle of the screen
   useLayoutEffect(() => {
     const el = track.current;
     if (!el || !horizontal) return;
-    const measure = () => setDistance(Math.max(0, el.scrollWidth - window.innerWidth));
+    const measure = () => {
+      const a = last.current;
+      if (!a) return;
+      // measured against the track itself, so the current translate does not matter
+      const tr = el.getBoundingClientRect();
+      const ar = a.getBoundingClientRect();
+      const center = ar.left - tr.left + ar.width / 2;
+      const fromStart = rtl ? tr.width - center : center;
+      setDistance(Math.max(0, Math.round(fromStart - window.innerWidth / 2)));
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -435,7 +487,7 @@ export function HowItWorks() {
       ro.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [horizontal, direction]);
+  }, [horizontal, rtl]);
   useRefreshOn([distance]);
 
   useScrollProgress(
@@ -452,17 +504,20 @@ export function HowItWorks() {
       <section ref={section} id="how" data-bg="#1d1520" className="relative scroll-mt-24 py-24">
         <div className="mx-auto max-w-[1400px] px-5 sm:px-8">
           <Eyebrow>{t('landing.how.label')}</Eyebrow>
-          <RevealHeading lines={[t('landing.how.title')]} className="mt-5 text-[clamp(2.4rem,9vw,4rem)] rtl:text-[clamp(1.9rem,7vw,3rem)] text-white" />
+          <RevealHeading lines={[t('landing.how.title')]} className="ln-balance mt-5 text-[clamp(2rem,8vw,3rem)] rtl:text-[clamp(1.7rem,6.5vw,2.5rem)] text-white" />
           <ol className="relative mt-12 grid gap-12 ps-8">
             <span className="absolute inset-y-0 start-0 w-px bg-white/10" aria-hidden />
             <span ref={fill} className="ln-progress-bar-v absolute inset-y-0 start-0 w-[2px]" style={{ transform: reduced ? 'none' : 'scaleY(0)' }} aria-hidden />
-            {STEPS.map((k, i) => (
-              <li key={k}>
-                <span className="ln-display ln-stage-num block text-[6.5rem] leading-none">
-                  <bdi dir="ltr">{pad(i + 1)}</bdi>
-                </span>
-                <h3 className="ln-display mt-2 text-3xl text-white">{t(k)}</h3>
-                <p className="mt-2 text-white/65">{t(`${k}.desc`)}</p>
+            {STEPS.map((s, i) => (
+              <li key={s.key} className="grid grid-cols-[auto_1fr] items-start gap-5">
+                <StepMark icon={s.icon} n={i + 1} />
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.3em] text-[#d4af37] rtl:tracking-normal">
+                    {t('landing.how.step')} <bdi dir="ltr">{i + 1}</bdi>
+                  </p>
+                  <h3 className="ln-display ln-balance mt-2 text-3xl text-white">{t(s.key)}</h3>
+                  <p className="mt-2 text-white/65">{t(`${s.key}.desc`)}</p>
+                </div>
               </li>
             ))}
           </ol>
@@ -473,26 +528,26 @@ export function HowItWorks() {
 
   return (
     <section ref={section} id="how" data-bg="#1d1520" className="relative scroll-mt-24" style={{ height: `calc(100svh + ${distance}px)` }}>
-      <div className="sticky top-0 h-[100svh] overflow-hidden">
-        <div ref={track} className="flex h-full w-max items-center will-change-transform">
-          <div className="flex h-full w-[min(44vw,620px)] shrink-0 flex-col justify-center ps-12 pe-16">
+      <div className="sticky top-0 flex h-[100svh] items-center overflow-hidden">
+        <div ref={track} className="flex w-max items-center will-change-transform" style={{ paddingInlineStart: 'max(24px, 5vw)' }}>
+          <div className="flex w-[min(40vw,560px)] shrink-0 flex-col justify-center pe-16 pt-[6vh]">
             <Eyebrow>{t('landing.how.label')}</Eyebrow>
-            <RevealHeading lines={[t('landing.how.title')]} className="mt-6 text-[clamp(3rem,6vw,6rem)] rtl:text-[clamp(2.2rem,4vw,4rem)] text-white" />
+            <RevealHeading lines={[t('landing.how.title')]} className="ln-balance mt-6 text-[clamp(3rem,5.6vw,5.8rem)] rtl:text-[clamp(2.2rem,4vw,4rem)] text-white" />
           </div>
-          <div className="relative flex h-full items-center">
-            <div className="absolute inset-x-0 top-[22%] h-px bg-white/10" aria-hidden />
-            <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-[22%] h-[2px]" style={{ transform: 'scaleX(0)' }} aria-hidden />
-            {STEPS.map((k, i) => (
-              <article key={k} className="relative flex h-full w-[min(62vw,760px)] shrink-0 flex-col justify-center pe-[8vw]">
-                <span className="absolute start-0 top-[22%] h-3 w-3 -translate-y-1/2 rotate-45 bg-[#d4af37]" aria-hidden />
-                <span className="ln-display ln-stage-num block text-[clamp(9rem,19vw,17rem)] leading-[0.8]" aria-hidden>
+          <div className="relative flex pt-[6vh]">
+            <div className="absolute inset-x-0 top-[calc(6vh+36px)] h-px bg-white/10" aria-hidden />
+            <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-[calc(6vh+35px)] h-[2px]" style={{ transform: 'scaleX(0)' }} aria-hidden />
+            {STEPS.map((s, i) => (
+              <article key={s.key} ref={i === STEPS.length - 1 ? last : undefined} className="relative w-[min(52vw,680px)] shrink-0 pe-[7vw]">
+                <StepMark icon={s.icon} n={i + 1} />
+                <span className="ln-display ln-stage-num mt-8 block text-[clamp(7rem,14vw,13rem)] leading-[0.8]" aria-hidden>
                   <bdi dir="ltr">{pad(i + 1)}</bdi>
                 </span>
                 <p className="mt-6 text-xs font-semibold uppercase tracking-[0.3em] text-[#d4af37] rtl:tracking-normal">
                   {t('landing.how.step')} <bdi dir="ltr">{i + 1}</bdi>
                 </p>
-                <h3 className="ln-display mt-3 text-[clamp(2.4rem,4.4vw,4.4rem)] rtl:text-[clamp(1.9rem,3.2vw,3.2rem)] text-white">{t(k)}</h3>
-                <p className="mt-4 max-w-md text-lg leading-relaxed text-white/65">{t(`${k}.desc`)}</p>
+                <h3 className="ln-display ln-balance mt-3 text-[clamp(2.2rem,3.8vw,4rem)] rtl:text-[clamp(1.8rem,2.8vw,3rem)] text-white">{t(s.key)}</h3>
+                <p className="mt-4 max-w-md text-lg leading-relaxed text-white/65">{t(`${s.key}.desc`)}</p>
               </article>
             ))}
           </div>
@@ -650,15 +705,16 @@ export function ShipSection() {
       <div className="flex min-h-[110svh] flex-col justify-center px-5 py-28 sm:min-h-[130svh] sm:px-8 lg:px-12">
         <div className="mx-auto w-full max-w-[1400px]">
           <Eyebrow>{t('landing.ship.label')}</Eyebrow>
-          <h2 className="ln-display mt-6 text-[clamp(3rem,12vw,11rem)] rtl:text-[clamp(2.2rem,8vw,7rem)] text-white">
-            <span data-speed="-18" className="block will-change-transform">
+          {/* text on open water at the start side; the ship sits in the other 60% */}
+          <h2 className="ln-display mt-6 text-[clamp(2.6rem,6vw,6.2rem)] leading-[0.9] rtl:text-[clamp(2rem,4.4vw,4.2rem)] rtl:leading-[1.2] text-white lg:max-w-[46%]">
+            <span data-speed="-10" className="block will-change-transform">
               {t('landing.ship.title1')}
             </span>
-            <span data-speed="22" className="ln-gold-text block ps-[8vw] will-change-transform">
+            <span data-speed="-4" className="ln-gold-text mt-2 block will-change-transform">
               {t('landing.ship.title2')}
             </span>
           </h2>
-          <p data-speed="10" className="mt-10 max-w-md text-lg text-white/75 will-change-transform sm:ms-[8vw]">
+          <p data-speed="-2" className="mt-10 max-w-md text-lg text-white/75 will-change-transform">
             {t('landing.ship.sub')}
           </p>
         </div>
@@ -710,43 +766,55 @@ export function CtaFinale({ data }: { data: LandingContent }) {
   const { t } = useLanguage();
   const reduced = useReducedMotion();
   const section = useRef<HTMLElement>(null);
+  const ring = useRef<HTMLDivElement>(null);
   const badge = useRef<HTMLDivElement>(null);
+  // The logo itself never rotates: only the thin gold ring around it turns with scroll
   useScrollProgress(
     section,
     (p) => {
-      if (badge.current) badge.current.style.transform = `rotate(${(p - 0.5) * 70}deg) scale(${0.86 + range(p, 0, 0.5) * 0.14})`;
+      if (ring.current) ring.current.style.transform = `rotate(${p * 220}deg)`;
+      if (badge.current) badge.current.style.transform = `scale(${0.9 + range(p, 0, 0.5) * 0.1})`;
     },
     { start: 'top bottom', end: 'bottom top', enabled: !reduced }
   );
 
   return (
-    <section ref={section} data-curtain data-parallax-root data-bg="#05070d" className="ln-cta relative isolate overflow-hidden">
+    <section ref={section} data-curtain="square" data-parallax-root data-bg="#05070d" className="ln-cta relative isolate overflow-hidden">
+      <div className="ln-cta-glow pointer-events-none absolute inset-0 -z-10" aria-hidden />
       <div className="ln-sweep pointer-events-none absolute inset-0 -z-10" aria-hidden />
-      <div data-speed="-20" className="ln-grid-bg pointer-events-none absolute inset-[-15%_0] -z-10 opacity-30" aria-hidden />
+      <div className="ln-grain pointer-events-none absolute inset-0 -z-10" aria-hidden />
       <div className="mx-auto grid max-w-[1400px] items-center gap-14 px-5 py-24 sm:px-8 sm:py-32 lg:grid-cols-12 lg:px-12">
         <div className="lg:col-span-7">
           <Eyebrow className="!text-[#f0d27a]">{t('landing.cta.label')}</Eyebrow>
-          <RevealHeading lines={[t('landing.cta.title')]} className="mt-6 text-[clamp(2.8rem,8vw,7.5rem)] rtl:text-[clamp(2.1rem,5.6vw,5rem)] text-white" />
+          <RevealHeading lines={[t('landing.cta.title')]} className="ln-balance mt-6 text-[clamp(2.6rem,7vw,7rem)] rtl:text-[clamp(2rem,5.2vw,4.8rem)] text-white" />
           <p className="mt-6 max-w-xl text-lg text-white/80">{t('landing.cta.sub')}</p>
-          <div className="mt-12 flex flex-col items-start gap-8 sm:flex-row sm:items-center">
-            <Magnetic href={data.whatsappHref} target="_blank" rel="noopener noreferrer" strength={0.4} className="ln-orb">
-              <MessageCircle className="h-7 w-7" aria-hidden />
-              <span>{t('landing.cta.whatsapp')}</span>
+          <div className="mt-12 flex flex-col items-start gap-8 sm:flex-row sm:items-center sm:gap-12">
+            <Magnetic href={data.whatsappHref} target="_blank" rel="noopener noreferrer" strength={0.25} className="ln-btn ln-btn-gold !min-h-[60px] !px-8 text-base">
+              <MessageCircle className="h-5 w-5" aria-hidden />
+              {t('landing.cta.whatsapp')}
+              <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
             </Magnetic>
             <a href={data.telHref(data.phone)} className="ln-link-line inline-flex min-h-[48px] flex-col justify-center text-white">
               <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.25em] text-white/70 rtl:tracking-normal">
                 <Phone className="h-4 w-4" aria-hidden />
                 {t('landing.cta.call')}
               </span>
-              <bdi dir="ltr" className="ln-display mt-1 text-3xl sm:text-4xl">
+              <bdi dir="ltr" className="ln-display mt-1 text-4xl sm:text-5xl">
                 {data.phone}
               </bdi>
             </a>
           </div>
         </div>
         <div className="flex justify-center lg:col-span-5 lg:justify-end">
-          <div className="relative" data-speed="12">
-            <div className="ln-logo-halo absolute inset-[-18%] rounded-full" aria-hidden />
+          <div className="ln-logo-stage relative" data-speed="-6">
+            <div className="ln-logo-halo absolute inset-[-14%] rounded-full" aria-hidden />
+            <div ref={ring} className="ln-logo-ring absolute inset-[-9%] will-change-transform" aria-hidden>
+              <svg viewBox="0 0 100 100" className="h-full w-full">
+                <circle cx="50" cy="50" r="49" fill="none" stroke="rgba(240,210,122,0.55)" strokeWidth="0.35" strokeDasharray="0.6 1.6" />
+                <circle cx="50" cy="50" r="49" fill="none" stroke="#d4af37" strokeWidth="0.6" strokeDasharray="22 286" strokeLinecap="round" />
+                <rect x="48.6" y="-0.4" width="2.8" height="2.8" fill="#f0d27a" transform="rotate(45 50 1)" />
+              </svg>
+            </div>
             <div ref={badge} className="ln-logo-badge relative will-change-transform">
               <img src="/logo.png" alt="Order Center" width={798} height={817} loading="lazy" className="h-full w-full object-contain" />
             </div>

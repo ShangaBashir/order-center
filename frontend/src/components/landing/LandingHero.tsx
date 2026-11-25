@@ -42,6 +42,18 @@ function useSceneQuality(): 'high' | 'low' {
   return q;
 }
 
+/** "From any store to your door": solid white words, the last half in gold (never outline over 3D). */
+function NextLine({ text }: { text: string }) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const cut = Math.ceil(words.length / 2);
+  return (
+    <p className="ln-display ln-balance max-w-5xl text-[clamp(2.4rem,7vw,7rem)] text-white rtl:text-[clamp(1.9rem,5vw,4.6rem)]">
+      <span className="block">{words.slice(0, cut).join(' ')}</span>
+      <span className="ln-gold-text block">{words.slice(cut).join(' ')}</span>
+    </p>
+  );
+}
+
 /**
  * Pinned hero: about 300vh of scroll (shorter on phones) drive the 3D camera orbit through
  * progressRef. The text is its own layer: the words rise in, then the block lifts and fades,
@@ -64,14 +76,17 @@ export default function LandingHero({ data }: { data: LandingContent }) {
     section,
     (p) => {
       progressRef.current = p;
-      const out = range(p, 0.04, 0.42);
+      // the text leaves fast and clean (no half-transparent double exposure over the truck)
+      const out = range(p, 0.02, 0.18);
       if (textLayer.current) {
-        textLayer.current.style.transform = `translate3d(0, ${-out * 28}vh, 0)`;
+        textLayer.current.style.transform = `translate3d(0, ${-out * 16}vh, 0)`;
         textLayer.current.style.opacity = String(1 - out);
+        textLayer.current.style.filter = out > 0.01 ? `blur(${out * 8}px)` : '';
+        textLayer.current.style.visibility = out >= 1 ? 'hidden' : 'visible';
       }
       if (nextLayer.current) {
-        const inn = range(p, 0.48, 0.7);
-        const leave = range(p, 0.9, 1);
+        const inn = range(p, 0.48, 0.66);
+        const leave = range(p, 0.97, 1);
         nextLayer.current.style.opacity = String(inn * (1 - leave));
         nextLayer.current.style.transform = `translate3d(0, ${(1 - inn) * 12 - leave * 10}vh, 0) scale(${0.94 + inn * 0.06})`;
       }
@@ -106,8 +121,8 @@ export default function LandingHero({ data }: { data: LandingContent }) {
         </div>
 
         {/* Text layer */}
-        <div ref={textLayer} className="relative flex h-full items-center will-change-transform" style={{ zIndex: 2 }}>
-          <div className="mx-auto w-full max-w-[1400px] px-5 pt-20 sm:px-8 lg:px-12">
+        <div ref={textLayer} className="relative flex h-full items-start will-change-transform md:items-center" style={{ zIndex: 2 }}>
+          <div className="mx-auto w-full max-w-[1400px] px-5 pt-24 sm:px-8 md:pt-20 lg:px-12 lg:[&>*]:max-w-[46%]">
             <p className="ln-eyebrow is-in">
               <span className="ln-eyebrow-line" aria-hidden />
               {t('landing.hero.badge')}
@@ -120,7 +135,7 @@ export default function LandingHero({ data }: { data: LandingContent }) {
                 <Words text={t('landing.hero.title2')} base={420} step={90} />
               </span>
             </h1>
-            <p className="ln-rise mt-7 max-w-lg text-base leading-relaxed text-white/70 sm:text-lg" style={{ ['--ln-delay' as string]: '800ms' } as React.CSSProperties}>
+            <p className="ln-rise mt-5 max-w-lg text-[15px] leading-relaxed text-white/75 sm:mt-7 sm:text-lg" style={{ ['--ln-delay' as string]: '800ms' } as React.CSSProperties}>
               {t('landing.hero.sub')}
             </p>
             <div className="ln-rise mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5" style={{ ['--ln-delay' as string]: '950ms' } as React.CSSProperties}>
@@ -129,7 +144,7 @@ export default function LandingHero({ data }: { data: LandingContent }) {
                 {t('landing.hero.cta1')}
                 <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
               </Magnetic>
-              <Link to="/tracking" className="ln-link-line inline-flex min-h-[48px] items-center gap-2 px-1 text-sm font-semibold uppercase tracking-[0.14em] text-white/85 rtl:tracking-normal">
+              <Link to="/tracking" className="ln-link-line hidden min-h-[48px] sm:inline-flex items-center gap-2 px-1 text-sm font-semibold uppercase tracking-[0.14em] text-white/85 rtl:tracking-normal">
                 <Radar className="h-4 w-4 text-[#d4af37]" aria-hidden />
                 {t('landing.hero.cta2')}
               </Link>
@@ -140,10 +155,10 @@ export default function LandingHero({ data }: { data: LandingContent }) {
         {/* The line that takes over while the truck turns */}
         {!reduced && (
           <div ref={nextLayer} className="pointer-events-none absolute inset-0 flex items-end will-change-transform" style={{ zIndex: 2, opacity: 0 }} aria-hidden>
-            <div className="mx-auto w-full max-w-[1400px] px-5 pb-[14vh] sm:px-8 lg:px-12">
-              <p className="ln-display ln-outline-text max-w-5xl text-[clamp(2.6rem,9vw,8.5rem)] rtl:text-[clamp(2rem,6.5vw,5.5rem)]">
-                {t('landing.hero.next')}
-              </p>
+            {/* bottom veil so the line always reads over the 3D scene */}
+            <div className="absolute inset-x-0 bottom-0 h-[45%] bg-gradient-to-t from-[#04060c]/85 to-transparent" />
+            <div className="relative mx-auto w-full max-w-[1400px] px-5 pb-[12vh] sm:px-8 lg:px-12">
+              <NextLine text={t('landing.hero.next')} />
             </div>
           </div>
         )}
