@@ -42,7 +42,7 @@ async function scrollTo(page: Page, y: number, wait = 700) {
 const bar = (page: Page) => page.getByTestId('mobile-action-bar');
 const barShown = (page: Page) => bar(page).evaluate(el => el.classList.contains('is-shown'));
 
-test.describe.serial('New landing page on phones: action bar, carousel, bottom sheet', () => {
+test.describe('New landing page on phones: action bar, carousel, bottom sheet', () => {
   test.beforeAll(async () => setFlags({ newLandingPage: true, newLandingPhoneDesign: true, newLandingActionBar: true }, '10.252.1.1'));
   test.afterAll(async () => setFlags({ newLandingPage: false, newLandingPhoneDesign: true, newLandingActionBar: true }, '10.252.1.2'));
 
@@ -71,6 +71,9 @@ test.describe.serial('New landing page on phones: action bar, carousel, bottom s
     await page.keyboard.press('Escape');
     await expect.poll(() => barShown(page)).toBe(true);
 
+    // the top bar hides while scrolling down: scroll up a little so it comes back
+    await scrollTo(page, heroEnd + 100);
+    await expect.poll(() => barShown(page)).toBe(true);
     await page.getByTestId('landing-menu-btn').click();
     await expect(page.getByTestId('landing-mobile-menu')).toBeVisible();
     await expect.poll(() => barShown(page), { message: 'hidden while the menu is open' }).toBe(false);

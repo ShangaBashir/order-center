@@ -13,7 +13,7 @@ import {
   StoreMarquee,
 } from '../components/landing/LandingSections';
 import LandingFooter from '../components/landing/LandingFooter';
-import { MobileActionBar } from '../components/landing/MobileSections';
+import { MobileActionBar, usePhoneDesign } from '../components/landing/MobileSections';
 import { useLandingContent } from '../components/landing/useLandingContent';
 import { CursorGlow, hasObject } from '../components/landing/kit';
 import { ScrollTrigger, useCompact, usePageMotion, useReducedMotion, useRefreshOn, useScrollProgress, useSmoothScroll } from '../components/landing/motion';
@@ -32,6 +32,7 @@ export default function NewLandingPage() {
   const data = useLandingContent();
   const reduced = useReducedMotion();
   const compact = useCompact();
+  const phone = usePhoneDesign();
   const root = useRef<HTMLDivElement>(null);
   const pageLine = useRef<HTMLDivElement>(null);
 
@@ -71,7 +72,7 @@ export default function NewLandingPage() {
   );
 
   return (
-    <div ref={root} data-testid="new-landing" className="ln-root" dir={direction} lang={language === 'ku' ? 'ckb' : language}>
+    <div ref={root} data-testid="new-landing" className={`ln-root ${phone ? 'ln-phone' : ''}`} dir={direction} lang={language === 'ku' ? 'ckb' : language}>
       <CursorGlow />
       {!reduced && (
         <div className="ln-page-line" aria-hidden>
