@@ -186,16 +186,44 @@ export class Api {
   }
 
   /**
+   * The admin approves the pending link request of the account with this email (switch
+   * customerLinkApproval ON). Returns the approve answer.
+   */
+  async approveLinkRequest(email: string) {
+    const list = await this.admin('GET', '/api/link-requests?status=pending');
+    const req = (list.body?.requests || []).find((r: any) => (r.user?.email || '').toLowerCase() === email.toLowerCase());
+    if (!req) throw new Error(`No pending link request for ${email}: ${JSON.stringify(list.body)}`);
+    return this.admin('POST', `/api/link-requests/${req.id}/approve`, { note: '' });
+  }
+
+  /**
+   * Connects the Customer ID to the account. Direct link when the approval switch is OFF (200 + new
+   * token); with the switch ON the link is a request (202 LINK_REQUEST_SENT): the admin approves it
+   * through the API and the account signs in again for a fresh token.
+   */
+  async linkAndApprove(account: Account, customerId: string): Promise<{ token: string; user: any; viaApproval: boolean }> {
+    const r = await this.link(account.token, customerId);
+    if (r.status === 200 && r.body?.token) return { token: r.body.token, user: r.body.user, viaApproval: false };
+    if (r.status !== 202 || r.body?.code !== 'LINK_REQUEST_SENT') {
+      throw new Error(`Linking Customer ID ${customerId} failed (status ${r.status}): ${JSON.stringify(r.body)}`);
+    }
+    const approved = await this.approveLinkRequest(account.email);
+    if (approved.status !== 200) throw new Error(`Approving the link request failed (${approved.status}): ${JSON.stringify(approved.body)}`);
+    const login = await this.login(account.email, account.password);
+    if (login.status !== 200 || (login.body?.user?.customerId || '').toUpperCase() !== customerId.toUpperCase()) {
+      throw new Error(`After approval the account is not linked: ${JSON.stringify(login.body)}`);
+    }
+    return { token: login.body.token, user: login.body.user, viaApproval: true };
+  }
+
+  /**
    * A customer record (created by the admin) plus a website account with the same phone,
-   * connected to it with the Customer ID. Returns the fresh token after linking.
+   * connected to it with the Customer ID (approved by the admin when approval is switched on).
    */
   async linkedCustomer(): Promise<LinkedCustomer> {
     const customer = await this.createCustomer();
     const account = await this.register({ name: customer.name, phone: customer.phone });
-    const r = await this.link(account.token, customer.customerId);
-    if (r.status !== 200 || !r.body?.token) {
-      throw new Error(`Linking Customer ID ${customer.customerId} did not complete (status ${r.status}): ${JSON.stringify(r.body)}`);
-    }
-    return { ...account, token: r.body.token, user: r.body.user, customerId: customer.customerId, customer };
+    const linked = await this.linkAndApprove(account, customer.customerId);
+    return { ...account, token: linked.token, user: linked.user, customerId: customer.customerId, customer };
   }
 }

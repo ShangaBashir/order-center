@@ -19,13 +19,13 @@ async function signInUI(page: Page, email: string, password: string) {
   await expect(page.getByRole('heading', { name: 'Sign In to Your Account' })).toBeVisible();
   await page.getByPlaceholder('Enter your email').fill(email);
   await page.getByPlaceholder('Enter your password').fill(password);
-  await page.getByRole('button', { name: 'Sign In to Account' }).click();
+  await page.locator('form button[type="submit"]').filter({ hasText: /Sign In/ }).click();
 }
 
 async function trackUI(page: Page, orderId: string) {
   await page.goto('/track');
   await expect(page.getByRole('heading', { name: 'Track Your Order' })).toBeVisible();
-  await page.getByPlaceholder(/HB-2026|Order ID/).first().fill(orderId);
+  await page.getByPlaceholder(/ORD-|HB-2026|Order ID/).first().fill(orderId);
   const answered = page.waitForResponse(r => r.url().includes(`/api/tracking/${orderId}`) || r.url().includes(`/api/orders/${orderId}`));
   await page.getByRole('button', { name: 'Track Order' }).click();
   return answered;
@@ -93,33 +93,69 @@ test.describe('Customer', () => {
       await expect(page.getByRole('heading', { name: /Become a Verified Customer|Update Customer ID|Customer ID/ }).first()).toBeVisible();
     };
 
-    // Someone else's Customer ID (different phone/email) must not connect
+    // Linking is an admin-approval request while the switch customerLinkApproval is ON (default).
+    // Someone else's Customer ID (different phone/email): the request is sent, but the account stays
+    // unlinked, the admin sees "phone does not match" and rejects it.
     await openModal();
     await field(page, 'Enter Customer ID').fill(stranger.customerId);
     await page.getByRole('button', { name: /Link & Activate Customer|Send request|Request/ }).first().click();
-    await expect(page.getByText(/could not be connected|not found|does not match|not belong/i).first()).toBeVisible();
-    expect((await api.me(acc.token)).body.user?.customerId || '').not.toBe(stranger.customerId);
-    await page.getByRole('button', { name: 'Cancel' }).first().click();
+    await expect(page.getByText(/request (was )?sent|waiting/i).first()).toBeVisible();
+    expect((await api.me(acc.token)).body.user?.customerId || '').toBe('');
+    let pending = await api.admin('GET', '/api/link-requests?status=pending');
+    let reqStranger = pending.body.requests.find((r: any) => r.user?.email === acc.email);
+    expect(reqStranger?.requestedCustomerId).toBe(stranger.customerId);
+    expect(reqStranger?.phoneMatches).toBe(false);
+    expect(reqStranger?.emailMatches).toBe(false);
+    expect((await api.admin('POST', `/api/link-requests/${reqStranger.id}/reject`, { note: 'Not your ID' })).status).toBe(200);
+    expect((await api.me(acc.token)).body.user?.customerId || '').toBe('');
+    await page.reload();
+    await expect(page.getByText(/not approved/i).first()).toBeVisible();
 
-    // Own Customer ID
-    await openModal();
+    // Own Customer ID: request, admin approves (phone matches), then the account is connected
+    await page.getByRole('button', { name: /Send a new request|Become a Customer/ }).first().click();
     await field(page, 'Enter Customer ID').fill(customer.customerId);
     await page.getByRole('button', { name: /Link & Activate Customer|Send request|Request/ }).first().click();
-    const outcome = page.getByText(/Successfully connected|request (was )?sent|waiting for|pending|approval/i).first();
-    await expect(outcome).toBeVisible();
-    const text = (await outcome.innerText()).toLowerCase();
-    if (/request|waiting|pending|approval/.test(text)) {
-      // Admin-approval flow: the account must stay unlinked until an admin approves
-      expect((await api.me(acc.token)).body.user?.customerId || '').toBe('');
-      test.fixme(true, `Customer ID linking became an admin-approval request ("${text}"); approval steps are not automated yet.`);
-      return;
-    }
+    await expect(page.getByText(/request (was )?sent|waiting/i).first()).toBeVisible();
+    expect((await api.me(acc.token)).body.user?.customerId || '').toBe('');
+    pending = await api.admin('GET', '/api/link-requests?status=pending');
+    const reqOwn = pending.body.requests.find((r: any) => r.user?.email === acc.email);
+    expect(reqOwn?.phoneMatches).toBe(true);
+    expect((await api.approveLinkRequest(acc.email)).status).toBe(200);
 
-    await expect(page.getByText('Verified Customer').first()).toBeVisible();
     await page.reload();
+    await expect(page.getByText('Verified Customer').first()).toBeVisible();
     await expect(page.getByText(customer.customerId).first()).toBeVisible();
     const me = await api.login(acc.email, acc.password);
     expect(me.body.user.customerId).toBe(customer.customerId);
+  });
+
+  test('switch customerLinkApproval: OFF links directly (phone must match), ON makes a request', async ({ api, guard }) => {
+    guard.allowHttp(404);
+    const setFlag = async (on: boolean) => {
+      const r = await api.admin('PUT', '/api/settings', { featureFlags: { customerLinkApproval: on } });
+      expect(r.status).toBe(200);
+      expect(r.body.featureFlags.customerLinkApproval).toBe(on);
+    };
+    try {
+      await setFlag(false);
+      const customer = await api.createCustomer();
+      const stranger = await api.createCustomer();
+      const acc = await api.register({ name: customer.name, phone: customer.phone });
+      // OFF: someone else's ID is refused, own ID connects at once (no request)
+      expect((await api.link(acc.token, stranger.customerId)).status).toBe(404);
+      const direct = await api.link(acc.token, customer.customerId);
+      expect(direct.status).toBe(200);
+      expect(direct.body.user.customerId).toBe(customer.customerId);
+      expect((await api.call('GET', '/api/link-requests/mine', { token: direct.body.token })).body.enabled).toBe(false);
+    } finally {
+      await setFlag(true);
+    }
+    // ON again: linking is a request
+    const c2 = await api.createCustomer();
+    const acc2 = await api.register({ name: c2.name, phone: c2.phone });
+    const r2 = await api.link(acc2.token, c2.customerId);
+    expect(r2.status).toBe(202);
+    expect(r2.body.code).toBe('LINK_REQUEST_SENT');
   });
 
   test('My Orders shows only my own orders', async ({ page, api }) => {
@@ -253,14 +289,14 @@ test.describe('Customer', () => {
     // Customer record without email: the account is connected by its phone
     const customer = await api.createCustomer({ email: '' });
     const acc = await api.register({ name: customer.name, phone: customer.phone });
-    const linked = await api.link(acc.token, customer.customerId);
-    expect(linked.status).toBe(200);
+    const linked = await api.linkAndApprove(acc, customer.customerId);
+    expect(linked.user.customerId).toBe(customer.customerId);
     // An order placed with this account's email (other phone), not attached to any Customer ID
     const order = await api.createOrder({ customerName: customer.name, email: acc.email, phone: phone(), customerId: '' });
     expect((await api.getOrder(order.orderId)).body.customerId || '').toBe('');
     const stranger = await api.createOrder({ productName: `Not Mine ${uid()}` });
 
-    await useCustomerSession(page, linked.body.token, linked.body.user);
+    await useCustomerSession(page, linked.token, linked.user);
     await openAccount(page);
     const claimForm = page.getByTestId('claim-form');
     const input = claimForm.getByRole('textbox');
