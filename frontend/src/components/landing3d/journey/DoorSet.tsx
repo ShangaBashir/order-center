@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { lerp, smooth, type CamOut, type JourneyState } from './timeline';
-import { glowTexture, parcelTexture, windowsTexture, type LogoTextures } from './textures';
+import { glowTexture, litWindowTexture, parcelTexture, type LogoTextures } from './textures';
 import { Truck } from './Vehicles';
 
 /**
@@ -15,16 +15,17 @@ const DOOR_H = 2.3;
 const STEP = 0.3;
 
 export function doorCamera(S: JourneyState, o: CamOut, portrait: boolean) {
-  // a wide, slowly pushing shot: the lit doorway on one side, the whole truck at the kerb
+  // 3/4 front of the red cab with the logo trailer behind it and the lit doorway
+  // on the left. Never mirrored for RTL: the scene reads the same in every language.
   const k = smooth(S.p, 0.92, 0.99);
   if (portrait) {
-    o.pos.set(lerp(12, 11, k), lerp(7, 6, k), lerp(70, 62, k));
-    o.target.set(lerp(11.5, 10.5, k), lerp(3.2, 3.0, k), 3.5);
-    o.fov = lerp(50, 48, k);
-  } else {
-    o.pos.set(lerp(10, 10, k), lerp(3.6, 3.2, k), lerp(34, 31.5, k));
-    o.target.set(lerp(10.5, 10.5, k), lerp(2.4, 2.2, k), lerp(3.5, 2.5, k));
+    o.pos.set(lerp(-3.5, -2.5, k), lerp(3.4, 3.0, k), lerp(37, 33, k));
+    o.target.set(lerp(3.8, 3.5, k), lerp(2.2, 2.0, k), 4);
     o.fov = lerp(44, 42, k);
+  } else {
+    o.pos.set(lerp(-3.5, -2.2, k), lerp(2.6, 2.2, k), lerp(19.5, 17, k));
+    o.target.set(lerp(7.5, 7, k), lerp(2.0, 1.9, k), lerp(6, 5.5, k));
+    o.fov = lerp(46, 44, k);
   }
   o.shake = 0;
   o.roll = 0;
@@ -48,7 +49,7 @@ export default function DoorSet({ S, logo }: { S: JourneyState; logo: LogoTextur
       pTex.texture.dispose();
     };
   }, [pTex]);
-  const win = useMemo(() => windowsTexture(0.8, 21), []);
+  const win = useMemo(litWindowTexture, []);
   const glow = useMemo(() => glowTexture('rgba(255,240,210,1)', 'rgba(255,170,80,0.35)'), []);
   const spillTex = useMemo(() => glowTexture('rgba(255,200,130,0.9)', 'rgba(255,160,70,0.3)'), []);
   const parcelMat = useMemo(() => new THREE.MeshStandardMaterial({ map: pTex.texture, roughness: 0.85 }), [pTex]);
@@ -112,10 +113,14 @@ export default function DoorSet({ S, logo }: { S: JourneyState; logo: LogoTextur
             <meshStandardMaterial color="#111" emissive="#ffffff" emissiveMap={win} emissiveIntensity={1.2} />
           </mesh>
         ))}
-        {[-2.6, 0, 2.6].map((x) => (
+        <mesh position={[0, 4.4, 0.01]}>
+          <planeGeometry args={[1.3, 1.2]} />
+          <meshStandardMaterial color="#111" emissive="#ffffff" emissiveMap={win} emissiveIntensity={1.0} />
+        </mesh>
+        {[-2.6, 2.6].map((x) => (
           <mesh key={'u' + x} position={[x, 4.4, 0.01]}>
             <planeGeometry args={[1.3, 1.2]} />
-            <meshStandardMaterial color="#111" emissive="#ffffff" emissiveMap={win} emissiveIntensity={x === 0 ? 0.2 : 0.9} />
+            <meshStandardMaterial color="#1a1c22" roughness={0.3} metalness={0.4} />
           </mesh>
         ))}
       </group>
@@ -170,11 +175,24 @@ export default function DoorSet({ S, logo }: { S: JourneyState; logo: LogoTextur
       </group>
       {/* the Order Center truck at the kerb, cab towards the door, logo side to the camera */}
       <Truck logo={logo} quality={S.quality} position={[14.5, 0, 7.6]} rotation={[0, Math.PI / 2, 0]} />
-      {/* warm porch / street light on the truck side, cool moon rim light from behind */}
-      <pointLight position={[10, 7, 15]} color="#ffcf8f" intensity={140} distance={40} decay={1.5} />
-      <pointLight position={[20, 6, 13]} color="#ffd9a8" intensity={90} distance={30} decay={1.5} />
-      <directionalLight position={[10, 14, -12]} color="#9fb4ff" intensity={1.6} />
-      <hemisphereLight color="#3a4a7a" groundColor="#2a1a10" intensity={0.6} />
+      {/* warm key light from the open door onto the cab's front-left */}
+      <spotLight position={[0.5, 3.2, 1.6]} color="#ffcf8a" intensity={320} distance={26} angle={0.75} penumbra={0.8} decay={1.6}>
+        <object3D attach="target" position={[6, 1.6, 7.6]} />
+      </spotLight>
+      <pointLight position={[3, 3.5, 11]} color="#ffcf8a" intensity={60} distance={16} decay={1.5} />
+      {/* fill from the street lamp, cool rim light from behind the truck */}
+      <pointLight position={[18, 6, 12]} color="#ffd9a8" intensity={70} distance={30} decay={1.5} />
+      <directionalLight position={[12, 9, -14]} color="#6f8bff" intensity={2.4} />
+      <hemisphereLight color="#3a4a7a" groundColor="#2a1a10" intensity={0.7} />
+      {/* headlights on */}
+      {[6.7, 8.5].map((z) => (
+        <sprite key={z} position={[5.55, 1.05, z]} scale={1.6}>
+          <spriteMaterial map={glow} color="#fff4dc" transparent blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+        </sprite>
+      ))}
+      <spotLight position={[5.4, 1.1, 7.6]} color="#fff1d6" intensity={260} distance={40} angle={0.5} penumbra={0.5} decay={1.4}>
+        <object3D attach="target" position={[-14, 0, 9]} />
+      </spotLight>
       {/* street lamp beside the truck */}
       <mesh position={[25, 3, 4.6]}>
         <cylinderGeometry args={[0.08, 0.1, 6, 8]} />

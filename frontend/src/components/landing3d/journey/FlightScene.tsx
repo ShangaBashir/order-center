@@ -120,7 +120,7 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
       const k = portrait ? 0.85 : S.set === 'city' ? 0.3 : 0;
       if (k > 0) o.target.lerp(S.planePos, k);
     }
-    if (portrait) o.fov += S.set === 'globe' ? 6 : 10;
+    if (portrait) o.fov += S.set === 'globe' ? 0 : 10;
 
     // handheld shake (never with reduced motion)
     const sh = S.reduced ? 0 : o.shake;
@@ -133,7 +133,15 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
       cam.rotateY((Math.sin(t * 19.3) * 0.6 + Math.sin(t * 41.9) * 0.4) * 0.0035 * sh);
     }
     cam.rotateZ(o.roll + (sh > 0 ? Math.sin(t * 13.7) * 0.002 * sh : 0));
-    if (Math.abs(cam.fov - o.fov) > 0.01) {
+    // landscape: push the subject out of the caption column (left in LTR, right in RTL)
+    // with a lens shift, never by mirroring the scene
+    const shift = portrait ? 0 : S.set === 'air' && S.p < 0.12 ? 0.2 : S.set === 'door' ? 0 : 0.1;
+    const offX = Math.round(-shift * size.width * S.m);
+    const vo = cam.view;
+    const needView = offX !== 0 && (!vo || !vo.enabled || vo.offsetX !== offX || vo.fullWidth !== size.width || vo.fullHeight !== size.height);
+    if (needView) cam.setViewOffset(size.width, size.height, offX, 0, size.width, size.height);
+    else if (offX === 0 && vo && vo.enabled) cam.clearViewOffset();
+    if (Math.abs(cam.fov - o.fov) > 0.01 || needView) {
       cam.fov = o.fov;
       cam.updateProjectionMatrix();
     }
