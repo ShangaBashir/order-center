@@ -13,6 +13,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { websiteContentApi } from '../api';
 import { WebsiteContent, MultilingualText } from '../types';
 import { safeUrl } from '../utils/safeUrl';
+import { waNumber } from '../utils/customerText';
 
 function useVisible(threshold = 0.1) {
   const ref = useRef<HTMLDivElement>(null);
@@ -67,6 +68,9 @@ export const ContactPage: React.FC = () => {
   });
   const [formSubmitted, setFormSubmitted] = useState(false);
   const [sendingForm, setSendingForm] = useState(false);
+  const [formError, setFormError] = useState('');
+  // The WhatsApp link with the message, kept so the success screen can offer "Open WhatsApp" again
+  const [waUrl, setWaUrl] = useState('');
 
   useEffect(() => {
     let isMounted = true;
@@ -124,30 +128,47 @@ export const ContactPage: React.FC = () => {
       ? con.directChannels.whatsapp
       : gen?.whatsapp || '0770 156 6233';
 
-  const cleanWhatsapp = whatsappNum.replace(/\D/g, '') || '9647701566233';
+  // wa.me needs the international form (0770 156 6233 -> 9647701566233)
+  const cleanWhatsapp = waNumber(whatsappNum);
 
+  // The form has no e-mail backend: it hands the message to WhatsApp. WhatsApp is opened right
+  // here in the submit handler (a timer before window.open made phone browsers block it), and
+  // the success screen only shows once WhatsApp really opened.
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
     if (
       !formState.name.trim() ||
       !formState.phone.trim() ||
       !formState.email.trim() ||
       !formState.message.trim()
     ) {
+      setFormError(t('contact.form.required'));
       return;
     }
 
+    const waText = encodeURIComponent(
+      `*New Inquiry from Website*\n\n*Name:* ${formState.name}\n*Phone:* ${formState.phone}\n*Email:* ${formState.email}\n*Topic:* ${formState.subject || 'General'}\n*Message:* ${formState.message}`
+    );
+    const url = `https://wa.me/${cleanWhatsapp}?text=${waText}`;
+    setWaUrl(url);
     setSendingForm(true);
-    setTimeout(() => {
-      setSendingForm(false);
-      setFormSubmitted(true);
-
-      // Also compose WhatsApp link for easy one-tap handoff
-      const waText = encodeURIComponent(
-        `*New Inquiry from Website*\n\n*Name:* ${formState.name}\n*Phone:* ${formState.phone}\n*Email:* ${formState.email}\n*Topic:* ${formState.subject || 'General'}\n*Message:* ${formState.message}`
-      );
-      window.open(`https://wa.me/${cleanWhatsapp}?text=${waText}`, '_blank');
-    }, 600);
+    let opened: Window | null = null;
+    try {
+      // No 'noopener' feature here: with it browsers return null even when the tab did open
+      opened = window.open(url, '_blank');
+      if (opened) {
+        try { opened.opener = null; } catch (e2) { /* ignore */ }
+      }
+    } catch (err) {
+      opened = null;
+    }
+    setSendingForm(false);
+    setFormSubmitted(true);
+    if (!opened) {
+      // Pop-up blocked: open WhatsApp in this tab instead, which browsers always allow
+      window.location.href = url;
+    }
   };
 
   const faqItems = con?.faq?.items || [];
@@ -296,11 +317,17 @@ export const ContactPage: React.FC = () => {
                   <div className="w-16 h-16 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center mx-auto animate-bounce">
                     <CheckCircle2 className="w-10 h-10" />
                   </div>
-                  <h3 className="font-display font-bold text-2xl text-charcoal">
-                    {txt(con?.inquiryForm?.successTitle, 'Message Sent Successfully!')}
+                  <h3 className="font-display font-bold text-2xl text-charcoal" data-testid="contact-ok">
+                    {t('contact.form.okTitle')}
                   </h3>
                   <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-                    {txt(con?.inquiryForm?.successMessage, 'Thank you for reaching out. A WhatsApp chat was initiated with our support desk, and one of our logistics specialists will assist you momentarily.')}
+                    {t('contact.form.okDesc')}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {t('contact.form.notOpened')}{' '}
+                    <a href={waUrl} target="_blank" rel="noreferrer" className="font-bold text-emerald-700 underline">
+                      {t('contact.form.openAgain')}
+                    </a>
                   </p>
                   <button
                     type="button"
@@ -310,7 +337,7 @@ export const ContactPage: React.FC = () => {
                     }}
                     className="px-6 py-2.5 rounded-xl bg-brand text-white font-bold text-sm hover:bg-brand-dark transition cursor-pointer shadow-md"
                   >
-                    Send Another Message
+                    {t('contact.form.another')}
                   </button>
                 </div>
               ) : (
@@ -331,7 +358,7 @@ export const ContactPage: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                        Full Name <span className="text-red-500">*</span>
+                        {t('contact.name')} <span className="text-red-500">*</span>
                       </label>
                       <input
                         type="text"
@@ -344,7 +371,7 @@ export const ContactPage: React.FC = () => {
 
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                        Phone / WhatsApp <span className="text-red-500">*</span>
+                        {t('contact.form.phone')} <span className="text-red-500">*</span>
                       </label>
                       <input
                         type="tel"
@@ -359,7 +386,7 @@ export const ContactPage: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                        Email <span className="text-red-500">*</span>
+                        {t('contact.email')} <span className="text-red-500">*</span>
                       </label>
                       <input
                         type="email"
@@ -372,7 +399,7 @@ export const ContactPage: React.FC = () => {
 
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                        Inquiry Topic
+                        {t('contact.form.topic')}
                       </label>
                       <input
                         type="text"
@@ -385,17 +412,23 @@ export const ContactPage: React.FC = () => {
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                      Your Message <span className="text-red-500">*</span>
+                      {t('contact.form.message')} <span className="text-red-500">*</span>
                     </label>
                     <textarea
                       rows={5}
                       required
-                      placeholder="Tell us what you are looking for or paste product/tracking links..."
+                      placeholder={t('contact.form.messagePh')}
                       value={formState.message}
                       onChange={(e) => setFormState({ ...formState, message: e.target.value })}
                       className="w-full px-4 py-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand transition resize-none shadow-xs"
                     />
                   </div>
+
+                  {formError && (
+                    <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                      {formError}
+                    </div>
+                  )}
 
                   {/* Send Button - Distinct brand color with visible text */}
                   <button
@@ -406,7 +439,7 @@ export const ContactPage: React.FC = () => {
                     {sendingForm ? (
                       <>
                         <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                        <span>Sending message...</span>
+                        <span>{t('contact.form.openAgain')}...</span>
                       </>
                     ) : (
                       <>
@@ -415,6 +448,25 @@ export const ContactPage: React.FC = () => {
                       </>
                     )}
                   </button>
+                  <p className="text-[11px] text-slate-500 text-center">{t('contact.form.viaWhatsapp')}</p>
+
+                  {/* If WhatsApp is not an option: the phone numbers and e-mail, plainly */}
+                  <div data-testid="contact-fallback" className="pt-4 border-t border-slate-100 text-center text-xs text-slate-600 space-y-1.5">
+                    <p className="font-semibold">{t('contact.form.fallback')}</p>
+                    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5">
+                      <a href={`tel:${phoneNum1.replace(/\s+/g, '')}`} className="inline-flex items-center gap-1.5 font-bold text-brand hover:underline" dir="ltr">
+                        <Phone className="w-3.5 h-3.5" />{phoneNum1}
+                      </a>
+                      {phoneNum2 && (
+                        <a href={`tel:${phoneNum2.replace(/\s+/g, '')}`} className="inline-flex items-center gap-1.5 font-bold text-brand hover:underline" dir="ltr">
+                          <Phone className="w-3.5 h-3.5" />{phoneNum2}
+                        </a>
+                      )}
+                      <a href={`mailto:${emailAddr}`} className="inline-flex items-center gap-1.5 font-bold text-brand hover:underline break-all" dir="ltr">
+                        <Mail className="w-3.5 h-3.5" />{emailAddr}
+                      </a>
+                    </div>
+                  </div>
                 </form>
               )}
             </div>

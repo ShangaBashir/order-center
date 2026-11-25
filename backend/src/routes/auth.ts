@@ -96,7 +96,7 @@ router.post('/login', async (req: Request, res: Response) => {
     const { email, password } = req.body;
 
     if (!email || !password) {
-      return res.status(400).json({ message: 'Please enter email and password' });
+      return res.status(400).json({ code: 'MISSING_FIELDS', message: 'Please enter email and password' });
     }
 
     const cleanEmail = email.trim().toLowerCase();
@@ -123,26 +123,27 @@ router.post('/login', async (req: Request, res: Response) => {
       });
     }
 
-    // Try finding in Mongo DB
+    // Accounts live in MongoDB. The in-memory demo users are only used when MongoDB is NOT
+    // connected (local development); with MongoDB up they are never checked.
+    const dbConnected = mongoose.connection.readyState === 1;
     let user: any = null;
-    try {
-      user = await User.findOne({ email: cleanEmail });
-    } catch (e) {}
-
-    // Fallback to memoryStore
-    if (!user) {
+    if (dbConnected) {
+      try {
+        user = await User.findOne({ email: cleanEmail });
+      } catch (e) {}
+    } else {
       user = memoryStore.findUserByEmail(cleanEmail);
     }
 
     if (!user) {
       recordLoginFailure(ip, cleanEmail);
-      return res.status(400).json({ message: 'Invalid email or password.' });
+      return res.status(400).json({ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
       recordLoginFailure(ip, cleanEmail);
-      return res.status(400).json({ message: 'Invalid email or password.' });
+      return res.status(400).json({ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' });
     }
 
     loginFailuresByIp.clear(ip, cleanEmail);
@@ -176,7 +177,7 @@ router.post('/login', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Login error:', err);
-    return res.status(500).json({ message: 'Server error during authentication' });
+    return res.status(500).json({ code: 'SERVER_ERROR', message: 'Server error during authentication' });
   }
 });
 
@@ -186,19 +187,19 @@ router.post('/register', async (req: Request, res: Response) => {
     const { name, email, password, phone, isCustomer } = req.body;
 
     if (!name || !email || !password || !phone || !phone.trim()) {
-      return res.status(400).json({ message: 'Full name, email address, phone number, and password are all required.' });
+      return res.status(400).json({ code: 'MISSING_FIELDS', message: 'Full name, email address, phone number, and password are all required.' });
     }
 
     if (password.length < 6) {
-      return res.status(400).json({ message: 'Password must be at least 6 characters' });
+      return res.status(400).json({ code: 'PASSWORD_TOO_SHORT', message: 'Password must be at least 6 characters' });
     }
 
     if (typeof name !== 'string' || name.trim().length > 80 || /[<>]/.test(name)) {
-      return res.status(400).json({ message: 'Full name must be at most 80 characters and cannot contain < or >.' });
+      return res.status(400).json({ code: 'NAME_INVALID', message: 'Full name must be at most 80 characters and cannot contain < or >.' });
     }
 
     if (!isValidPhone(phone)) {
-      return res.status(400).json({ message: PHONE_FORMAT_MESSAGE });
+      return res.status(400).json({ code: 'PHONE_INVALID', message: PHONE_FORMAT_MESSAGE });
     }
 
     // 10 sign-up attempts per IP per hour
@@ -217,21 +218,22 @@ router.post('/register', async (req: Request, res: Response) => {
     // The admin email can never be registered from the public sign-up form
     if (cleanEmail === ADMIN_EMAIL || cleanEmail === 'admin@ordercenter.iq' || cleanEmail === 'admin@gmail.com' ||
         cleanEmail === 'admin' || RESERVED_ADMIN_EMAILS.includes(cleanEmail)) {
-      return res.status(400).json({ message: 'An account with this email address already exists' });
+      return res.status(400).json({ code: 'EMAIL_TAKEN', message: 'An account with this email address already exists' });
     }
 
-    // Check if user already exists in Mongo
+    // Accounts live in MongoDB. The in-memory demo users are only used when MongoDB is NOT
+    // connected (local development); with MongoDB up they are never checked or written.
+    const dbConnected = mongoose.connection.readyState === 1;
     let existingUser: any = null;
-    try {
+    if (dbConnected) {
+      // A failed lookup must not be read as "no such account"
       existingUser = await User.findOne({ email: cleanEmail });
-    } catch (e) {}
-
-    if (!existingUser) {
+    } else {
       existingUser = memoryStore.findUserByEmail(cleanEmail);
     }
 
     if (existingUser) {
-      return res.status(400).json({ message: 'An account with this email address already exists' });
+      return res.status(400).json({ code: 'EMAIL_TAKEN', message: 'An account with this email address already exists' });
     }
 
     // Hash password
@@ -243,33 +245,28 @@ router.post('/register', async (req: Request, res: Response) => {
 
     let createdUser: any = null;
 
-    try {
-      const newUser = new User({
-        name,
-        email: cleanEmail,
-        password: hashedPassword,
-        phone: phone || '',
-        role: userRole,
-        isCustomer: !!isCustomer,
-        customerId: cleanCustomerId
-      });
-      createdUser = await newUser.save();
-    } catch (dbErr) {
-      // Memory store fallback
+    if (dbConnected) {
+      try {
+        const newUser = new User({
+          name,
+          email: cleanEmail,
+          password: hashedPassword,
+          phone: phone || '',
+          role: userRole,
+          isCustomer: !!isCustomer,
+          customerId: cleanCustomerId
+        });
+        createdUser = await newUser.save();
+      } catch (dbErr: any) {
+        // Never fall back to the in-memory store while MongoDB is up: that account would vanish on restart
+        if (dbErr?.code === 11000) {
+          return res.status(400).json({ code: 'EMAIL_TAKEN', message: 'An account with this email address already exists' });
+        }
+        throw dbErr;
+      }
+    } else {
+      // Local development without MongoDB only
       createdUser = memoryStore.addUser({
-        name,
-        email: cleanEmail,
-        password: hashedPassword,
-        phone: phone || '',
-        role: userRole as any,
-        isCustomer: !!isCustomer,
-        customerId: cleanCustomerId
-      });
-    }
-
-    // Always keep memoryStore updated
-    if (!memoryStore.findUserByEmail(cleanEmail)) {
-      memoryStore.addUser({
         name,
         email: cleanEmail,
         password: hashedPassword,
@@ -309,7 +306,7 @@ router.post('/register', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Registration error:', err);
-    return res.status(500).json({ message: 'Server error creating account' });
+    return res.status(500).json({ code: 'SERVER_ERROR', message: 'Server error creating account' });
   }
 });
 
@@ -728,7 +725,7 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
   try {
     const { email } = req.body;
     if (!email || !email.trim()) {
-      return res.status(400).json({ message: 'Please enter your email address' });
+      return res.status(400).json({ code: 'MISSING_FIELDS', message: 'Please enter your email address' });
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
@@ -813,11 +810,11 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     const { email, code, newPassword } = req.body;
 
     if (!email || !email.trim() || !code || !code.trim() || !newPassword) {
-      return res.status(400).json({ message: 'Email, verification code, and new password are required' });
+      return res.status(400).json({ code: 'MISSING_FIELDS', message: 'Email, verification code, and new password are required' });
     }
 
     if (newPassword.length < 6) {
-      return res.status(400).json({ message: 'New password must be at least 6 characters long' });
+      return res.status(400).json({ code: 'PASSWORD_TOO_SHORT', message: 'New password must be at least 6 characters long' });
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
@@ -844,7 +841,7 @@ router.post('/reset-password', async (req: Request, res: Response) => {
         } catch (e) {}
         memoryStore.updateUser(cleanEmail, { resetPasswordCode: '', resetPasswordExpires: undefined });
       }
-      return res.status(400).json({ message: 'Invalid verification code. Please check your email and try again.' });
+      return res.status(400).json({ code: 'INVALID_CODE', message: 'Invalid verification code. Please check your email and try again.' });
     };
 
     // Find user
@@ -853,7 +850,8 @@ router.post('/reset-password', async (req: Request, res: Response) => {
       user = await User.findOne({ email: cleanEmail });
     } catch (e) {}
 
-    if (!user) {
+    // In-memory demo users only when MongoDB is not connected
+    if (!user && mongoose.connection.readyState !== 1) {
       user = memoryStore.findUserByEmail(cleanEmail);
     }
 
@@ -871,7 +869,7 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     }
 
     if (Date.now() > expiresTime) {
-      return res.status(400).json({ message: 'Verification code has expired. Please request a new one.' });
+      return res.status(400).json({ code: 'CODE_EXPIRED', message: 'Verification code has expired. Please request a new one.' });
     }
 
     // Hash new password
@@ -898,6 +896,7 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     });
 
     return res.json({
+      code: 'PASSWORD_RESET',
       message: 'Your password has been successfully reset! You can now sign in with your new password.'
     });
   } catch (err: any) {

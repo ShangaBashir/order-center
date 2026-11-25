@@ -10,7 +10,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { orderApi } from '../api';
 import { AdminOrder, Customer } from '../types';
-import { formatPhoneNumber, formatDateTime, formatDisplayDate, formatOrderPrice } from '../utils/formatters';
+import { formatPhoneNumber, formatDateTime, formatDisplayDate, formatOrderPrice, normalizeDigits } from '../utils/formatters';
+import { fmt, statusLabel, placeLabel, waLink } from '../utils/customerText';
 import { OrderProgressStepper } from '../components/OrderProgressStepper';
 import { LogoutModal } from '../components/LogoutModal';
 import { useRealtimeOrders } from '../utils/realtime';
@@ -49,11 +50,6 @@ export const UserAccountPage: React.FC = () => {
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<AdminOrder | null>(null);
 
   // Redirect if not logged in (wait until the saved login has been read)
-  useEffect(() => {
-    if (!loading && !isAuthenticated) {
-      navigate('/login');
-    }
-  }, [loading, isAuthenticated, navigate]);
   useEffect(() => {
     if (!loading && !isAuthenticated) {
       navigate('/login');
@@ -102,18 +98,19 @@ export const UserAccountPage: React.FC = () => {
     setProfileSuccess('');
 
     const name = profileForm.name.trim();
-    const phone = profileForm.phone.trim();
+    // Arabic / Persian digits typed on a phone keyboard count as normal digits
+    const phone = normalizeDigits(profileForm.phone).trim();
     if (!name) {
-      setProfileError('Please enter your full name.');
+      setProfileError(t('account.err.name'));
       return;
     }
     if (/[^\d\s+\-().]/.test(phone)) {
-      setProfileError('Phone number can only contain digits (e.g. 0770 156 6233).');
+      setProfileError(t('account.err.phoneChars'));
       return;
     }
     const digits = phone.replace(/\D/g, '');
     if (digits.length < 10 || digits.length > 15) {
-      setProfileError('Phone number must be a full phone number (at least 10-11 digits, e.g. 0770 156 6233).');
+      setProfileError(t('account.err.phone'));
       return;
     }
 
@@ -122,10 +119,10 @@ export const UserAccountPage: React.FC = () => {
       const res = await orderApi.updateProfile({ name, phone });
       updateCurrentUser(res.user, res.token);
       if (res.customer !== undefined) setLinkedCustomer(res.customer ? (res.customer as Customer) : null);
-      setProfileSuccess('Your details have been saved.');
+      setProfileSuccess(t('account.saved'));
       setEditingProfile(false);
     } catch (err: any) {
-      setProfileError(err?.message || 'Could not save your details.');
+      setProfileError(err?.message || t('account.err.save'));
     } finally {
       setProfileSaving(false);
     }
@@ -203,7 +200,7 @@ export const UserAccountPage: React.FC = () => {
       setClaimId('');
       await fetchUserOrders(true);
     } catch (err: any) {
-      setClaimError(accessErrorText(err, t, 'Could not add this order'));
+      setClaimError(accessErrorText(err, t, t('account.claimError')));
     } finally {
       setClaiming(false);
     }
@@ -313,10 +310,10 @@ export const UserAccountPage: React.FC = () => {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl sm:text-3xl font-display font-bold text-slate-900 tracking-tight">
-              My Account
+              {t('account.title')}
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Manage your profile, track shipments, and access customer services.
+              {t('account.subtitle')}
             </p>
           </div>
 
@@ -325,7 +322,7 @@ export const UserAccountPage: React.FC = () => {
             className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl border border-red-200 bg-red-50/80 hover:bg-red-100 text-red-700 text-xs font-bold transition shadow-sm"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
+            <span>{t('account.signOut')}</span>
           </button>
         </div>
 
@@ -335,7 +332,7 @@ export const UserAccountPage: React.FC = () => {
           <div className="absolute top-0 right-0 w-80 h-80 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
           <div className="absolute -bottom-10 -left-10 w-60 h-60 bg-black/20 rounded-full blur-2xl pointer-events-none" />
 
-          <div className="relative z-10 flex flex-col sm:flex-row items-center sm:items-start gap-6 text-center sm:text-left">
+          <div className="relative z-10 flex flex-col sm:flex-row items-center sm:items-start gap-6 text-center sm:text-start">
             {/* Avatar */}
             <div className="relative flex-shrink-0">
               <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-amber-400 to-[#D4AF37] p-1 shadow-lg shadow-black/30">
@@ -359,16 +356,16 @@ export const UserAccountPage: React.FC = () => {
                 {user.role === 'admin' ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#D4AF37] text-black shadow-sm">
                     <ShieldCheck className="w-3.5 h-3.5" />
-                    Admin
+                    {t('account.admin')}
                   </span>
                 ) : isVerifiedCustomer ? (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-gradient-to-r from-amber-400/25 to-amber-500/30 text-amber-200 border border-amber-300/50 shadow-sm backdrop-blur-sm">
                     <Sparkles className="w-3.5 h-3.5 text-[#D4AF37] animate-pulse" />
-                    Verified Customer
+                    {t('account.verified')}
                   </span>
                 ) : (
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-white/10 text-white/90">
-                    Member
+                    {t('account.member')}
                   </span>
                 )}
               </div>
@@ -378,7 +375,7 @@ export const UserAccountPage: React.FC = () => {
               </p>
 
               {(user.phone || linkedCustomer?.phone) && (
-                <p className="text-xs text-white/70 font-mono mt-0.5">
+                <p className="text-xs text-white/70 font-mono mt-0.5" dir="ltr">
                   {formatPhoneNumber(user.phone || linkedCustomer?.phone || '')}
                 </p>
               )}
@@ -392,7 +389,7 @@ export const UserAccountPage: React.FC = () => {
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold backdrop-blur-sm transition border border-white/15 shadow-sm"
                   >
                     <Package className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    <span>Track Orders</span>
+                    <span>{t('account.trackOrders')}</span>
                   </Link>
                 )}
 
@@ -413,7 +410,7 @@ export const UserAccountPage: React.FC = () => {
                 ) : (
                   <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/25 text-amber-200 text-xs font-mono border border-amber-400/30">
                     <Hash className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    <span>ID: {user.customerId}</span>
+                    <span>{fmt(t('account.id'), { id: user.customerId || '' })}</span>
                   </div>
                 )}
               </div>
@@ -431,11 +428,11 @@ export const UserAccountPage: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wider flex items-center gap-1.5">
                     <Hash className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    Customer ID
+                    {t('account.customerId')}
                   </span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#711612] text-white flex items-center gap-1 shadow-sm">
                     <Check className="w-3 h-3 text-[#D4AF37]" />
-                    Verified
+                    {t('account.verifiedTag')}
                   </span>
                 </div>
 
@@ -445,18 +442,18 @@ export const UserAccountPage: React.FC = () => {
                   </span>
                   <button
                     onClick={handleCopyId}
-                    title="Copy Customer ID"
+                    title={t('account.copyTitle')}
                     className="p-1.5 rounded-lg hover:bg-amber-50 text-slate-500 hover:text-[#711612] transition flex items-center gap-1 text-xs font-semibold"
                   >
                     {copiedId ? (
                       <>
                         <Check className="w-4 h-4 text-emerald-600" />
-                        <span className="text-emerald-700 text-[10px]">Copied</span>
+                        <span className="text-emerald-700 text-[10px]">{t('account.copied')}</span>
                       </>
                     ) : (
                       <>
                         <Copy className="w-4 h-4" />
-                        <span className="text-[10px]">Copy</span>
+                        <span className="text-[10px]">{t('account.copy')}</span>
                       </>
                     )}
                   </button>
@@ -466,7 +463,7 @@ export const UserAccountPage: React.FC = () => {
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/70 text-[11px] text-slate-700 space-y-1">
                     <div className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1">
                       <MapPin className="w-3 h-3 text-[#711612]" />
-                      Saved Delivery Address
+                      {t('account.savedAddress')}
                     </div>
                     <p className="line-clamp-2 text-slate-800 font-medium">
                       {linkedCustomer.address}
@@ -475,12 +472,12 @@ export const UserAccountPage: React.FC = () => {
                 )}
 
                 <p className="text-[11px] text-slate-600 leading-relaxed">
-                  Use your Customer ID whenever ordering with Order Center or contacting customer service to automatically assign your packages.
+                  {t('account.idHint')}
                 </p>
 
                 <div className="pt-2 border-t border-amber-200/60 flex items-center justify-end text-xs">
                   <span className="text-[10px] text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded font-bold">
-                    Active Customer
+                    {t('account.activeCustomer')}
                   </span>
                 </div>
               </div>
@@ -527,24 +524,24 @@ export const UserAccountPage: React.FC = () => {
             <div className="rounded-2xl bg-white p-5 border border-slate-200 shadow-sm space-y-3">
               <div className="flex items-center gap-2 text-slate-800">
                 <MessageCircle className="w-4 h-4 text-[#711612]" />
-                <h3 className="text-xs font-bold uppercase tracking-wider">Customer Helpdesk</h3>
+                <h3 className="text-xs font-bold uppercase tracking-wider">{t('account.helpdesk')}</h3>
               </div>
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Need to place an order from SHEIN, Amazon, or Alibaba? Message our team directly with your Customer ID.
+                {t('account.helpdesk.desc')}
               </p>
               <a
-                href={`https://wa.me/9647701566233?text=${encodeURIComponent(
+                href={waLink(
                   isVerifiedCustomer
-                    ? `Hello Order Center, I am customer ID: ${user.customerId} (${user.name}). I would like to place an order.`
-                    : `Hello Order Center, my name is ${user.name}. I would like to register as a customer and get a Customer ID.`
-                )}`}
+                    ? fmt(t('account.waOrder'), { id: user.customerId || '', name: user.name })
+                    : fmt(t('account.waRegister'), { name: user.name })
+                )}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center justify-center gap-2 w-full px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
-                <span>Contact via WhatsApp</span>
-                <ExternalLink className="w-3 h-3 ml-auto opacity-70" />
+                <span>{t('account.whatsapp')}</span>
+                <ExternalLink className="w-3 h-3 ms-auto opacity-70" />
               </a>
             </div>
           </div>
@@ -557,7 +554,7 @@ export const UserAccountPage: React.FC = () => {
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
                   <User className="w-4 h-4 text-[#711612]" />
-                  <span>Personal Details</span>
+                  <span>{t('account.personal')}</span>
                 </h2>
                 {user.role !== 'admin' && !editingProfile ? (
                   <button
@@ -567,11 +564,11 @@ export const UserAccountPage: React.FC = () => {
                     className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold text-[#711612] border border-[#711612]/30 hover:bg-[#711612]/5 transition"
                   >
                     <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit name / phone</span>
+                    <span>{t('account.edit')}</span>
                   </button>
                 ) : (
                   <span className="text-[11px] text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full font-semibold border border-emerald-200">
-                    Active
+                    {t('account.active')}
                   </span>
                 )}
               </div>
@@ -587,7 +584,7 @@ export const UserAccountPage: React.FC = () => {
                 <form id="profile-form" onSubmit={handleSaveProfile} className="space-y-3 p-4 rounded-xl border border-[#711612]/20 bg-amber-50/40">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label htmlFor="profile-name" className="block text-[11px] text-slate-500 uppercase font-semibold mb-1">Full Name</label>
+                      <label htmlFor="profile-name" className="block text-[11px] text-slate-500 uppercase font-semibold mb-1">{t('account.fullName')}</label>
                       <input
                         id="profile-name"
                         type="text"
@@ -598,20 +595,21 @@ export const UserAccountPage: React.FC = () => {
                       />
                     </div>
                     <div>
-                      <label htmlFor="profile-phone" className="block text-[11px] text-slate-500 uppercase font-semibold mb-1">Phone Number</label>
+                      <label htmlFor="profile-phone" className="block text-[11px] text-slate-500 uppercase font-semibold mb-1">{t('account.phone')}</label>
                       <input
                         id="profile-phone"
                         type="tel"
                         inputMode="tel"
                         value={profileForm.phone}
                         placeholder="0770 123 4567"
-                        onChange={e => setProfileForm({ ...profileForm, phone: e.target.value })}
+                        dir="ltr"
+                        onChange={e => setProfileForm({ ...profileForm, phone: normalizeDigits(e.target.value) })}
                         className="w-full text-sm font-mono border border-slate-300 rounded-lg py-2 px-3 bg-white focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20"
                       />
                     </div>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Use your full mobile number (10-11 digits). You can change your phone number up to 5 times a day.
+                    {t('account.phoneHint')}
                   </p>
                   {profileError && (
                     <div id="profile-error" role="alert" className="flex items-start gap-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
@@ -625,7 +623,7 @@ export const UserAccountPage: React.FC = () => {
                       onClick={() => { setEditingProfile(false); setProfileError(''); }}
                       className="px-3.5 py-2 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100"
                     >
-                      Cancel
+                      {t('account.cancel')}
                     </button>
                     <button
                       id="profile-save-btn"
@@ -633,7 +631,7 @@ export const UserAccountPage: React.FC = () => {
                       disabled={profileSaving}
                       className="px-4 py-2 rounded-lg text-xs font-bold text-white bg-[#711612] hover:bg-[#5c110e] disabled:opacity-60"
                     >
-                      {profileSaving ? 'Saving...' : 'Save'}
+                      {profileSaving ? t('account.saving') : t('account.save')}
                     </button>
                   </div>
                 </form>
@@ -641,34 +639,36 @@ export const UserAccountPage: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
-                  <div className="text-[11px] text-slate-400 uppercase font-semibold">Full Name</div>
+                  <div className="text-[11px] text-slate-400 uppercase font-semibold">{t('account.fullName')}</div>
                   <div className="text-sm font-bold text-slate-800 mt-0.5 truncate">{user.name}</div>
                 </div>
 
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
-                  <div className="text-[11px] text-slate-400 uppercase font-semibold">Email Address</div>
+                  <div className="text-[11px] text-slate-400 uppercase font-semibold">{t('account.email')}</div>
                   <div className="text-sm font-bold text-slate-800 mt-0.5 truncate">{user.email}</div>
                 </div>
 
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
-                  <div className="text-[11px] text-slate-400 uppercase font-semibold">Phone Number</div>
-                  <div id="account-phone" className="text-sm font-bold text-slate-800 font-mono mt-0.5">
+                  <div className="text-[11px] text-slate-400 uppercase font-semibold">{t('account.phone')}</div>
+                  <div id="account-phone" className="text-sm font-bold text-slate-800 font-mono mt-0.5" dir="ltr">
                     {user.phone || linkedCustomer?.phone
                       ? formatPhoneNumber(user.phone || linkedCustomer?.phone || '')
-                      : 'Not specified'}
+                      : t('account.notSpecified')}
                   </div>
                   {linkedCustomer?.phone && user.phone &&
                     linkedCustomer.phone.replace(/\D/g, '').slice(-10) !== user.phone.replace(/\D/g, '').slice(-10) && (
                     <div id="onfile-phone" className="text-[11px] text-slate-500 mt-1">
-                      Order Center has <span className="font-mono font-semibold text-slate-700">{formatPhoneNumber(linkedCustomer.phone)}</span> on file for your Customer ID.
+                      {fmt(t('account.onFile'), { phone: '\u2066' + formatPhoneNumber(linkedCustomer.phone) + '\u2069' })}
                     </div>
                   )}
                 </div>
 
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
-                  <div className="text-[11px] text-slate-400 uppercase font-semibold">Account Role</div>
-                  <div className="text-sm font-bold text-slate-800 capitalize mt-0.5">
-                    {isVerifiedCustomer ? 'Verified Customer' : user.role || 'User'}
+                  <div className="text-[11px] text-slate-400 uppercase font-semibold">{t('account.role')}</div>
+                  <div className="text-sm font-bold text-slate-800 mt-0.5">
+                    {isVerifiedCustomer
+                      ? t('account.verified')
+                      : t(`account.role.${user.role === 'admin' ? 'admin' : user.role === 'customer' ? 'customer' : 'user'}`)}
                   </div>
                 </div>
 
@@ -676,7 +676,7 @@ export const UserAccountPage: React.FC = () => {
                   <div className="sm:col-span-2 p-3 bg-slate-50/80 rounded-xl border border-slate-100">
                     <div className="text-[11px] text-slate-400 uppercase font-semibold flex items-center gap-1">
                       <MapPin className="w-3 h-3 text-[#711612]" />
-                      <span>Delivery Address</span>
+                      <span>{t('account.address')}</span>
                     </div>
                     <div className="text-xs font-medium text-slate-800 mt-0.5">
                       {linkedCustomer.address}
@@ -694,7 +694,7 @@ export const UserAccountPage: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <Package className="w-4 h-4 text-[#711612]" />
                   <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-                    My Orders & Shipments
+                    {t('account.orders')}
                   </h2>
                   <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
                     {orders.length}
@@ -704,18 +704,18 @@ export const UserAccountPage: React.FC = () => {
                 <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
                   {/* Order Search moved UP into header */}
                   <div className="relative w-full sm:w-56">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search orders..."
-                      className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:border-[#711612]"
+                      placeholder={t('account.searchOrders')}
+                      className="w-full ps-8 pe-7 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:border-[#711612]"
                     />
                     {searchQuery && (
                       <button
                         onClick={() => setSearchQuery('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                        className="absolute end-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -726,8 +726,8 @@ export const UserAccountPage: React.FC = () => {
                     to="/track"
                     className="text-xs font-bold text-[#711612] hover:underline flex items-center gap-1 whitespace-nowrap flex-shrink-0"
                   >
-                    <span>Track by Number</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <span>{t('account.trackByNumber')}</span>
+                    <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
                   </Link>
                 </div>
               </div>
@@ -735,12 +735,12 @@ export const UserAccountPage: React.FC = () => {
               {/* Status Filter Tabs: All fully visible with flex-wrap, no scrollbar */}
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 {([
-                  { id: 'All', label: 'All', count: orderCounts.all },
-                  { id: 'Purchased', label: 'Purchased', count: orderCounts.purchased },
-                  { id: 'Received in Warehouse', label: 'Received in Warehouse', count: orderCounts.received },
-                  { id: 'Dispatched from Warehouse', label: 'Dispatched from Warehouse', count: orderCounts.dispatched },
-                  { id: 'Arrived', label: 'Arrived', count: orderCounts.arrived },
-                  { id: 'Done', label: 'Done', count: orderCounts.done },
+                  { id: 'All', label: t('account.tab.all'), count: orderCounts.all },
+                  { id: 'Purchased', label: t('progress.s1'), count: orderCounts.purchased },
+                  { id: 'Received in Warehouse', label: t('progress.s2'), count: orderCounts.received },
+                  { id: 'Dispatched from Warehouse', label: t('progress.s3'), count: orderCounts.dispatched },
+                  { id: 'Arrived', label: t('progress.s4'), count: orderCounts.arrived },
+                  { id: 'Done', label: t('progress.s5'), count: orderCounts.done },
                 ] as const).map(tab => {
                   const isActive = statusFilter === tab.id;
                   return (
@@ -771,7 +771,7 @@ export const UserAccountPage: React.FC = () => {
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <div className="relative flex-1">
-                    <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <Hash className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                     <input
                       type="text"
                       value={claimId}
@@ -782,7 +782,7 @@ export const UserAccountPage: React.FC = () => {
                       }}
                       placeholder={t('claim.placeholder')}
                       aria-label={t('claim.title')}
-                      className="w-full pl-9 pr-4 py-2 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border font-mono transition bg-white"
+                      className="w-full ps-9 pe-4 py-2 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border font-mono transition bg-white"
                     />
                   </div>
                   <button
@@ -815,7 +815,7 @@ export const UserAccountPage: React.FC = () => {
               {loadingOrders ? (
                 <div className="p-8 text-center text-slate-400 text-xs">
                   <div className="w-6 h-6 border-2 border-[#711612] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-                  Loading your orders...
+                  {t('account.loadingOrders')}
                 </div>
               ) : filteredOrders.length > 0 ? (
                 <div className="space-y-3">
@@ -838,7 +838,7 @@ export const UserAccountPage: React.FC = () => {
                           </div>
 
                           <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getCustomerBadgeClass(order.status)}`}>
-                            {order.status}
+                            {statusLabel(order.status, t)}
                           </span>
                         </div>
 
@@ -858,15 +858,19 @@ export const UserAccountPage: React.FC = () => {
                             )}
                             <div>
                               <span className="font-semibold text-slate-900 line-clamp-1">
-                                {order.productName || 'Order Package'}
+                                {order.productName || t('account.orderPackage')}
                               </span>
-                              <span className="text-[11px] text-slate-500">
-                                Qty: {order.quantity || 1} • {order.originCountry || 'China'} → {order.destinationCountry || 'Iraq'}
+                              <span className="block text-[11px] text-slate-500">
+                                {fmt(t('account.qtyLine'), {
+                                  qty: order.quantity || 1,
+                                  from: placeLabel('country', order.originCountry || 'China', t),
+                                  to: placeLabel('country', order.destinationCountry || 'Iraq', t),
+                                })}
                               </span>
                             </div>
                           </div>
 
-                          <span className="font-bold text-slate-900 text-sm sm:text-right">
+                          <span className="font-bold text-slate-900 text-sm sm:text-end">
                             <bdi dir="ltr">{formatOrderPrice(order.totalPrice, order.currency)}</bdi>
                           </span>
                         </div>
@@ -881,14 +885,14 @@ export const UserAccountPage: React.FC = () => {
                           <div className="flex items-center gap-3 flex-wrap">
                             <span className="flex items-center gap-1">
                               <Clock className="w-3 h-3" />
-                              <span>{order.createdAt ? formatDateTime(order.createdAt) : 'Recent'}</span>
+                              <span>{order.createdAt ? <bdi dir="ltr">{formatDateTime(order.createdAt)}</bdi> : t('account.recent')}</span>
                             </span>
                             {order.estimatedDelivery && (
                               <span className="flex items-center gap-1 text-slate-600 font-medium">
-                                <span>Est: {formatDisplayDate(order.estimatedDelivery)}</span>
+                                <span>{fmt(t('account.est'), { date: formatDisplayDate(order.estimatedDelivery) })}</span>
                                 {order.approximateDeliveryDate && (
                                   <span className="text-[#711612] font-bold">
-                                    (Close: {formatDisplayDate(order.approximateDeliveryDate)})
+                                    ({fmt(t('account.close'), { date: formatDisplayDate(order.approximateDeliveryDate) })})
                                   </span>
                                 )}
                               </span>
@@ -900,14 +904,14 @@ export const UserAccountPage: React.FC = () => {
                               onClick={() => setSelectedOrderDetails(order)}
                               className="font-semibold text-slate-600 hover:text-slate-900"
                             >
-                              Details
+                              {t('account.details')}
                             </button>
                             <Link
-                              to={`/track?q=${order.trackingNumber || order.orderId}`}
+                              to={`/track?q=${encodeURIComponent(order.trackingNumber || order.orderId)}`}
                               className="font-bold text-[#711612] hover:underline flex items-center gap-1"
                             >
                               <Truck className="w-3.5 h-3.5" />
-                              <span>Track Live</span>
+                              <span>{t('account.trackLive')}</span>
                             </Link>
                           </div>
                         </div>
@@ -919,19 +923,19 @@ export const UserAccountPage: React.FC = () => {
                 <div className="p-8 text-center bg-slate-50/60 rounded-xl border border-dashed border-slate-200">
                   <Package className="w-10 h-10 text-slate-300 mx-auto mb-2" />
                   <h4 className="text-xs font-bold text-slate-700">
-                    {searchQuery ? 'No Orders Match Your Search' : 'No Orders Linked Yet'}
+                    {searchQuery ? t('account.noMatch') : t('account.noOrders')}
                   </h4>
                   <p className="text-[11px] text-slate-500 mt-1 max-w-sm mx-auto">
                     {searchQuery
-                      ? 'Try clearing your search terms or status filters.'
-                      : `Your account is connected with Customer ID ${user.customerId}. Any new orders assigned to your customer profile will appear here automatically.`}
+                      ? t('account.noMatch.desc')
+                      : fmt(t('account.noOrders.desc'), { id: user.customerId || '' })}
                   </p>
                   <div className="mt-4 flex justify-center gap-3">
                     <Link
                       to="/track"
                       className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100"
                     >
-                      Track by Number
+                      {t('account.trackByNumber')}
                     </Link>
                   </div>
                 </div>
@@ -1122,7 +1126,7 @@ export const UserAccountPage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Package className="w-5 h-5 text-[#D4AF37]" />
                 <h3 className="font-bold text-base font-display">
-                  Order #{selectedOrderDetails.orderId}
+                  {fmt(t('account.order'), { id: selectedOrderDetails.orderId })}
                 </h3>
               </div>
               <button
@@ -1136,13 +1140,13 @@ export const UserAccountPage: React.FC = () => {
             <div className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div>
-                  <span className="text-[11px] text-slate-400 font-semibold uppercase">Status</span>
+                  <span className="text-[11px] text-slate-400 font-semibold uppercase">{t('account.status')}</span>
                   <div className="text-sm font-bold text-slate-900 mt-0.5">
-                    {selectedOrderDetails.status}
+                    {statusLabel(selectedOrderDetails.status, t)}
                   </div>
                 </div>
-                <div className="text-right">
-                  <span className="text-[11px] text-slate-400 font-semibold uppercase">Total Price</span>
+                <div className="text-end">
+                  <span className="text-[11px] text-slate-400 font-semibold uppercase">{t('account.totalPrice')}</span>
                   <div className="text-sm font-bold text-[#711612] mt-0.5">
                     <bdi dir="ltr">{formatOrderPrice(selectedOrderDetails.totalPrice, selectedOrderDetails.currency)}</bdi>
                   </div>
@@ -1158,7 +1162,7 @@ export const UserAccountPage: React.FC = () => {
               </div>
 
               <div>
-                <span className="text-[11px] text-slate-400 font-semibold uppercase">Product</span>
+                <span className="text-[11px] text-slate-400 font-semibold uppercase">{t('account.product')}</span>
                 <p className="text-sm font-semibold text-slate-800 mt-0.5">
                   {selectedOrderDetails.productName}
                 </p>
@@ -1169,7 +1173,7 @@ export const UserAccountPage: React.FC = () => {
                     rel="noreferrer"
                     className="text-xs text-[#711612] hover:underline inline-flex items-center gap-1 mt-1 font-medium"
                   >
-                    <span>View Product Store Page</span>
+                    <span>{t('account.viewProduct')}</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 )}
@@ -1177,23 +1181,23 @@ export const UserAccountPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-100">
                 <div>
-                  <span className="text-slate-400 uppercase text-[10px] font-semibold">Origin</span>
-                  <p className="font-bold text-slate-700 mt-0.5">{selectedOrderDetails.originCountry || 'China'}</p>
+                  <span className="text-slate-400 uppercase text-[10px] font-semibold">{t('account.origin')}</span>
+                  <p className="font-bold text-slate-700 mt-0.5">{placeLabel('country', selectedOrderDetails.originCountry || 'China', t)}</p>
                 </div>
                 <div>
-                  <span className="text-slate-400 uppercase text-[10px] font-semibold">Destination</span>
-                  <p className="font-bold text-slate-700 mt-0.5">{selectedOrderDetails.destinationCountry || 'Iraq'}</p>
+                  <span className="text-slate-400 uppercase text-[10px] font-semibold">{t('account.destination')}</span>
+                  <p className="font-bold text-slate-700 mt-0.5">{placeLabel('country', selectedOrderDetails.destinationCountry || 'Iraq', t)}</p>
                 </div>
                 <div>
-                  <span className="text-slate-400 uppercase text-[10px] font-semibold">Shipping Method</span>
-                  <p className="font-bold text-slate-700 mt-0.5">{selectedOrderDetails.shippingMethod || 'Express Air'}</p>
+                  <span className="text-slate-400 uppercase text-[10px] font-semibold">{t('account.shippingMethod')}</span>
+                  <p className="font-bold text-slate-700 mt-0.5">{placeLabel('method', selectedOrderDetails.shippingMethod || 'Express Air', t)}</p>
                 </div>
                 <div>
-                  <span className="text-slate-400 uppercase text-[10px] font-semibold">Est. Delivery</span>
-                  <p className="font-bold text-slate-700 mt-0.5">{selectedOrderDetails.estimatedDelivery ? formatDisplayDate(selectedOrderDetails.estimatedDelivery) : 'Pending'}</p>
+                  <span className="text-slate-400 uppercase text-[10px] font-semibold">{t('account.estDelivery')}</span>
+                  <p className="font-bold text-slate-700 mt-0.5">{selectedOrderDetails.estimatedDelivery ? formatDisplayDate(selectedOrderDetails.estimatedDelivery) : t('account.pending')}</p>
                   {selectedOrderDetails.approximateDeliveryDate && (
                     <p className="text-[10px] font-bold text-amber-800 mt-0.5">
-                      Target: {formatDisplayDate(selectedOrderDetails.approximateDeliveryDate)}
+                      {fmt(t('account.target'), { date: formatDisplayDate(selectedOrderDetails.approximateDeliveryDate) })}
                     </p>
                   )}
                 </div>
@@ -1202,16 +1206,16 @@ export const UserAccountPage: React.FC = () => {
               {selectedOrderDetails.statusHistory && selectedOrderDetails.statusHistory.length > 0 && (
                 <div className="space-y-2 pt-2 border-t border-slate-100">
                   <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-                    Status Timeline
+                    {t('account.timeline')}
                   </span>
                   <div className="space-y-2.5">
                     {selectedOrderDetails.statusHistory.map((step, idx) => (
                       <div key={idx} className="flex items-start gap-2.5 text-xs">
                         <div className="w-2 h-2 rounded-full bg-[#711612] mt-1.5 flex-shrink-0" />
                         <div>
-                          <div className="font-bold text-slate-800">{step.status}</div>
+                          <div className="font-bold text-slate-800">{statusLabel(step.status, t)}</div>
                           {step.note && <p className="text-[11px] text-slate-500">{step.note}</p>}
-                          <span className="text-[10px] text-slate-400">
+                          <span className="text-[10px] text-slate-400" dir="ltr">
                             {formatDateTime(step.date)}
                           </span>
                         </div>
@@ -1223,17 +1227,17 @@ export const UserAccountPage: React.FC = () => {
 
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
                 <Link
-                  to={`/track?q=${selectedOrderDetails.trackingNumber || selectedOrderDetails.orderId}`}
+                  to={`/track?q=${encodeURIComponent(selectedOrderDetails.trackingNumber || selectedOrderDetails.orderId)}`}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#711612] hover:bg-[#5a110e] text-white text-xs font-bold transition shadow-sm"
                 >
                   <Truck className="w-3.5 h-3.5 text-[#D4AF37]" />
-                  <span>Open Public Live Tracking</span>
+                  <span>{t('account.openTracking')}</span>
                 </Link>
                 <button
                   onClick={() => setSelectedOrderDetails(null)}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
                 >
-                  Close
+                  {t('account.closeBtn')}
                 </button>
               </div>
             </div>

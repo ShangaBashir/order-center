@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AdminUser } from '../types';
-import { orderApi } from '../api';
+import { orderApi, SESSION_EXPIRED_EVENT } from '../api';
 
 interface AuthContextType {
   user: AdminUser | null;
@@ -24,62 +25,100 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+// Two separate saved sessions: the admin dashboard (/admin/*) and the public website.
+// Each area only ever reads and uses its own one, so public pages never silently act with the
+// admin token, and signing out clears the session that is actually in use.
+type Slot = 'admin' | 'user';
+const KEYS: Record<Slot, { token: string; user: string }> = {
+  admin: { token: 'ordercenter_admin_token', user: 'ordercenter_admin_user' },
+  user: { token: 'ordercenter_user_token', user: 'ordercenter_user_user' },
+};
+const slotForPath = (path: string): Slot => (path.startsWith('/admin') ? 'admin' : 'user');
+const slotForRole = (role?: string): Slot => (role === 'admin' ? 'admin' : 'user');
+const saveSlot = (slot: Slot, token: string | null, user: AdminUser | null) => {
+  if (token) localStorage.setItem(KEYS[slot].token, token);
+  if (user) localStorage.setItem(KEYS[slot].user, JSON.stringify(user));
+};
+const clearSlot = (slot: Slot) => {
+  localStorage.removeItem(KEYS[slot].token);
+  localStorage.removeItem(KEYS[slot].user);
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AdminUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // The area (admin / website) whose saved session is in the state; until the new area's session
+  // is read, the screens see "loading" instead of the other area's user for one render.
+  const [loadedArea, setLoadedArea] = useState<Slot | null>(null);
+  // Which saved session the state above came from
+  const slotRef = useRef<Slot>('user');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const area = slotForPath(location.pathname);
 
+  // Load the session of the current area; again whenever the visitor moves between the
+  // public website and the admin dashboard.
   useEffect(() => {
-    const isAdminRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
-    
-    // Select appropriate storage keys so public customer sessions don't overwrite Admin Dashboard sessions
-    let savedToken = isAdminRoute
-      ? localStorage.getItem('ordercenter_admin_token')
-      : (localStorage.getItem('ordercenter_user_token') || localStorage.getItem('ordercenter_admin_token'));
-    let savedUser = isAdminRoute
-      ? localStorage.getItem('ordercenter_admin_user')
-      : (localStorage.getItem('ordercenter_user_user') || localStorage.getItem('ordercenter_admin_user'));
-
+    const slot = area;
+    const savedToken = localStorage.getItem(KEYS[slot].token);
+    const savedUser = localStorage.getItem(KEYS[slot].user);
+    slotRef.current = slot;
+    let parsedUser: AdminUser | null = null;
     if (savedToken && savedUser) {
       try {
-        setToken(savedToken);
-        const parsedUser = JSON.parse(savedUser);
-        setUser(parsedUser);
-        // The saved copy can be out of date (e.g. Customer ID connected on another device):
-        // refresh it from the server so the account page shows the right orders.
-        if (!isAdminRoute && parsedUser?.role !== 'admin') {
-          orderApi.getMe().then(res => {
-            const fresh = res?.user;
-            if (!fresh || fresh.email !== parsedUser.email) return;
-            const merged = { ...parsedUser, ...fresh };
-            setUser(merged);
-            localStorage.setItem('ordercenter_user_user', JSON.stringify(merged));
-          }).catch(() => {});
-        }
+        parsedUser = JSON.parse(savedUser);
       } catch (e) {
-        if (isAdminRoute) {
-          localStorage.removeItem('ordercenter_admin_token');
-          localStorage.removeItem('ordercenter_admin_user');
-        } else {
-          localStorage.removeItem('ordercenter_user_token');
-          localStorage.removeItem('ordercenter_user_user');
-        }
+        clearSlot(slot);
       }
     }
+    if (parsedUser && savedToken) {
+      setToken(savedToken);
+      setUser(parsedUser);
+      // The saved copy can be out of date (e.g. Customer ID connected on another device):
+      // refresh it from the server so the account page shows the right orders.
+      if (slot === 'user' && parsedUser.role !== 'admin') {
+        const saved = parsedUser;
+        orderApi.getMe().then(res => {
+          const fresh = res?.user;
+          if (!fresh || fresh.email !== saved.email || slotRef.current !== 'user') return;
+          const merged = { ...saved, ...fresh };
+          setUser(merged);
+          localStorage.setItem(KEYS.user.user, JSON.stringify(merged));
+        }).catch(() => {});
+      }
+    } else {
+      setToken(null);
+      setUser(null);
+    }
+    setLoadedArea(slot);
     setLoading(false);
-  }, []);
+  }, [area]);
+
+  // The server refused the saved customer session (expired or invalid token): the API layer has
+  // already removed it; reset the state and send the visitor to sign in again.
+  useEffect(() => {
+    const onExpired = () => {
+      if (slotRef.current !== 'user') return;
+      setToken(null);
+      setUser(null);
+      navigate('/login?expired=1', { replace: true });
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, [navigate]);
+
+  const applySession = (newToken: string | null, newUser: AdminUser) => {
+    const slot = slotForRole(newUser.role);
+    slotRef.current = slot;
+    if (newToken) setToken(newToken);
+    setUser(newUser);
+    saveSlot(slot, newToken, newUser);
+  };
 
   const login = async (email: string, pass: string) => {
     const data = await orderApi.login(email, pass);
-    setToken(data.token);
-    setUser(data.user);
-    if (data.user.role === 'admin') {
-      localStorage.setItem('ordercenter_admin_token', data.token);
-      localStorage.setItem('ordercenter_admin_user', JSON.stringify(data.user));
-    } else {
-      localStorage.setItem('ordercenter_user_token', data.token);
-      localStorage.setItem('ordercenter_user_user', JSON.stringify(data.user));
-    }
+    applySession(data.token, data.user);
     return data.user;
   };
 
@@ -92,83 +131,48 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     customerId?: string;
   }) => {
     const res = await orderApi.register(data);
+    // Public sign-up never creates admin accounts: always the website session
+    slotRef.current = 'user';
     setToken(res.token);
     setUser(res.user);
-    // Public registration saves client user keys so Admin dashboard sessions are preserved
-    localStorage.setItem('ordercenter_user_token', res.token);
-    localStorage.setItem('ordercenter_user_user', JSON.stringify(res.user));
+    saveSlot('user', res.token, res.user);
   };
 
   const updateCurrentUser = (newUser: AdminUser, newToken?: string) => {
-    setUser(newUser);
-    if (newUser.role === 'admin') {
-      localStorage.setItem('ordercenter_admin_user', JSON.stringify(newUser));
-      if (newToken) {
-        setToken(newToken);
-        localStorage.setItem('ordercenter_admin_token', newToken);
-      }
-    } else {
-      localStorage.setItem('ordercenter_user_user', JSON.stringify(newUser));
-      if (newToken) {
-        setToken(newToken);
-        localStorage.setItem('ordercenter_user_token', newToken);
-      }
-    }
+    applySession(newToken || null, newUser);
   };
 
   const linkCustomerId = async (custId: string) => {
     const res = await orderApi.linkCustomerId(custId);
-    setToken(res.token);
-    setUser(res.user);
-    if (res.user.role === 'admin') {
-      localStorage.setItem('ordercenter_admin_token', res.token);
-      localStorage.setItem('ordercenter_admin_user', JSON.stringify(res.user));
-    } else {
-      localStorage.setItem('ordercenter_user_token', res.token);
-      localStorage.setItem('ordercenter_user_user', JSON.stringify(res.user));
-    }
+    applySession(res.token, res.user);
     return res;
   };
 
   const unlinkCustomerId = async () => {
     const res = await orderApi.unlinkCustomerId();
-    setToken(res.token);
-    setUser(res.user);
-    if (res.user.role === 'admin') {
-      localStorage.setItem('ordercenter_admin_token', res.token);
-      localStorage.setItem('ordercenter_admin_user', JSON.stringify(res.user));
-    } else {
-      localStorage.setItem('ordercenter_user_token', res.token);
-      localStorage.setItem('ordercenter_user_user', JSON.stringify(res.user));
-    }
+    applySession(res.token, res.user);
   };
 
   const logout = () => {
+    // Clear the session that is actually in use (e.g. an admin who signed in on /login)
+    clearSlot(slotRef.current);
     setToken(null);
     setUser(null);
-    const isAdminRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
-    if (isAdminRoute) {
-      localStorage.removeItem('ordercenter_admin_token');
-      localStorage.removeItem('ordercenter_admin_user');
-    } else {
-      localStorage.removeItem('ordercenter_user_token');
-      localStorage.removeItem('ordercenter_user_user');
-    }
   };
 
   return (
     <AuthContext.Provider
       value={{
-        user,
-        token,
-        isAuthenticated: !!token && !!user,
+        user: loadedArea === area ? user : null,
+        token: loadedArea === area ? token : null,
+        isAuthenticated: loadedArea === area && !!token && !!user,
         login,
         register,
         linkCustomerId,
         unlinkCustomerId,
         updateCurrentUser,
         logout,
-        loading
+        loading: loading || loadedArea !== area
       }}
     >
       {children}

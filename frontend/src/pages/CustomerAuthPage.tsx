@@ -1,30 +1,35 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom';
 import {
   User, Mail, Lock, Phone, Hash, ArrowRight,
   CheckCircle2, AlertCircle, Eye, EyeOff,
-  KeyRound, ArrowLeft, RefreshCw, Clock
+  KeyRound, ArrowLeft, RefreshCw, Clock, MessageCircle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { orderApi } from '../api';
 import { formatPhoneNumber } from '../utils/formatters';
+import { authErrorText, fmt, waLink } from '../utils/customerText';
 
 export const CustomerAuthPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const initialMode = searchParams.get('mode') === 'register' ? 'register' : 'login';
+  const location = useLocation();
+  const { t } = useLanguage();
+  // /register and ?mode=register both open the Create Account tab
+  const initialMode = searchParams.get('mode') === 'register' || location.pathname === '/register' ? 'register' : 'login';
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(initialMode);
+  useEffect(() => {
+    if (location.pathname === '/register' || searchParams.get('mode') === 'register') setMode('register');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
 
   const { login, register, isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
 
-  // Redirect if already authenticated
+  // Redirect if already authenticated (admins to the dashboard, everyone else to the home page)
   React.useEffect(() => {
     if (isAuthenticated) {
-      if (user?.role === 'admin') {
-        navigate('/admin');
-      } else {
-        navigate('/');
-      }
+      navigate(user?.role === 'admin' ? '/admin' : '/', { replace: true });
     }
   }, [isAuthenticated, user, navigate]);
 
@@ -35,9 +40,10 @@ export const CustomerAuthPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // The Customer Choice for Registration
-  const [isCustomer, setIsCustomer] = useState(false);
-  const [customerId, setCustomerId] = useState('');
+  // The saved session was refused by the server (see api/index.ts): "Please sign in again"
+  const sessionExpired = searchParams.get('expired') === '1';
+  // Forgot password: e-mail sending is down (server answer 503 EMAIL_UNAVAILABLE)
+  const [emailUnavailable, setEmailUnavailable] = useState(false);
 
   // Forgot Password State
   const [forgotStep, setForgotStep] = useState<'request' | 'verify'>('request');
@@ -57,7 +63,7 @@ export const CustomerAuthPage: React.FC = () => {
   const CODE_VALID_SECONDS = 600;
   const RESEND_AFTER_SECONDS = 60;
   const resendWait = Math.max(0, countdown - (CODE_VALID_SECONDS - RESEND_AFTER_SECONDS));
-  const formatCountdown = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const formatCountdown = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
   useEffect(() => {
     let timer: any = null;
     if (countdown > 0) {
@@ -74,6 +80,7 @@ export const CustomerAuthPage: React.FC = () => {
     setMode(newMode);
     setError('');
     setSuccessMsg('');
+    setEmailUnavailable(false);
     if (newMode === 'forgot') {
       setForgotStep('request');
       setForgotEmail(email.trim());
@@ -93,66 +100,57 @@ export const CustomerAuthPage: React.FC = () => {
 
     try {
       if (mode === 'login') {
-        await login(email, password);
-        setSuccessMsg('Welcome back! Logging you in...');
-        setTimeout(() => {
-          navigate('/');
-        }, 800);
+        const signedIn = await login(email, password);
+        setSuccessMsg(t('auth.ok.login'));
+        // Straight to the right place: no delayed second redirect (that bounced admins to "/")
+        navigate(signedIn?.role === 'admin' ? '/admin' : '/', { replace: true });
       } else if (mode === 'register') {
         // Register validation
         if (!name.trim()) {
-          setError('Please enter your full name.');
+          setError(t('auth.err.name'));
           setLoading(false);
           return;
         }
 
         if (!email.trim()) {
-          setError('Please enter your email address.');
+          setError(t('auth.err.email'));
           setLoading(false);
           return;
         }
 
         // Phone number is strictly required
         if (!phone.trim()) {
-          setError('Phone number is required to register an account.');
+          setError(t('auth.err.phoneRequired'));
           setLoading(false);
           return;
         }
         const phoneDigits = phone.replace(/\D/g, '');
         if (/[^\d\s+\-().]/.test(phone.trim()) || phoneDigits.length < 10 || phoneDigits.length > 15) {
-          setError('Phone number must be a full phone number (at least 10-11 digits, e.g. 0770 156 6233).');
+          setError(t('auth.err.phoneFormat'));
           setLoading(false);
           return;
         }
 
         if (password.length < 6) {
-          setError('Password must be at least 6 characters long.');
+          setError(t('auth.err.password'));
           setLoading(false);
           return;
         }
 
-        if (isCustomer && !customerId.trim()) {
-          setError('Please provide your Customer ID or select "No, New User" if you do not have one.');
-          setLoading(false);
-          return;
-        }
-
+        // No Customer ID at sign-up: the server never accepts one there. Customers link it
+        // afterwards in My Account, where it is checked.
         await register({
           name: name.trim(),
           email: email.trim(),
           password,
           phone: phone.trim(),
-          isCustomer,
-          customerId: isCustomer ? customerId.trim().toUpperCase() : ''
         });
 
-        setSuccessMsg('Account created successfully! Welcome to Order Center.');
-        setTimeout(() => {
-          navigate('/');
-        }, 1200);
+        setSuccessMsg(t('auth.ok.register'));
+        navigate('/', { replace: true });
       }
     } catch (err: any) {
-      setError(err.message || 'Authentication failed. Please check your information.');
+      setError(authErrorText(err, t));
     } finally {
       setLoading(false);
     }
@@ -163,22 +161,29 @@ export const CustomerAuthPage: React.FC = () => {
     if (e) e.preventDefault();
     setError('');
     setSuccessMsg('');
+    setEmailUnavailable(false);
 
     const cleanEmail = forgotEmail.trim().toLowerCase();
     if (!cleanEmail) {
-      setError('Please enter your email address.');
+      setError(t('auth.err.email'));
       return;
     }
 
     setLoading(true);
     try {
-      const res = await orderApi.forgotPassword(cleanEmail);
+      await orderApi.forgotPassword(cleanEmail);
       setForgotStep('verify');
-      setSuccessMsg(res.message || `A 6-digit verification code was sent to ${cleanEmail} from Wazhamyassin98@gmail.com.`);
+      setSuccessMsg(t('auth.ok.codeSent'));
       setResetCode('');
       setCountdown(CODE_VALID_SECONDS);
     } catch (err: any) {
-      setError(err.message || 'Failed to send verification code. Please check your email address.');
+      if (err?.code === 'EMAIL_UNAVAILABLE') {
+        // Friendly message + WhatsApp button instead of an error
+        setForgotStep('request');
+        setEmailUnavailable(true);
+      } else {
+        setError(authErrorText(err, t));
+      }
     } finally {
       setLoading(false);
     }
@@ -192,29 +197,29 @@ export const CustomerAuthPage: React.FC = () => {
 
     const cleanCode = resetCode.trim();
     if (!cleanCode || cleanCode.length < 6) {
-      setError('Please enter the 6-digit verification code sent to your email.');
+      setError(t('auth.err.codeLength'));
       return;
     }
 
     if (countdown === 0) {
-      setError('The verification code has expired (codes are valid for 10 minutes). Please click "Resend Code" to receive a new code.');
+      setError(t('auth.err.codeExpired'));
       return;
     }
 
     if (!newPassword || newPassword.length < 6) {
-      setError('New password must be at least 6 characters long.');
+      setError(t('auth.err.password'));
       return;
     }
 
     if (newPassword !== confirmNewPassword) {
-      setError('New password and confirm password do not match.');
+      setError(t('auth.err.mismatch'));
       return;
     }
 
     setLoading(true);
     try {
-      const res = await orderApi.resetPassword(forgotEmail.trim().toLowerCase(), cleanCode, newPassword);
-      setSuccessMsg(res.message || 'Password reset successfully! Redirecting to sign in...');
+      await orderApi.resetPassword(forgotEmail.trim().toLowerCase(), cleanCode, newPassword);
+      setSuccessMsg(t('auth.ok.reset'));
       setTimeout(() => {
         setEmail(forgotEmail.trim());
         setPassword('');
@@ -223,10 +228,10 @@ export const CustomerAuthPage: React.FC = () => {
         setResetCode('');
         setNewPassword('');
         setConfirmNewPassword('');
-        setSuccessMsg('Password has been updated. Please sign in with your new password.');
+        setSuccessMsg(t('auth.ok.resetDone'));
       }, 1500);
     } catch (err: any) {
-      setError(err.message || 'Failed to reset password. Please check the code and try again.');
+      setError(authErrorText(err, t));
     } finally {
       setLoading(false);
     }
@@ -247,15 +252,15 @@ export const CustomerAuthPage: React.FC = () => {
           </Link>
           <h1 className="text-2xl font-display font-bold mt-3 tracking-wide">
             {mode === 'login'
-              ? 'Sign In to Your Account'
+              ? t('auth.title.login')
               : mode === 'register'
-              ? 'Create an Account'
-              : 'Reset Your Password'}
+              ? t('auth.title.register')
+              : t('auth.title.forgot')}
           </h1>
           <p className="text-xs text-white/80 mt-1 uppercase tracking-wider font-medium">
             {mode === 'forgot'
-              ? 'Verification Code Will Be Sent to Your Email'
-              : 'Order Center Global Shopping & Shipping'}
+              ? t('auth.sub.forgot')
+              : t('auth.sub.brand')}
           </p>
 
           {/* Mode Switch Tabs (Shown for Login / Register) */}
@@ -270,7 +275,7 @@ export const CustomerAuthPage: React.FC = () => {
                     : 'text-white/80 hover:text-white'
                 }`}
               >
-                Sign In
+                {t('auth.tab.login')}
               </button>
               <button
                 type="button"
@@ -281,7 +286,7 @@ export const CustomerAuthPage: React.FC = () => {
                     : 'text-white/80 hover:text-white'
                 }`}
               >
-                Create Account
+                {t('auth.tab.register')}
               </button>
             </div>
           )}
@@ -307,16 +312,35 @@ export const CustomerAuthPage: React.FC = () => {
               </div>
             )}
 
+            {/* Reset e-mails cannot be sent right now: friendly message + WhatsApp */}
+            {emailUnavailable && (
+              <div data-testid="email-unavailable" className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                  <span className="leading-relaxed font-semibold">{t('auth.code.EMAIL_UNAVAILABLE')}</span>
+                </div>
+                <a
+                  href={waLink(`Hello Order Center, I cannot sign in to my account (${forgotEmail.trim()}). Please help me reset my password.`)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>{t('auth.whatsapp')}</span>
+                </a>
+              </div>
+            )}
+
             {/* Step 1: Request Code */}
             {forgotStep === 'request' ? (
               <form onSubmit={handleRequestResetCode} className="space-y-4">
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Enter the email address registered with your Order Center account. We will immediately send you a 6-digit verification code to reset your password.
+                  {t('auth.forgot.intro')}
                 </p>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Email Address <span className="text-red-500">*</span>
+                    {t('auth.email')} <span className="text-red-500">*</span>
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -326,7 +350,7 @@ export const CustomerAuthPage: React.FC = () => {
                       autoComplete="email"
                       value={forgotEmail}
                       onChange={e => setForgotEmail(e.target.value)}
-                      placeholder="e.g. name@example.com"
+                      placeholder={t('auth.email.example')}
                       className="w-full pl-9 pr-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                     />
                   </div>
@@ -342,7 +366,7 @@ export const CustomerAuthPage: React.FC = () => {
                       <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                     ) : (
                       <>
-                        <span>Send Verification Code</span>
+                        <span>{t('auth.sendCode')}</span>
                         <ArrowRight className="w-4 h-4" />
                       </>
                     )}
@@ -355,8 +379,8 @@ export const CustomerAuthPage: React.FC = () => {
                     onClick={() => handleModeSwitch('login')}
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-[#711612] transition"
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back to Sign In</span>
+                    <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                    <span>{t('auth.backToLogin')}</span>
                   </button>
                 </div>
               </form>
@@ -377,7 +401,7 @@ export const CustomerAuthPage: React.FC = () => {
                     }}
                     className="text-[11px] font-bold text-[#711612] hover:underline"
                   >
-                    Change Email
+                    {t('auth.changeEmail')}
                   </button>
                 </div>
 
@@ -385,7 +409,7 @@ export const CustomerAuthPage: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                      6-Digit Verification Code <span className="text-red-500">*</span>
+                      {t('auth.code')} <span className="text-red-500">*</span>
                     </label>
                     <button
                       type="button"
@@ -394,7 +418,7 @@ export const CustomerAuthPage: React.FC = () => {
                       className="text-[11px] font-bold text-[#711612] hover:underline flex items-center gap-1 disabled:opacity-50 disabled:no-underline disabled:cursor-not-allowed"
                     >
                       <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-                      <span>{resendWait > 0 ? `Resend (${resendWait}s)` : 'Resend Code'}</span>
+                      <span>{resendWait > 0 ? fmt(t('auth.resendIn'), { s: resendWait }) : t('auth.resend')}</span>
                     </button>
                   </div>
                   <div className="relative">
@@ -413,17 +437,17 @@ export const CustomerAuthPage: React.FC = () => {
                   </div>
                   <div className="flex items-center justify-between mt-1.5 text-[11px]">
                     <span className="text-slate-500">
-                      Sent from <strong className="text-slate-700">Wazhamyassin98@gmail.com</strong>
+                      {t('auth.sentFrom')} <strong className="text-slate-700">Wazhamyassin98@gmail.com</strong>
                     </span>
                     {countdown > 0 ? (
                       <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 inline-flex items-center gap-1">
                         <Clock className="w-3 h-3" />
-                        <span>Valid for: {formatCountdown(countdown)}</span>
+                        <span>{fmt(t('auth.validFor'), { time: formatCountdown(countdown) })}</span>
                       </span>
                     ) : (
                       <span className="font-semibold text-red-600 bg-red-50 px-2 py-0.5 rounded border border-red-200 inline-flex items-center gap-1">
                         <Clock className="w-3 h-3" />
-                        <span>Code Expired &bull; Please Resend</span>
+                        <span>{t('auth.codeExpired')}</span>
                       </span>
                     )}
                   </div>
@@ -432,7 +456,7 @@ export const CustomerAuthPage: React.FC = () => {
                 {/* New Password */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    New Password <span className="text-red-500">*</span>
+                    {t('auth.newPassword')} <span className="text-red-500">*</span>
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -442,7 +466,7 @@ export const CustomerAuthPage: React.FC = () => {
                       minLength={6}
                       value={newPassword}
                       onChange={e => setNewPassword(e.target.value)}
-                      placeholder="At least 6 characters"
+                      placeholder={t('auth.newPassword.ph')}
                       className="w-full pl-9 pr-10 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                     />
                     <button
@@ -458,7 +482,7 @@ export const CustomerAuthPage: React.FC = () => {
                 {/* Confirm New Password */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Confirm New Password <span className="text-red-500">*</span>
+                    {t('auth.confirmPassword')} <span className="text-red-500">*</span>
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -468,7 +492,7 @@ export const CustomerAuthPage: React.FC = () => {
                       minLength={6}
                       value={confirmNewPassword}
                       onChange={e => setConfirmNewPassword(e.target.value)}
-                      placeholder="Re-enter your new password"
+                      placeholder={t('auth.confirmPassword.ph')}
                       className="w-full pl-9 pr-10 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                     />
                     <button
@@ -491,7 +515,7 @@ export const CustomerAuthPage: React.FC = () => {
                       <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                     ) : (
                       <>
-                        <span>Reset Password & Sign In</span>
+                        <span>{t('auth.resetSubmit')}</span>
                         <CheckCircle2 className="w-4 h-4" />
                       </>
                     )}
@@ -504,8 +528,8 @@ export const CustomerAuthPage: React.FC = () => {
                     onClick={() => handleModeSwitch('login')}
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-[#711612] transition"
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back to Sign In</span>
+                    <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                    <span>{t('auth.backToLogin')}</span>
                   </button>
                 </div>
               </form>
@@ -515,7 +539,14 @@ export const CustomerAuthPage: React.FC = () => {
         ) : (
           /* ─── LOGIN & REGISTER MODES ─────────────────────────────── */
           <form onSubmit={handleSubmit} autoComplete="off" className="p-6 sm:p-8 space-y-4 bg-white">
-            
+            {/* The saved session ended (expired or invalid): ask to sign in again */}
+            {sessionExpired && mode === 'login' && !error && !successMsg && (
+              <div data-testid="session-expired" className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                <span>{t('auth.expired')}</span>
+              </div>
+            )}
+
             {/* Error Message */}
             {error && (
               <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2.5 animate-shake">
@@ -532,88 +563,11 @@ export const CustomerAuthPage: React.FC = () => {
               </div>
             )}
 
-            {/* REGISTRATION-ONLY: Customer Choice & Conditional Customer ID Input (Placed at top) */}
-            {mode === 'register' && (
-              <div className="pb-3 border-b border-slate-100 space-y-3">
-                <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider">
-                  Are you an existing customer?
-                </label>
-
-                {/* Two Choice Options */}
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsCustomer(false)}
-                    className={`p-3 rounded-xl border text-left transition flex items-center gap-2.5 ${
-                      !isCustomer
-                        ? 'border-[#711612] bg-[#711612]/5 text-[#711612] ring-2 ring-[#711612]/20 font-bold'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-700 font-medium'
-                    }`}
-                  >
-                    <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                      !isCustomer ? 'border-[#711612] bg-[#711612]' : 'border-slate-300'
-                    }`}>
-                      {!isCustomer && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-                    </div>
-                    <span className="text-xs">No, New User</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsCustomer(true)}
-                    className={`p-3 rounded-xl border text-left transition flex items-center gap-2.5 ${
-                      isCustomer
-                        ? 'border-[#711612] bg-amber-50/60 text-[#711612] ring-2 ring-[#711612]/20 font-bold'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-700 font-medium'
-                    }`}
-                  >
-                    <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                      isCustomer ? 'border-[#711612] bg-[#711612]' : 'border-slate-300'
-                    }`}>
-                      {isCustomer && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-                    </div>
-                    <span className="text-xs">Yes, I'm a Customer</span>
-                  </button>
-                </div>
-
-                {/* CONDITIONAL INPUT: Appears ONLY if user is a customer */}
-                {isCustomer && (
-                  <div className="p-3.5 bg-gradient-to-br from-amber-50/80 to-amber-100/40 rounded-xl border border-[#D4AF37]/50 space-y-2 animate-slide-down">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-xs font-bold text-[#711612] uppercase tracking-wider flex items-center gap-1.5">
-                        <Hash className="w-3.5 h-3.5 text-[#D4AF37]" />
-                        <span>Customer ID <span className="text-red-500">*</span></span>
-                      </label>
-                      <span className="text-[10px] text-amber-800 font-semibold bg-[#D4AF37]/20 px-2 py-0.5 rounded">
-                        Required
-                      </span>
-                    </div>
-
-                    <div className="relative">
-                      <input
-                        type="text"
-                        required={isCustomer}
-                        autoComplete="off"
-                        value={customerId}
-                        onChange={e => setCustomerId(e.target.value.toUpperCase())}
-                        placeholder=""
-                        className="w-full px-3.5 py-2 text-sm border-amber-300 rounded-lg shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 bg-white font-mono uppercase font-bold text-slate-900 border"
-                      />
-                    </div>
-
-                    <p className="text-[11px] text-slate-600 leading-snug">
-                      Enter your assigned Customer ID to connect your active shipments and order history.
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* REGISTRATION-ONLY: Full Name */}
             {mode === 'register' && (
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Full Name <span className="text-red-500">*</span>
+                  {t('auth.name')} <span className="text-red-500">*</span>
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -623,7 +577,7 @@ export const CustomerAuthPage: React.FC = () => {
                     autoComplete="name"
                     value={name}
                     onChange={e => setName(e.target.value)}
-                    placeholder="Enter your full name"
+                    placeholder={t('auth.name.ph')}
                     className="w-full pl-9 pr-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                   />
                 </div>
@@ -633,7 +587,7 @@ export const CustomerAuthPage: React.FC = () => {
             {/* Email Address */}
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Email Address <span className="text-red-500">*</span>
+                {t('auth.email')} <span className="text-red-500">*</span>
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -643,7 +597,7 @@ export const CustomerAuthPage: React.FC = () => {
                   autoComplete="email"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
-                  placeholder="Enter your email"
+                  placeholder={t('auth.email.ph')}
                   className="w-full pl-9 pr-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                 />
               </div>
@@ -653,7 +607,7 @@ export const CustomerAuthPage: React.FC = () => {
             {mode === 'register' && (
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Phone Number <span className="text-red-500">*</span>
+                  {t('auth.phone')} <span className="text-red-500">*</span>
                 </label>
                 <div className="relative">
                   <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -668,7 +622,7 @@ export const CustomerAuthPage: React.FC = () => {
                   />
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Required for delivery tracking, SMS updates, and customer verification.
+                  {t('auth.phone.hint')}
                 </p>
               </div>
             )}
@@ -677,7 +631,7 @@ export const CustomerAuthPage: React.FC = () => {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Password <span className="text-red-500">*</span>
+                  {t('auth.password')} <span className="text-red-500">*</span>
                 </label>
                 {mode === 'login' && (
                   <button
@@ -685,7 +639,7 @@ export const CustomerAuthPage: React.FC = () => {
                     onClick={() => handleModeSwitch('forgot')}
                     className="text-xs font-semibold text-[#711612] hover:text-[#8B1E1A] hover:underline transition"
                   >
-                    Forgot Password?
+                    {t('auth.forgotLink')}
                   </button>
                 )}
               </div>
@@ -697,7 +651,7 @@ export const CustomerAuthPage: React.FC = () => {
                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                   value={password}
                   onChange={e => setPassword(e.target.value)}
-                  placeholder="Enter your password"
+                  placeholder={t('auth.password.ph')}
                   className="w-full pl-9 pr-10 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                 />
                 <button
@@ -710,6 +664,14 @@ export const CustomerAuthPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Customer ID is linked after sign-up, in My Account */}
+            {mode === 'register' && (
+              <div data-testid="link-later" className="p-3 rounded-xl bg-amber-50/70 border border-[#D4AF37]/50 text-[11px] text-slate-700 flex items-start gap-2">
+                <Hash className="w-3.5 h-3.5 text-[#D4AF37] flex-shrink-0 mt-0.5" />
+                <span>{t('auth.linkLater')}</span>
+              </div>
+            )}
+
             {/* Submit Action Button */}
             <div className="pt-2">
               <button
@@ -721,8 +683,8 @@ export const CustomerAuthPage: React.FC = () => {
                   <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                 ) : (
                   <>
-                    <span>{mode === 'login' ? 'Sign In to Account' : 'Create Account'}</span>
-                    <ArrowRight className="w-4 h-4" />
+                    <span>{mode === 'login' ? t('auth.submit.login') : t('auth.submit.register')}</span>
+                    <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                   </>
                 )}
               </button>
@@ -732,24 +694,24 @@ export const CustomerAuthPage: React.FC = () => {
             <div className="text-center pt-3 border-t border-slate-100 text-xs text-slate-600">
               {mode === 'login' ? (
                 <p>
-                  Don't have an account yet?{' '}
+                  {t('auth.noAccount')}{' '}
                   <button
                     type="button"
                     onClick={() => handleModeSwitch('register')}
                     className="font-bold text-[#711612] hover:underline"
                   >
-                    Create an account
+                    {t('auth.createLink')}
                   </button>
                 </p>
               ) : (
                 <p>
-                  Already have an account?{' '}
+                  {t('auth.haveAccount')}{' '}
                   <button
                     type="button"
                     onClick={() => handleModeSwitch('login')}
                     className="font-bold text-[#711612] hover:underline"
                   >
-                    Sign in
+                    {t('auth.signInLink')}
                   </button>
                 </p>
               )}
