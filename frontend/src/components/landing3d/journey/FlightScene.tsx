@@ -143,7 +143,7 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
     }
     // keep the jet in frame on narrow screens (and on the night approach)
     if (S.planeVisible && !(S.set === 'air' && S.p < 0.12)) {
-      const k = portrait ? 0.85 : S.set === 'city' ? 0.3 : 0;
+      const k = portrait ? 0.85 : S.set === 'city' ? 0.3 : S.p < 0.33 ? 0.3 : 0;
       if (k > 0) o.target.lerp(S.planePos, k);
     }
     if (portrait) o.fov += S.set === 'globe' || S.set === 'door' ? 0 : 10;
@@ -161,7 +161,8 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
     cam.rotateZ(o.roll + (sh > 0 ? Math.sin(t * 13.7) * 0.002 * sh : 0));
     // landscape: push the subject out of the caption column (left in LTR, right in RTL)
     // with a lens shift, never by mirroring the scene
-    const shift = portrait ? 0 : S.set === 'air' && S.p < 0.12 ? 0.2 : S.set === 'door' ? 0.25 : 0.1;
+    // the page caption takes the start-side 46%: keep the subject on the other side
+    const shift = portrait ? 0 : S.set === 'air' ? (S.p >= 0.12 && S.p < 0.33 ? 0.06 : 0.2) : S.set === 'door' ? 0.25 : S.set === 'city' ? 0.15 : 0.1;
     // phones: the door scene sits in the lower part, under the caption
     const shiftY = S.set === 'door' ? (portrait ? 0.12 : 0.05) : 0;
     const offX = Math.round(-shift * size.width * S.m);
