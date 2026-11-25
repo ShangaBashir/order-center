@@ -164,7 +164,7 @@ export default function DoorSet({ S, logo }: { S: JourneyState; logo: LogoTextur
         </mesh>
       </group>
       {/* the Order Center truck at the kerb */}
-      <Truck logo={logo} position={[7.5, 0, 7.2]} rotation={[0, Math.PI / 2, 0]} />
+      <Truck logo={logo} quality={S.quality} position={[9, 0, 7.4]} rotation={[0, Math.PI / 2, 0]} />
       <pointLight position={[3, 3.5, 6]} color="#ffd9a0" intensity={14} distance={16} decay={1.6} />
     </group>
   );

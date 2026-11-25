@@ -143,6 +143,7 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
   const cont = useRef<THREE.Group>(null);
   const shadow = useRef<THREE.Mesh>(null);
   const truck = useRef<THREE.Group>(null);
+  const loader = useRef<THREE.Group>(null);
   useEffect(() => () => pts.geometry.dispose(), [pts]);
   term.wrapS = term.wrapT = THREE.RepeatWrapping;
   term.repeat.set(6, 1);
@@ -151,10 +152,15 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
   const deckY = GEAR_H - 1.0;
   useFrame(() => {
     updateLightPoints(pts, size.height * dpr, S.t);
+    if (loader.current) {
+      // the loader backs off the nose once the door closes
+      loader.current.position.z = APRON.z - 23 - smooth(S.p, 0.105, 0.125) * 14;
+      loader.current.visible = S.p < 0.2;
+    }
     if (cont.current) {
       // container rides the loader into the open nose
-      const k = smooth(S.p, 0.035, 0.095);
-      cont.current.position.set(APRON.x, deckY + 0.05, APRON.z - 32 + k * 15.5);
+      const k = smooth(S.p, 0.03, 0.095);
+      cont.current.position.set(APRON.x, deckY + 0.05, APRON.z - 27 + k * 14);
       cont.current.visible = S.p < 0.11;
     }
     if (shadow.current) {
@@ -166,8 +172,8 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
     }
     if (truck.current) {
       // the delivery truck drives away once the container is aboard
-      const k = smooth(S.p, 0.09, 0.16);
-      truck.current.position.set(APRON.x + 24 + k * 30, 0, APRON.z - 38 + k * 120);
+      const k = smooth(S.p, 0.085, 0.16);
+      truck.current.position.set(APRON.x - 16 - k * 10, 0, APRON.z - 44 + k * 140);
     }
   });
   return (
@@ -231,9 +237,9 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
         </mesh>
       ))}
       {S.quality === 'high' && <pointLight position={[APRON.x + 45, 24, APRON.z - 40]} color="#ffb766" intensity={2600} distance={160} decay={1.6} />}
-      <pointLight position={[APRON.x - 18, 16, APRON.z - 32]} color="#ffcf8f" intensity={900} distance={70} decay={1.6} />
+      <pointLight position={[APRON.x - 18, 16, APRON.z - 32]} color="#ffcf8f" intensity={260} distance={70} decay={1.6} />
       {/* loader + container at the nose */}
-      <group position={[APRON.x, 0, APRON.z - 31]}>
+      <group ref={loader} position={[APRON.x, 0, APRON.z - 23]}>
         <Loader deckY={deckY} />
       </group>
       <group ref={cont}>
@@ -242,7 +248,7 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
         </group>
       </group>
       <group ref={truck} rotation={[0, Math.PI, 0]}>
-        <Truck logo={logo} />
+        <Truck logo={logo} quality={S.quality} />
       </group>
     </group>
   );
@@ -251,6 +257,8 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
 /* ------------------------------------------------------------------ */
 /* Cloud deck                                                          */
 /* ------------------------------------------------------------------ */
+
+const TMP_C = new THREE.Color();
 
 function CloudDeck({ S }: { S: JourneyState }) {
   const url = useMemo(cloudSpriteDataUrl, []);
@@ -277,8 +285,21 @@ function CloudDeck({ S }: { S: JourneyState }) {
     return out;
   }, [S.quality]);
   const segs = S.quality === 'high' ? 18 : 10;
+  const ref = useRef<THREE.Group>(null);
+  const mats = useRef<THREE.MeshBasicMaterial[]>([]);
+  useFrame(() => {
+    if (!ref.current) return;
+    if (!mats.current.length)
+      ref.current.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
+        if (m && (m as THREE.MeshBasicMaterial).isMeshBasicMaterial) mats.current.push(m);
+      });
+    // dusk pink-grey from below, golden white once the sun is back above the deck
+    const above = smooth(S.planePos.y, CLOUD_BASE, CLOUD_TOP + 100);
+    for (const m of mats.current) m.color.set('#b98f92').lerp(TMP_C.set('#ffe2c2'), above);
+  });
   return (
-    <Clouds texture={url} limit={list.length * segs + 10} material={THREE.MeshLambertMaterial}>
+    <Clouds ref={ref} texture={url} limit={list.length * segs + 10} material={THREE.MeshBasicMaterial}>
       {list.map((c) => (
         <Cloud key={c.seed} seed={c.seed} position={c.pos} segments={segs} bounds={[160 * c.scale, 22, 160 * c.scale]} volume={120 * c.scale} smallestVolume={0.4} growth={4} speed={S.reduced ? 0 : 0.08} fade={30} color="#ffffff" opacity={0.95} concentrate="inside" />
       ))}
@@ -301,7 +322,7 @@ export default function AirSet({ S, logo }: { S: JourneyState; logo: LogoTexture
     if (!root.current.visible) return;
     // sun: just set on the ground (dusk), back above the horizon once above the deck
     const above = smooth(S.planePos.y, CLOUD_BASE, CLOUD_TOP + 120);
-    const elev = THREE.MathUtils.lerp(-0.6, 3.2, above) - smooth(S.p, 0.47, 0.55) * 2.5;
+    const elev = THREE.MathUtils.lerp(0.5, 3.2, above) - smooth(S.p, 0.47, 0.55) * 2.5;
     const el = (elev * Math.PI) / 180;
     const az = 0.35 + smooth(S.p, 0.4, 0.55) * 0.5; // the left turn swings the sun across
     sun.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));

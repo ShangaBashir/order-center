@@ -183,6 +183,10 @@ export type LogoTextures = {
   gold: THREE.CanvasTexture;
   /** Wordmark only, recoloured white, transparent background, cropped. */
   white: THREE.CanvasTexture;
+  /** Gold wordmark on a 4:3 canvas (the 757 model's tail_logo panels). */
+  tail: THREE.CanvasTexture;
+  /** White wordmark on charcoal, 5.26:1 (the truck model's trailer_side panels). */
+  trailer: THREE.CanvasTexture;
   /** width / height of the cropped wordmark. */
   aspect: { value: number };
   dispose: () => void;
@@ -198,10 +202,19 @@ export function makeLogoTextures(src = '/logo.png'): LogoTextures {
   const orig = canvas(W, W);
   const goldC = canvas(W, 320);
   const whiteC = canvas(W, 320);
+  const tailC = canvas(512, 384);
+  const trailerC = canvas(1052, 200);
+  {
+    const g = trailerC.getContext('2d')!;
+    g.fillStyle = '#2a2a2e';
+    g.fillRect(0, 0, 1052, 200);
+  }
+  const tail = new THREE.CanvasTexture(tailC);
+  const trailer = new THREE.CanvasTexture(trailerC);
   const original = new THREE.CanvasTexture(orig);
   const gold = new THREE.CanvasTexture(goldC);
   const white = new THREE.CanvasTexture(whiteC);
-  for (const t of [original, gold, white]) {
+  for (const t of [original, gold, white, tail, trailer]) {
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 8;
   }
@@ -250,7 +263,7 @@ export function makeLogoTextures(src = '/logo.png'): LogoTextures {
     const cw = maxX - minX + 1;
     const ch = maxY - minY + 1;
     aspect.value = cw / ch;
-    const paint = (target: HTMLCanvasElement, rgb: [number, number, number]) => {
+    const paint = (target: HTMLCanvasElement, rgb: [number, number, number], bg?: string, fill = 1) => {
       const tmp = canvas(cw, ch);
       const tg = tmp.getContext('2d')!;
       const out = tg.createImageData(cw, ch);
@@ -266,27 +279,41 @@ export function makeLogoTextures(src = '/logo.png'): LogoTextures {
       tg.putImageData(out, 0, 0);
       const g2 = target.getContext('2d')!;
       g2.clearRect(0, 0, target.width, target.height);
+      if (bg) {
+        g2.fillStyle = bg;
+        g2.fillRect(0, 0, target.width, target.height);
+        g2.fillStyle = '#d4af37';
+        g2.fillRect(0, target.height - 14, target.width, 6);
+      }
       // fit, centred, keep aspect
-      const s = Math.min(target.width / cw, target.height / ch);
+      const s = Math.min(target.width / cw, target.height / ch) * fill;
       const dw = cw * s,
         dh = ch * s;
       g2.drawImage(tmp, (target.width - dw) / 2, (target.height - dh) / 2, dw, dh);
     };
     paint(goldC, [226, 190, 88]);
     paint(whiteC, [250, 248, 242]);
+    paint(tailC, [226, 190, 88], undefined, 0.92);
+    paint(trailerC, [250, 248, 242], '#2a2a2e', 0.8);
     gold.needsUpdate = true;
     white.needsUpdate = true;
+    tail.needsUpdate = true;
+    trailer.needsUpdate = true;
   };
   img.src = src;
   return {
     original,
     gold,
     white,
+    tail,
+    trailer,
     aspect,
     dispose: () => {
       original.dispose();
       gold.dispose();
       white.dispose();
+      tail.dispose();
+      trailer.dispose();
     },
   };
 }

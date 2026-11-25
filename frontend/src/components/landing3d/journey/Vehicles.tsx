@@ -80,28 +80,38 @@ function ProceduralTruck({ logo, lightsOn = 1 }: { logo: LogoTextures; lightsOn?
   );
 }
 
-function GlbTruck({ url }: { url: string }) {
-  const gltf = useGLTF(url);
+/** The owner's truck: +X front, 17.7 m hitched, origin on the ground. Logo on trailer_side_L/R. */
+function GlbTruck({ url, logo }: { url: string; logo: LogoTextures }) {
+  const gltf = useGLTF(url, false, true);
   const scene = useMemo(() => {
     const sc = gltf.scene.clone(true);
-    const box = new THREE.Box3().setFromObject(sc);
-    const len = Math.max(1, box.max.x - box.min.x, box.max.z - box.min.z);
-    sc.scale.setScalar(12 / len);
-    sc.rotation.y = Math.PI / 2; // +X nose -> -Z
-    return sc;
-  }, [gltf]);
+    sc.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh && /^trailer_side_[LR]/i.test(o.name)) {
+        const m = (mesh.material as THREE.MeshStandardMaterial).clone();
+        m.map = logo.trailer;
+        m.color.set('#ffffff');
+        mesh.material = m;
+      }
+    });
+    const holder = new THREE.Group();
+    holder.rotation.y = Math.PI / 2; // +X front -> -Z
+    holder.position.z = -4.4; // centre the hitched rig (origin is under the tractor's rear axles)
+    holder.add(sc);
+    return holder;
+  }, [gltf, logo]);
   return <primitive object={scene} />;
 }
 
-export function Truck({ logo, position, rotation, lightsOn }: { logo: LogoTextures; position?: [number, number, number]; rotation?: [number, number, number]; lightsOn?: number }) {
-  const url = useModelUrl(['/models/truck.glb']);
+export function Truck({ logo, position, rotation, lightsOn, quality = 'high' }: { logo: LogoTextures; position?: [number, number, number]; rotation?: [number, number, number]; lightsOn?: number; quality?: 'high' | 'low' }) {
+  const url = useModelUrl(quality === 'low' ? ['/models/truck-low.glb', '/models/truck.glb'] : ['/models/truck.glb']);
   const fallback = <ProceduralTruck logo={logo} lightsOn={lightsOn} />;
   return (
     <group position={position} rotation={rotation}>
       {url ? (
         <ModelBoundary fallback={fallback}>
           <Suspense fallback={fallback}>
-            <GlbTruck url={url} />
+            <GlbTruck url={url} logo={logo} />
           </Suspense>
         </ModelBoundary>
       ) : (

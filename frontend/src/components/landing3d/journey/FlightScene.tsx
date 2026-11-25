@@ -64,12 +64,14 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
   const readyFrames = useRef(0);
   const c1 = useMemo(() => new THREE.Color(), []);
   const c2 = useMemo(() => new THREE.Color(), []);
-  useEffect(() => {
-    scene.fog = fog;
-    return () => {
+  // fog must exist before the first render so every material compiles with it
+  if (scene.fog !== fog) scene.fog = fog;
+  useEffect(
+    () => () => {
       scene.fog = null;
-    };
-  }, [scene, fog]);
+    },
+    [scene],
+  );
 
   // reduced motion runs on demand: re-render only when the key frame changes
   useEffect(() => {

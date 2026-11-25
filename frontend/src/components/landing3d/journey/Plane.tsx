@@ -281,7 +281,14 @@ function GlbAirframe({ S, logo, url }: PlaneProps & { url: string }) {
       if (/^engine_.*_fan/.test(n)) fans.push(o);
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh && /^tail_logo_[lr]/.test(n)) {
-        mesh.material = new THREE.MeshStandardMaterial({ map: logo.gold, transparent: true, roughness: 0.3, metalness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 });
+        // the panel's own material is fin red; put the gold wordmark on top of it
+        const m = (mesh.material as THREE.MeshStandardMaterial).clone();
+        m.map = logo.tail;
+        m.color.set('#ffffff');
+        m.transparent = true;
+        m.metalness = 0.6;
+        m.roughness = 0.3;
+        mesh.material = m;
       }
     });
     return { scene: holder, gears, fans };
