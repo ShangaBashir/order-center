@@ -117,6 +117,7 @@ const publicEn: Record<string, string> = {
   'off.cta.inquire': 'Inquire About Deals',
   // Products
   'prd.loading': 'Loading products...',
+  'skel.loading': 'Loading…',
   'prd.concierge': 'Personal Shopping Concierge',
   'prd.cantWait': "Can't wait? Order any international product today!",
   'prd.linkPh': 'Paste link from Amazon, SHEIN, Zara, etc...',
@@ -277,6 +278,7 @@ const publicKu: Record<string, string> = {
   'off.cta.desc': 'ئێمە ڕاستەوخۆ لە پلاتفۆرمە نێودەوڵەتییەکان دەکڕین و دڵنیا دەبینەوە کە هەموو داشکاندن و کۆدەکان جێبەجێ دەکرێن.',
   'off.cta.inquire': 'پرسیار دەربارەی ئۆفەرەکان',
   'prd.loading': 'بەرهەمەکان بار دەکرێن...',
+  'skel.loading': 'بار دەکرێت…',
   'prd.concierge': 'یاریدەدەری کڕینی تایبەت',
   'prd.cantWait': 'ناتوانیت چاوەڕێ بکەیت؟ ئەمڕۆ هەر کاڵایەکی نێودەوڵەتی داوا بکە!',
   'prd.linkPh': 'لینک لە ئەمازۆن، شین، زارا و هتد دابنێ...',
@@ -436,6 +438,7 @@ const publicAr: Record<string, string> = {
   'off.cta.desc': 'نشتري مباشرة من المنصات الدولية ونضمن تطبيق جميع التخفيضات وأكواد الخصم الحالية.',
   'off.cta.inquire': 'استفسر عن العروض',
   'prd.loading': 'جارٍ تحميل المنتجات...',
+  'skel.loading': 'جارٍ التحميل…',
   'prd.concierge': 'مساعد التسوّق الشخصي',
   'prd.cantWait': 'لا تستطيع الانتظار؟ اطلب أي منتج دولي اليوم!',
   'prd.linkPh': 'الصق الرابط من أمازون أو شي إن أو زارا...',

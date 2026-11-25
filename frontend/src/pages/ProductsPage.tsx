@@ -21,6 +21,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useSettings } from '../context/SettingsContext';
 import { websiteContentApi } from '../api';
 import { WebsiteContent, ProductItem, MultilingualText, ComingSoonFeatureItem } from '../types';
+import { Skeleton, SkeletonRegion, SkeletonText } from '../components/skeleton';
 
 const renderFeatureCardIcon = (iconName?: string) => {
   if (!iconName) return <ShoppingBag className="w-7 h-7" />;
@@ -230,13 +231,67 @@ export const ProductsPage: React.FC = () => {
   };
 
   if (loading) {
+    // Skeleton of the page the visitor will get: the catalog when the last saved copy had products,
+    // otherwise the "coming soon" page (hero + 3 cards)
+    let catalog = false;
+    try {
+      const cached = JSON.parse(localStorage.getItem('ordercenter_website_content') || 'null');
+      catalog = (cached?.products?.items || []).some((p: any) => p && p.title);
+    } catch (e) { /* no saved copy */ }
     return (
-      <div className="pt-24 min-h-[70vh] flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 border-4 border-burgundy border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-semibold text-slate-500">{t('prd.loading')}</p>
-        </div>
-      </div>
+      <SkeletonRegion name="products-page" label={t('prd.loading')} className={`pt-16 lg:pt-20 overflow-x-hidden min-h-screen ${catalog ? 'bg-slate-50/50' : 'bg-slate-50'}`}>
+        <section aria-hidden="true" className={`relative ${catalog ? 'py-20 lg:py-28' : 'py-28 lg:py-36'} hero-gradient overflow-hidden`}>
+          <div className={`${catalog ? 'max-w-7xl' : 'max-w-5xl'} mx-auto px-4 sm:px-6 lg:px-8`}>
+            <div className={`${catalog ? 'max-w-3xl' : 'max-w-3xl mx-auto flex flex-col items-center'} space-y-5`}>
+              <Skeleton tone="dark" className="h-9 w-48 rounded-full" />
+              <Skeleton tone="dark" className="h-10 sm:h-14 w-full max-w-xl" />
+              <Skeleton tone="dark" className="h-10 sm:h-14 w-3/4 max-w-md" />
+              <Skeleton tone="dark" className="h-5 w-full max-w-2xl" />
+              <Skeleton tone="dark" className="h-5 w-2/3 max-w-lg" />
+            </div>
+          </div>
+        </section>
+        {catalog ? (
+          <>
+            <div aria-hidden="true" className="bg-white border-b border-slate-200/80 py-4">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row gap-3 justify-between">
+                <Skeleton className="h-11 w-full max-w-lg rounded-xl" />
+                <Skeleton className="h-11 w-48 rounded-xl" />
+              </div>
+            </div>
+            <section aria-hidden="true" className="py-12 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div key={i} className="bg-white rounded-3xl border border-slate-200/80 overflow-hidden shadow-sm">
+                    <Skeleton className="aspect-square w-full rounded-none" />
+                    <div className="p-5 space-y-3">
+                      <Skeleton className="h-3 w-20" />
+                      <Skeleton className="h-5 w-3/4" />
+                      <Skeleton className="h-3 w-full" />
+                      <div className="flex items-center justify-between pt-2">
+                        <Skeleton className="h-6 w-20" />
+                        <Skeleton className="h-10 w-28 rounded-xl" />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </>
+        ) : (
+          <section aria-hidden="true" className="relative -mt-10 z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-20">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {[0, 1, 2].map(i => (
+                <div key={i} className="bg-white rounded-3xl p-8 border border-slate-200/80 shadow-xl shadow-slate-900/5 space-y-4">
+                  <Skeleton className="w-14 h-14 rounded-2xl" />
+                  <Skeleton className="h-6 w-2/3" />
+                  <SkeletonText lines={3} lineClassName="h-3" />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+      </SkeletonRegion>
     );
   }
 

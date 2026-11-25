@@ -4,6 +4,7 @@ import { Check, X, Link2, AlertTriangle, CheckCircle2, XCircle, RefreshCw } from
 import { AdminLayout } from '../components/AdminLayout';
 import { linkRequestApi, AdminLinkRequest } from '../api';
 import { formatPhoneNumber, formatDateTime } from '../utils/formatters';
+import { Skeleton, SkeletonRegion } from '../components/skeleton';
 
 // Customer ID link requests (switch: customerLinkApproval). Approve connects the Customer ID to the
 // account (same fields as the old direct link); Reject keeps the account unconnected.
@@ -27,6 +28,8 @@ export const AdminLinkRequests: React.FC = () => {
   const [notice, setNotice] = useState('');
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState('');
+  // The tab whose list is on screen; switching tabs shows skeleton cards until that tab's list arrives
+  const [loadedTab, setLoadedTab] = useState<Tab | null>(null);
 
   const load = useCallback(async (which: Tab) => {
     setLoading(true);
@@ -38,6 +41,7 @@ export const AdminLinkRequests: React.FC = () => {
     } catch (e: any) {
       setError(e?.message || 'Could not load link requests.');
     } finally {
+      setLoadedTab(which);
       setLoading(false);
     }
   }, []);
@@ -113,11 +117,40 @@ export const AdminLinkRequests: React.FC = () => {
           <div id="link-requests-notice" className="p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-sm text-emerald-800">{notice}</div>
         )}
 
-        {loading ? (
-          <div className="py-12 text-center text-slate-400 text-sm font-semibold">
-            <div className="w-7 h-7 border-2 border-[#711612] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-            Loading requests...
-          </div>
+        {loading && loadedTab !== tab ? (
+          <SkeletonRegion name="link-requests" className="space-y-4">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} aria-hidden="true" className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Skeleton className="h-3 w-44" />
+                  <Skeleton className="h-7 w-24 rounded-lg" />
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {[0, 1].map(j => (
+                    <div key={j} className="rounded-lg border border-slate-200 p-3 space-y-2">
+                      <Skeleton className="h-2.5 w-28" />
+                      <Skeleton className="h-4 w-36" />
+                      <Skeleton className="h-3.5 w-48 max-w-full" />
+                      <Skeleton className="h-3.5 w-32" />
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Skeleton className="h-6 w-56 rounded-full" />
+                  <Skeleton className="h-6 w-32 rounded-full" />
+                </div>
+                {tab === 'pending' && (
+                  <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+                    <Skeleton className="flex-1 h-9 rounded-xl" />
+                    <div className="flex gap-2">
+                      <Skeleton className="h-9 w-24 rounded-xl" />
+                      <Skeleton className="h-9 w-28 rounded-xl" />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </SkeletonRegion>
         ) : requests.length === 0 ? (
           <div className="py-12 text-center text-slate-500 text-sm font-semibold bg-white rounded-xl border border-slate-200">
             {tab === 'pending' ? 'No requests are waiting.' : 'No requests here yet.'}

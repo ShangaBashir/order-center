@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigationGuard } from '../context/NavigationGuardContext';
 import { ADMIN_SESSION_EXPIRED_EVENT } from '../api';
 import { Sidebar } from './Sidebar';
+import { Skeleton, SkeletonRegion } from './skeleton';
 
 export const SESSION_EXPIRED_LOGIN_PATH = '/admin/login?expired=1';
 
@@ -57,11 +58,26 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Das
 
   if (loading) {
     return (
-      <div dir="ltr" lang="en" className="min-h-screen bg-[#EBEAE8] flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 border-4 border-[#711612] border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-semibold text-[#2C2C2C]">Loading Admin Dashboard...</p>
-        </div>
+      // The saved admin session is being read: the dashboard frame as a skeleton
+      <div dir="ltr" lang="en" className="min-h-screen w-full bg-[#EBEAE8]">
+        <SkeletonRegion name="admin-layout" label="Loading Admin Dashboard..." className="min-h-screen">
+          <aside aria-hidden="true" className="hidden lg:flex fixed inset-y-0 left-0 w-64 bg-[#18181B] flex-col gap-3 p-5">
+            <Skeleton tone="dark" className="h-10 w-40 mb-6" />
+            {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} tone="dark" className="h-9 w-full rounded-md" />)}
+          </aside>
+          <div aria-hidden="true" className="lg:pl-64">
+            <div className="bg-white border-b border-slate-200/80 px-4 sm:px-8 py-4 h-[68px] sm:h-[72px] flex items-center">
+              <Skeleton className="h-7 w-56" />
+            </div>
+            <div className="p-4 sm:p-6 lg:p-8 space-y-6">
+              <Skeleton className="h-6 w-64" />
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28 rounded-lg" />)}
+              </div>
+              <Skeleton className="h-80 rounded-lg" />
+            </div>
+          </div>
+        </SkeletonRegion>
       </div>
     );
   }

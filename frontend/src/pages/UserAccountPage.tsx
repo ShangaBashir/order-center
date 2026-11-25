@@ -21,6 +21,69 @@ import { useLanguage } from '../context/LanguageContext';
 import { accessErrorText } from '../utils/accessError';
 import { safeUrl } from '../utils/safeUrl';
 import { useFeature, useFeatureFlags } from '../context/FeatureFlagsContext';
+import { Skeleton, SkeletonRegion, SkeletonStepper } from '../components/skeleton';
+
+/** One My Orders card as a skeleton: id + status pill, photo + name + price, the stepper, dates + links. */
+const OrderCardSkeleton: React.FC = () => (
+  <div aria-hidden="true" className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-2">
+        <Skeleton className="h-3.5 w-24" />
+        <Skeleton className="h-5 w-20 rounded" />
+      </div>
+      <Skeleton className="h-5 w-24 rounded-full" />
+    </div>
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+      <div className="flex items-center gap-2 min-w-0">
+        <Skeleton className="w-10 h-10 rounded-lg flex-shrink-0" />
+        <div className="space-y-1.5">
+          <Skeleton className="h-3.5 w-44 max-w-full" />
+          <Skeleton className="h-3 w-32" />
+        </div>
+      </div>
+      <Skeleton className="h-4 w-20" />
+    </div>
+    <div className="pt-2"><SkeletonStepper variant="compact" /></div>
+    <div className="flex flex-wrap items-center justify-between pt-2 border-t border-slate-100 gap-2">
+      <Skeleton className="h-3 w-36" />
+      <div className="flex items-center gap-3">
+        <Skeleton className="h-3 w-12" />
+        <Skeleton className="h-3 w-20" />
+      </div>
+    </div>
+  </div>
+);
+
+/** The Customer ID side card / link-request status as a skeleton (same frame as the real card). */
+const SideCardSkeleton: React.FC<{ verified: boolean }> = ({ verified }) => (
+  <SkeletonRegion
+    name="account-customer-card"
+    className={verified
+      ? 'rounded-2xl bg-gradient-to-br from-amber-50 via-white to-amber-100/40 p-5 border border-[#D4AF37]/60 shadow-sm space-y-4'
+      : 'rounded-2xl bg-white p-5 border-2 border-dashed border-[#D4AF37]/70 shadow-sm space-y-4'}
+  >
+    <div aria-hidden="true" className="space-y-4">
+      <div className="flex items-center justify-between">
+        <Skeleton tone={verified ? 'gold' : undefined} className="h-3.5 w-28" />
+        <Skeleton tone={verified ? 'gold' : undefined} className="h-5 w-16 rounded" />
+      </div>
+      {verified ? (
+        <Skeleton tone="gold" className="h-[66px] w-full rounded-xl" />
+      ) : (
+        <div className="p-3.5 rounded-xl border border-slate-200 space-y-2">
+          <Skeleton className="h-4 w-36" />
+          <Skeleton className="h-3 w-full" />
+          <Skeleton className="h-3 w-2/3" />
+        </div>
+      )}
+      <div className="space-y-1.5">
+        <Skeleton tone={verified ? 'gold' : undefined} className="h-3 w-full" />
+        <Skeleton tone={verified ? 'gold' : undefined} className="h-3 w-3/4" />
+      </div>
+      <Skeleton tone={verified ? 'gold' : undefined} className="h-10 w-full rounded-xl" />
+    </div>
+  </SkeletonRegion>
+);
 
 export const UserAccountPage: React.FC = () => {
   const { user, isAuthenticated, logout, linkCustomerId, loading, updateCurrentUser } = useAuth();
@@ -49,6 +112,10 @@ export const UserAccountPage: React.FC = () => {
   // Customer ID request waiting for admin approval (switch customerLinkApproval)
   const [linkRequest, setLinkRequest] = useState<LinkRequestInfo | null>(null);
   const [linkApprovalOn, setLinkApprovalOn] = useState(false);
+  // First answers from the server: until they arrive the account parts show skeletons (the saved
+  // login can be out of date, e.g. a Customer ID connected on another device)
+  const [meLoaded, setMeLoaded] = useState(false);
+  const [linkRequestLoaded, setLinkRequestLoaded] = useState(false);
 
   // Orders Filter & Search: Support all 5 approved lifecycle statuses
   type CustomerOrderStatusTab = 'All' | 'Purchased' | 'Received in Warehouse' | 'Dispatched from Warehouse' | 'Arrived' | 'Done' | 'Canceled';
@@ -75,6 +142,8 @@ export const UserAccountPage: React.FC = () => {
       setLinkedCustomer(me?.customer ? (me.customer as Customer) : null);
     } catch (e) {
       console.warn('Could not refresh account details:', e);
+    } finally {
+      setMeLoaded(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -95,6 +164,8 @@ export const UserAccountPage: React.FC = () => {
       if (req?.status === 'approved') refreshFromServer();
     } catch (e) {
       console.warn('Could not load the Customer ID request:', e);
+    } finally {
+      setLinkRequestLoaded(true);
     }
   }, [refreshFromServer]);
 
@@ -350,11 +421,25 @@ export const UserAccountPage: React.FC = () => {
   }, [orders]);
 
   if (!user) {
-    return null;
+    // The saved login is still being read: the page frame as a skeleton (never a blank page)
+    return loading ? (
+      <div className="min-h-screen bg-[#F7F6F4] pt-28 pb-20 px-4 sm:px-6 lg:px-8">
+        <SkeletonRegion name="account-page" className="max-w-5xl mx-auto space-y-6">
+          <div aria-hidden="true" className="space-y-2"><Skeleton className="h-8 w-48" /><Skeleton className="h-3 w-64" /></div>
+          <Skeleton className="h-[220px] sm:h-[190px] w-full rounded-3xl" />
+          <div aria-hidden="true" className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <Skeleton className="h-64 rounded-2xl" />
+            <Skeleton className="lg:col-span-2 h-64 rounded-2xl" />
+          </div>
+        </SkeletonRegion>
+      </div>
+    ) : null;
   }
 
   const userInitial = user.name ? user.name.charAt(0).toUpperCase() : 'U';
   const isVerifiedCustomer = Boolean(user.isCustomer && user.customerId);
+  // Side card / link status: wait for the account refresh (and, for non-customers, the link request)
+  const sideCardLoading = !meLoaded || (!isVerifiedCustomer && !linkRequestLoaded);
 
 
   const getCustomerBadgeClass = (status: string) => {
@@ -412,6 +497,22 @@ export const UserAccountPage: React.FC = () => {
             </div>
 
             {/* User Meta */}
+            {!meLoaded ? (
+              <SkeletonRegion name="account-profile" className="flex-1 min-w-0 w-full">
+                <div aria-hidden="true" className="flex flex-col items-center sm:items-start">
+                  {/* Same wrapping as the real name + badge row (badge on its own line on phones) */}
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+                    <Skeleton tone="dark" className="h-8 sm:h-9 w-48" />
+                    <Skeleton tone="dark" className="h-7 w-36 rounded-full" />
+                  </div>
+                  <Skeleton tone="dark" className="h-4 w-56 max-w-full mt-2" />
+                  <Skeleton tone="dark" className="h-3 w-32 mt-1.5" />
+                  <div className="flex items-center gap-2.5 mt-4 pt-4 border-t border-white/15 w-full justify-center sm:justify-start">
+                    <Skeleton tone="dark" className="h-10 w-36 rounded-xl" />
+                  </div>
+                </div>
+              </SkeletonRegion>
+            ) : (
             <div className="flex-1 min-w-0">
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
                 <h1 className="text-2xl sm:text-3xl font-display font-bold text-white tracking-wide truncate">
@@ -486,6 +587,7 @@ export const UserAccountPage: React.FC = () => {
                 )}
               </div>
             </div>
+            )}
           </div>
         </div>
 
@@ -495,7 +597,9 @@ export const UserAccountPage: React.FC = () => {
           {/* Left Column: Customer ID / Card */}
           {/* Tablets: the two side cards sit next to each other above the main column */}
           <div className="lg:col-span-1 space-y-6 md:space-y-0 md:grid md:grid-cols-2 md:gap-6 md:items-start lg:block lg:space-y-6">
-            {isVerifiedCustomer ? (
+            {sideCardLoading ? (
+              <SideCardSkeleton verified={isVerifiedCustomer} />
+            ) : isVerifiedCustomer ? (
               <div className="rounded-2xl bg-gradient-to-br from-amber-50 via-white to-amber-100/40 p-5 border border-[#D4AF37]/60 shadow-sm relative overflow-hidden space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wider flex items-center gap-1.5">
@@ -716,18 +820,18 @@ export const UserAccountPage: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
                   <div className="text-[11px] text-slate-400 uppercase font-semibold">{t('account.fullName')}</div>
-                  <div className="text-sm font-bold text-slate-800 mt-0.5 truncate">{user.name}</div>
+                  <div className="text-sm font-bold text-slate-800 mt-0.5 truncate">{meLoaded ? user.name : <Skeleton className="h-4 my-0.5 w-32" />}</div>
                 </div>
 
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
                   <div className="text-[11px] text-slate-400 uppercase font-semibold">{t('account.email')}</div>
-                  <div className="text-sm font-bold text-slate-800 mt-0.5 truncate">{user.email}</div>
+                  <div className="text-sm font-bold text-slate-800 mt-0.5 truncate">{meLoaded ? user.email : <Skeleton className="h-4 my-0.5 w-44 max-w-full" />}</div>
                 </div>
 
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
                   <div className="text-[11px] text-slate-400 uppercase font-semibold">{t('account.phone')}</div>
                   <div id="account-phone" className="text-sm font-bold text-slate-800 font-mono mt-0.5">
-                    {user.phone || linkedCustomer?.phone
+                    {!meLoaded ? <Skeleton className="h-4 my-0.5 w-28" /> : user.phone || linkedCustomer?.phone
                       ? <bdi dir="ltr">{formatPhoneNumber(user.phone || linkedCustomer?.phone || '')}</bdi>
                       : t('account.notSpecified')}
                   </div>
@@ -742,7 +846,7 @@ export const UserAccountPage: React.FC = () => {
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
                   <div className="text-[11px] text-slate-400 uppercase font-semibold">{t('account.role')}</div>
                   <div className="text-sm font-bold text-slate-800 mt-0.5">
-                    {isVerifiedCustomer
+                    {!meLoaded ? <Skeleton className="h-4 my-0.5 w-24" /> : isVerifiedCustomer
                       ? t('account.verified')
                       : t(`account.role.${user.role === 'admin' ? 'admin' : user.role === 'customer' ? 'customer' : 'user'}`)}
                   </div>
@@ -772,9 +876,13 @@ export const UserAccountPage: React.FC = () => {
                   <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider whitespace-nowrap">
                     {t('account.orders')}
                   </h2>
-                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                    {orders.length}
-                  </span>
+                  {loadingOrders ? (
+                    <Skeleton className="h-5 w-7 rounded-full" />
+                  ) : (
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                      {orders.length}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap min-w-0">
@@ -836,11 +944,15 @@ export const UserAccountPage: React.FC = () => {
                       }`}
                     >
                       <span>{tab.label}</span>
-                      <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                        isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
-                      }`}>
-                        {tab.count}
-                      </span>
+                      {loadingOrders ? (
+                        <Skeleton inline tone={isActive ? 'dark' : undefined} className="h-3.5 w-4 rounded-full" />
+                      ) : (
+                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                          isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
+                        }`}>
+                          {tab.count}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -895,10 +1007,11 @@ export const UserAccountPage: React.FC = () => {
               </form>}
 
               {loadingOrders ? (
-                <div className="p-8 text-center text-slate-400 text-xs">
-                  <div className="w-6 h-6 border-2 border-[#711612] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-                  {t('account.loadingOrders')}
-                </div>
+                <SkeletonRegion name="account-orders" label={t('account.loadingOrders')} className="space-y-3">
+                  <OrderCardSkeleton />
+                  <OrderCardSkeleton />
+                  <OrderCardSkeleton />
+                </SkeletonRegion>
               ) : filteredOrders.length > 0 ? (
                 <div className="space-y-3">
                   {filteredOrders.map(order => {
@@ -1045,7 +1158,13 @@ export const UserAccountPage: React.FC = () => {
                   </p>
                 </div>
 
-                <div className={`pt-2 flex-col sm:flex-row items-center justify-center gap-3 ${linkRequest?.status === 'pending' ? 'hidden' : 'flex'}`}>
+                {!linkRequestLoaded && (
+                  <SkeletonRegion name="account-link-actions" className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+                    <Skeleton className="h-10 w-full sm:w-48 rounded-xl" />
+                    <Skeleton className="h-10 w-full sm:w-44 rounded-xl" />
+                  </SkeletonRegion>
+                )}
+                <div className={`pt-2 flex-col sm:flex-row items-center justify-center gap-3 ${linkRequest?.status === 'pending' || !linkRequestLoaded ? 'hidden' : 'flex'}`}>
                   <button
                     onClick={() => {
                       setShowBecomeCustomerModal(true);

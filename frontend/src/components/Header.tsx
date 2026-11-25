@@ -13,6 +13,7 @@ import { orderApi } from '../api';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
 import { OrderProgressStepper } from './OrderProgressStepper';
 import { accessErrorText, isAccountFixable } from '../utils/accessError';
+import { Skeleton, SkeletonRegion, SkeletonStepper } from './skeleton';
 
 // ─── Language Config ────────────────────────────────────────────────────────
 const LANGUAGES: { code: Language; name: string; nativeName: string; flag: string }[] = [
@@ -520,6 +521,28 @@ const Header: React.FC = () => {
                   ) : t('tracking.btn')}
                 </button>
               </div>
+
+              {/* While tracking: the result as a skeleton (8 info boxes + the stepper) */}
+              {trackingLoading && (
+                <SkeletonRegion name="header-track-result" className="mt-5 space-y-4">
+                  <div aria-hidden="true" className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {[0, 1, 2, 3, 4, 5, 6, 7].map(i => (
+                      <div key={i} className={`p-3 rounded-sm bg-bg border border-bg-dark space-y-1.5 ${i === 3 ? 'sm:col-span-2' : ''}`}>
+                        <Skeleton className="h-2.5 w-16" />
+                        <Skeleton className="h-4 w-24 max-w-full" />
+                      </div>
+                    ))}
+                  </div>
+                  <div aria-hidden="true" className="border border-bg-dark rounded-sm p-4 bg-white space-y-4">
+                    <Skeleton className="h-4 w-32" />
+                    <SkeletonStepper variant="full" />
+                  </div>
+                  <div aria-hidden="true" className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+                    <Skeleton className="h-3 w-40" />
+                    <Skeleton className="h-3 w-48" />
+                  </div>
+                </SkeletonRegion>
+              )}
 
               {/* Result: Not Found or Forbidden */}
               {trackingResult === 'notfound' && (

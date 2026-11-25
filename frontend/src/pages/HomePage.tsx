@@ -6,6 +6,7 @@ import { websiteContentApi } from '../api';
 import { WebsiteContent, MultilingualText } from '../types';
 import { renderIcon } from './website-cms/CMSComponents';
 import { safeUrl } from '../utils/safeUrl';
+import { Skeleton, SkeletonRegion, SkeletonText } from '../components/skeleton';
 
 // ── Fallback Static Data ─────────────────────────────────────────────────────────────
 const HOW_IT_WORKS = [
@@ -80,6 +81,17 @@ const FadeSection: React.FC<{ children: React.ReactNode; className?: string; id?
   );
 };
 
+/** A centered section heading as a skeleton: small label, title, gold divider, subtitle. */
+const SectionHeadSkeleton: React.FC = () => (
+  <div aria-hidden="true" className="flex flex-col items-center">
+    <Skeleton className="h-3 w-28 mb-3" />
+    <Skeleton className="h-9 sm:h-11 w-80 max-w-full mb-4" />
+    <div className="divider-gold" />
+    <Skeleton className="h-4 w-full max-w-xl mt-1" />
+    <Skeleton className="h-4 w-2/3 max-w-md mt-2" />
+  </div>
+);
+
 // ── HomePage ──────────────────────────────────────────────────────────────────────────
 const HomePage: React.FC = () => {
   const { language, t } = useLanguage();
@@ -118,6 +130,9 @@ const HomePage: React.FC = () => {
   };
 
   const home = content?.home;
+  // Until the owner's content arrives the CMS parts show skeletons (never the built-in defaults first
+  // and then a jump to the real texts)
+  const cmsLoading = !content;
   const hiwItems: any[] = home?.howItWorks?.items && home.howItWorks.items.length > 0 ? home.howItWorks.items : HOW_IT_WORKS;
   const featureItems: any[] = home?.features?.items && home.features.items.length > 0 ? home.features.items : WHY_US;
   const heroImages: string[] = React.useMemo(() => {
@@ -182,11 +197,18 @@ const HomePage: React.FC = () => {
               <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 border border-white/20 backdrop-blur-sm mb-8">
                 <span className="w-2 h-2 rounded-full bg-gold animate-pulse" />
                 <span className="text-white/80 text-xs font-medium tracking-wider uppercase">
-                  {home ? txt(home.hero.badge, 'International Shopping & Shipping') : 'International Shopping & Shipping'}
+                  {home ? txt(home.hero.badge, 'International Shopping & Shipping') : <Skeleton tone="dark" className="h-3 w-48" />}
                 </span>
               </div>
 
               {/* Headline */}
+              {cmsLoading ? (
+                <SkeletonRegion name="home-hero" className="mb-10">
+                  <Skeleton tone="dark" className="w-full max-w-md mb-3" style={{ height: 'clamp(2.25rem, 5vw, 3.75rem)' }} />
+                  <Skeleton tone="dark" className="w-3/4 max-w-sm mb-6" style={{ height: 'clamp(2.25rem, 5vw, 3.75rem)' }} />
+                  <SkeletonText tone="dark" lines={3} lineClassName="h-5" className="max-w-lg" />
+                </SkeletonRegion>
+              ) : <>
               <h1 className="font-display text-white font-bold leading-[1.05] mb-6">
                 <span className="block" style={{ fontSize: 'clamp(2.25rem, 5vw, 3.75rem)' }}>
                   {home ? txt(home.hero.title, t('hero.headline')) : t('hero.headline')}
@@ -202,11 +224,12 @@ const HomePage: React.FC = () => {
               <p className="text-white/70 text-lg leading-relaxed mb-10 max-w-lg">
                 {home ? txt(home.hero.description, t('hero.desc')) : t('hero.desc')}
               </p>
+              </>}
 
               {/* CTA Buttons */}
               <div className="flex flex-wrap gap-4">
                 <Link to="/services" className="btn-gold text-base px-8 py-4">
-                  {home ? txt(home.hero.primaryBtn, t('hero.cta1')) : t('hero.cta1')}
+                  {home ? txt(home.hero.primaryBtn, t('hero.cta1')) : <Skeleton inline className="h-4 w-28 oc-skel--gold" />}
                   <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                 </Link>
                 <button
@@ -214,13 +237,18 @@ const HomePage: React.FC = () => {
                   className="flex items-center gap-2 px-8 py-4 rounded-sm border-2 border-white/30 text-white font-semibold text-base hover:bg-white/10 hover:border-white/60 transition-all duration-300"
                 >
                   <Package className="w-4 h-4" />
-                  {home ? txt(home.hero.secondaryBtn, t('hero.cta2')) : t('hero.cta2')}
+                  {home ? txt(home.hero.secondaryBtn, t('hero.cta2')) : <Skeleton inline tone="dark" className="h-4 w-24" />}
                 </button>
               </div>
 
               {/* Trust badges */}
               <div className="flex flex-wrap items-center gap-6 mt-10 pt-8 border-t border-white/10">
-                {(home?.stats?.items && home.stats.items.length > 0 ? home.stats.items : STATS).slice(0, 3).map((stat: any, i: number) => {
+                {cmsLoading ? [0, 1, 2].map(i => (
+                  <div key={i} aria-hidden="true" className="flex flex-col items-center">
+                    <Skeleton tone="dark" className="h-8 w-16" />
+                    <Skeleton tone="dark" className="h-3 w-20 mt-1" />
+                  </div>
+                )) : (home?.stats?.items && home.stats.items.length > 0 ? home.stats.items : STATS).slice(0, 3).map((stat: any, i: number) => {
                   const val = stat.value;
                   const lbl = stat.labelKey ? t(stat.labelKey) : stat.label ? (typeof stat.label === 'string' ? stat.label : txt(stat.label)) : '';
                   return (
@@ -235,7 +263,11 @@ const HomePage: React.FC = () => {
 
             {/* Right: Visual / Uploaded Hero Photo Carousel */}
             <div className="flex items-center justify-center relative">
-              {heroImages.length > 0 ? (
+              {cmsLoading ? (
+                <div aria-hidden="true" className="relative w-full max-w-lg">
+                  <Skeleton tone="dark" className="w-full aspect-[4/3] rounded-2xl" />
+                </div>
+              ) : heroImages.length > 0 ? (
                 <div className="relative w-full max-w-lg animate-float">
                   {/* Glowing background halo */}
                   <div className="absolute -inset-4 bg-gradient-to-tr from-gold/25 via-brand-light/30 to-brand/40 rounded-3xl blur-2xl opacity-80" />
@@ -346,13 +378,27 @@ const HomePage: React.FC = () => {
       <section id="how-it-works" className="py-20 lg:py-28 bg-bg">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <FadeSection className="text-center mb-16">
+            {cmsLoading ? <SectionHeadSkeleton /> : <>
             <span className="section-label">{home ? txt(home.howItWorks.title, t('hiw.title')) : t('hiw.title')}</span>
             <h2 className="section-title">{home ? txt(home.howItWorks.title, t('hiw.title')) : t('hiw.title')}</h2>
             <div className="divider-gold" />
             <p className="section-subtitle mx-auto">{home ? txt(home.howItWorks.subtitle, t('hiw.subtitle')) : t('hiw.subtitle')}</p>
+            </>}
           </FadeSection>
 
-          <div className={`grid grid-cols-1 sm:grid-cols-2 ${hiwItems.length % 4 === 0 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-6 lg:gap-8`}>
+          {cmsLoading && (
+            <SkeletonRegion name="home-steps" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} aria-hidden="true" className="premium-card p-7 h-full">
+                  <Skeleton className="w-12 h-12 rounded-sm mb-5" />
+                  <Skeleton className="h-5 w-20 rounded-full mb-3" />
+                  <Skeleton className="h-5 w-2/3 mb-2" />
+                  <SkeletonText lines={2} lineClassName="h-3.5" />
+                </div>
+              ))}
+            </SkeletonRegion>
+          )}
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${hiwItems.length % 4 === 0 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-6 lg:gap-8 ${cmsLoading ? 'hidden' : ''}`}>
             {hiwItems.map((step: any, i: number) => {
               const numStr = step.stepNumber || step.num || String(i + 1).padStart(2, '0');
               const titleStr = step.title ? txt(step.title) : t(step.key);
@@ -391,6 +437,7 @@ const HomePage: React.FC = () => {
       <section className="py-20 lg:py-24 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <FadeSection className="text-center mb-14">
+            {cmsLoading ? <SectionHeadSkeleton /> : <>
             <span className="section-label">
               {content?.home?.globalWebsites?.label?.[language] || t('partners.title')}
             </span>
@@ -401,10 +448,20 @@ const HomePage: React.FC = () => {
             <p className="section-subtitle mx-auto">
               {content?.home?.globalWebsites?.subtitle?.[language] || t('partners.subtitle')}
             </p>
+            </>}
           </FadeSection>
 
           <FadeSection>
-            {(() => {
+            {cmsLoading ? (
+              <SkeletonRegion name="home-partners" className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-6 gap-4 sm:gap-5">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} aria-hidden="true" className="flex flex-col items-center justify-center gap-3 p-5 rounded-2xl border border-slate-200 bg-white">
+                    <Skeleton className="h-8 w-20" />
+                    <Skeleton className="h-3 w-14" />
+                  </div>
+                ))}
+              </SkeletonRegion>
+            ) : (() => {
               const rawItems = content?.home?.globalWebsites?.items;
               const websites = (rawItems && rawItems.length > 0)
                 ? rawItems.filter((p: any) => p.abbr !== '+More' && p.name !== '& More')
@@ -460,7 +517,7 @@ const HomePage: React.FC = () => {
 
           <FadeSection className="mt-8 text-center">
             <p className="text-sm text-charcoal-lighter">
-              {content?.home?.globalWebsites?.bottomNote?.[language] ||
+              {cmsLoading ? <Skeleton inline className="h-3.5 w-64 max-w-full" /> : content?.home?.globalWebsites?.bottomNote?.[language] ||
                 t('home.more')}
             </p>
           </FadeSection>
@@ -471,7 +528,13 @@ const HomePage: React.FC = () => {
       <section className="py-14 hero-gradient">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-8">
-            {(home?.stats?.items && home.stats.items.length > 0
+            {cmsLoading ? [0, 1, 2, 3].map(i => (
+              <div key={i} aria-hidden="true" className="flex flex-col items-center">
+                <Skeleton tone="dark" className="w-12 h-12 rounded-sm mb-3" />
+                <Skeleton tone="dark" className="h-9 lg:h-10 w-20 mb-1" />
+                <Skeleton tone="dark" className="h-4 w-24" />
+              </div>
+            )) : (home?.stats?.items && home.stats.items.length > 0
               ? home.stats.items
               : STATS
             ).map((stat: any, i: number) => {
@@ -498,13 +561,28 @@ const HomePage: React.FC = () => {
       <section className="py-20 lg:py-28 bg-bg bg-pattern">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <FadeSection className="text-center mb-16">
+            {cmsLoading ? <SectionHeadSkeleton /> : <>
             <span className="section-label">{home ? txt(home.features.title, t('why.title')) : t('why.title')}</span>
             <h2 className="section-title">{home ? txt(home.features.title, t('why.title')) : t('why.title')}</h2>
             <div className="divider-gold" />
             <p className="section-subtitle mx-auto">{home ? txt(home.features.subtitle, t('why.subtitle')) : t('why.subtitle')}</p>
+            </>}
           </FadeSection>
 
-          <div className={`grid grid-cols-1 sm:grid-cols-2 ${featureItems.length % 4 === 0 ? 'lg:grid-cols-2 xl:grid-cols-4' : 'lg:grid-cols-3'} gap-6`}>
+          {cmsLoading && (
+            <SkeletonRegion name="home-features" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} aria-hidden="true" className="premium-card p-7 h-full flex gap-5">
+                  <Skeleton className="w-12 h-12 rounded-sm flex-shrink-0" />
+                  <div className="flex-1">
+                    <Skeleton className="h-5 w-2/3 mb-2" />
+                    <SkeletonText lines={2} lineClassName="h-3.5" />
+                  </div>
+                </div>
+              ))}
+            </SkeletonRegion>
+          )}
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${featureItems.length % 4 === 0 ? 'lg:grid-cols-2 xl:grid-cols-4' : 'lg:grid-cols-3'} gap-6 ${cmsLoading ? 'hidden' : ''}`}>
             {featureItems.map((item: any, i: number) => {
               const titleStr = item.title ? txt(item.title) : t(item.key);
               const descStr = item.description ? txt(item.description) : t(item.descKey);
@@ -535,13 +613,15 @@ const HomePage: React.FC = () => {
       <section className="py-20 lg:py-28 bg-white">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <FadeSection>
+            {cmsLoading ? <div className="mb-10"><SectionHeadSkeleton /></div> : <>
             <span className="section-label">{home ? txt(home.cta.title, t('cta.title')) : t('cta.title')}</span>
             <h2 className="section-title mb-4">{home ? txt(home.cta.title, t('cta.title')) : t('cta.title')}</h2>
             <div className="divider-gold" />
             <p className="section-subtitle mx-auto mb-10">{home ? txt(home.cta.subtitle, t('cta.desc')) : t('cta.desc')}</p>
+            </>}
             <div className="flex flex-wrap justify-center gap-4">
               <Link to="/services" className="btn-primary text-base px-9 py-4">
-                {home ? txt(home.cta.primaryBtn, t('cta.btn1')) : t('cta.btn1')}
+                {home ? txt(home.cta.primaryBtn, t('cta.btn1')) : <Skeleton inline tone="dark" className="h-4 w-28" />}
                 <ArrowRight className="w-4 h-4 rtl:rotate-180" />
               </Link>
               <Link to="/contact" className="btn-outline text-base px-9 py-4">

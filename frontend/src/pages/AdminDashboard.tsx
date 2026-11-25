@@ -13,6 +13,7 @@ import { EditOrderModal } from '../components/EditOrderModal';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
 import { getStatusBadgeClass, DASHBOARD_STATUSES } from '../utils/orderStatus';
 import { LoadErrorBanner } from '../components/LoadErrorBanner';
+import { Skeleton, SkeletonRegion } from '../components/skeleton';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -68,6 +69,8 @@ export const AdminDashboard: React.FC = () => {
   const totalOrders = orders.length;
   const countByStatus = (st: string) => orders.filter(o => o.status === st).length;
   const showNumbers = !loadError || orders.length > 0;
+  // First load (nothing to show yet): skeletons with the final layout instead of 0s and empty lists
+  const firstLoad = loading && orders.length === 0;
 
   // Filtered recent orders
   const filteredOrders = orders.filter(o => {
@@ -134,7 +137,7 @@ export const AdminDashboard: React.FC = () => {
         {loadError && <LoadErrorBanner message={loadError} onRetry={loadOrders} retrying={loading} />}
 
         {/* Statistics cards: total + one per status */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4" data-testid="status-cards">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4" data-testid="status-cards" aria-busy={firstLoad || undefined}>
           <button
             type="button"
             onClick={() => setStatusFilter('ALL')}
@@ -146,7 +149,7 @@ export const AdminDashboard: React.FC = () => {
                 <ShoppingBag className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-2xl font-bold text-slate-900 mt-3">{showNumbers ? totalOrders : '—'}</div>
+            <div className="text-2xl font-bold text-slate-900 mt-3">{firstLoad ? <Skeleton className="h-8 w-14" /> : showNumbers ? totalOrders : '—'}</div>
             <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-1 font-medium">
               <TrendingUp className="w-3 h-3 text-emerald-600" />
               <span>All registered orders</span>
@@ -164,7 +167,7 @@ export const AdminDashboard: React.FC = () => {
               <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border w-fit ${getStatusBadgeClass(status)}`}>
                 {status}
               </span>
-              <div className="text-2xl font-bold text-slate-900 mt-3">{showNumbers ? countByStatus(status) : '—'}</div>
+              <div className="text-2xl font-bold text-slate-900 mt-3">{firstLoad ? <Skeleton className="h-8 w-10" /> : showNumbers ? countByStatus(status) : '—'}</div>
               <div className="text-[11px] text-slate-500 mt-1">{hint}</div>
             </button>
           ))}
@@ -201,7 +204,7 @@ export const AdminDashboard: React.FC = () => {
               >
                 <option value="ALL">All Statuses</option>
                 {DASHBOARD_STATUSES.map(({ status: st }) => (
-                  <option key={st} value={st}>{st} ({countByStatus(st)})</option>
+                  <option key={st} value={st}>{firstLoad ? st : `${st} (${countByStatus(st)})`}</option>
                 ))}
               </select>
             </div>
@@ -210,8 +213,22 @@ export const AdminDashboard: React.FC = () => {
           {/* Orders: cards below 1280px (status + View always visible), table from 1280px up */}
           {showCards ? (
           <div className="divide-y divide-slate-200" data-testid="dashboard-order-cards">
-            {loading && orders.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 text-xs">Loading orders...</div>
+            {firstLoad ? (
+              <SkeletonRegion name="dashboard-orders" className="divide-y divide-slate-200">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="px-4 py-3 flex items-center gap-3" aria-hidden="true">
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="h-3.5 w-20" />
+                        <Skeleton className="h-4 w-24 rounded" />
+                      </div>
+                      <Skeleton className="h-3.5 w-36 max-w-full" />
+                      <Skeleton className="h-3 w-48 max-w-full" />
+                    </div>
+                    <Skeleton className="h-10 w-16 rounded flex-shrink-0" />
+                  </div>
+                ))}
+              </SkeletonRegion>
             ) : paginatedOrders.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-xs">
                 {loadError ? 'Orders could not be loaded. Press Retry above.' : 'No orders match your search criteria.'}
@@ -254,12 +271,17 @@ export const AdminDashboard: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-xs text-slate-700">
-                {loading && orders.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-12 text-center text-slate-400">
-                      Loading orders...
-                    </td>
-                  </tr>
+                {firstLoad ? (
+                  Array.from({ length: ITEMS_PER_PAGE }).map((_, i) => (
+                    <tr key={i} aria-hidden="true" data-skeleton="dashboard-orders">
+                      <td className="py-3.5 px-4"><Skeleton className="h-3.5 w-20" /></td>
+                      <td className="py-3.5 px-4"><Skeleton className="h-3.5 w-32" /><Skeleton className="h-2.5 w-20 mt-1.5" /></td>
+                      <td className="py-3.5 px-4"><Skeleton className="h-3.5 w-40" /></td>
+                      <td className="py-3.5 px-4"><Skeleton className="h-4 w-24 rounded" /><Skeleton className="h-2.5 w-28 mt-1" /></td>
+                      <td className="py-3.5 px-4"><Skeleton className="h-3.5 w-20" /></td>
+                      <td className="py-3.5 px-4"><Skeleton className="h-6 w-14 rounded ml-auto" /></td>
+                    </tr>
+                  ))
                 ) : paginatedOrders.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-12 text-center text-slate-400">
@@ -311,12 +333,12 @@ export const AdminDashboard: React.FC = () => {
 
           {/* Pagination Footer */}
           <div className="bg-slate-50 px-4 py-3 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
-            <div>
+            {firstLoad ? <Skeleton className="h-4 w-56" /> : <div>
               Showing <span className="font-bold text-slate-900">{totalFilteredOrders > 0 ? startIndex + 1 : 0}</span> to{' '}
               <span className="font-bold text-slate-900">{endIndex}</span> of{' '}
               <span className="font-bold text-[#711612] font-mono">{totalFilteredOrders}</span> Orders
               <span className="ml-2 text-slate-400">(Page {currentPage} of {totalPages})</span>
-            </div>
+            </div>}
 
             <div className="flex items-center gap-1.5">
               <button
