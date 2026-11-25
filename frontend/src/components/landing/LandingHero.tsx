@@ -92,7 +92,8 @@ export default function LandingHero({ data }: { data: LandingContent }) {
       }
       if (nextLayer.current) {
         const inn = range(p, 0.48, 0.66);
-        const leave = range(p, 0.97, 1);
+        // gone before the journey slides over the hero's last 30svh (no half-covered words)
+        const leave = range(p, 0.78, 0.86);
         nextLayer.current.style.opacity = String(inn * (1 - leave));
         nextLayer.current.style.transform = `translate3d(0, ${(1 - inn) * 12 - leave * 10}vh, 0) scale(${0.94 + inn * 0.06})`;
       }

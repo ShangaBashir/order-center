@@ -248,6 +248,15 @@ html.lenis body {
   margin-top: -30svh;
   z-index: 5;
 }
+.ln-hero + #journey::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: -14svh;
+  height: 14svh;
+  background: linear-gradient(180deg, rgba(3, 5, 11, 0), #03050b);
+  pointer-events: none;
+}
 
 /* Eyebrow: gold line that draws in, then the label */
 .ln-eyebrow {
