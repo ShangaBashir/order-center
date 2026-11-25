@@ -56,6 +56,8 @@ export function MobileActionBar({ whatsappHref }: { whatsappHref: string }) {
   useEffect(() => {
     if (!enabled) return;
     let raf = 0;
+    let shownNow = false;
+    let pending = 0;
     const check = () => {
       raf = 0;
       const vh = window.innerHeight;
@@ -67,7 +69,14 @@ export function MobileActionBar({ whatsappHref }: { whatsappHref: string }) {
       const world = document.getElementById('network');
       const wr = world ? world.getBoundingClientRect() : null;
       const overWorld = !!wr && wr.top < vh * 0.9 && wr.bottom > vh * 0.1;
-      setPast(window.scrollY > heroEnd && endTop > vh * 0.85 && !overWorld);
+      const next = window.scrollY > heroEnd && endTop > vh * 0.85 && !overWorld;
+      // debounced: a state must hold for 200 ms, so section edges never make the bar blink
+      window.clearTimeout(pending);
+      if (next === shownNow) return;
+      pending = window.setTimeout(() => {
+        shownNow = next;
+        setPast(next);
+      }, 200);
     };
     const onScroll = () => {
       if (!raf) raf = requestAnimationFrame(check);
@@ -79,6 +88,7 @@ export function MobileActionBar({ whatsappHref }: { whatsappHref: string }) {
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
       if (raf) cancelAnimationFrame(raf);
+      window.clearTimeout(pending);
     };
   }, [enabled]);
 
@@ -189,8 +199,10 @@ export function ServicesCarousel({ items }: { items: { key: string; obj: ObjectN
               </div>
               <div className="px-5 pb-6 pt-5">
                 <p className="ln-display text-base text-[#d4af37]">
-                  <bdi dir="ltr">{pad(i + 1)}</bdi>
-                  <span className="text-white/30"> / {pad(items.length)}</span>
+                  <bdi dir="ltr">
+                    {pad(i + 1)}
+                    <span className="text-white/30"> / {pad(items.length)}</span>
+                  </bdi>
                 </p>
                 <h3 className="ln-display ln-balance mt-2 text-[1.9rem] text-white rtl:text-[1.45rem]">{t(s.key)}</h3>
                 <p className="mt-3 text-base leading-relaxed text-white/70">{t(`${s.key}.desc`)}</p>

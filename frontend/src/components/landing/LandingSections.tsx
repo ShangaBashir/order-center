@@ -756,7 +756,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
               <div className="relative">
                 {pinned && <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-0 z-10 h-[2px]" style={{ transform: 'scaleX(0)' }} aria-hidden />}
                 {/* phones: one compact strip that scrolls sideways; desktop: five equal buttons */}
-                <ul ref={strip} className="flex overflow-x-auto [mask-image:linear-gradient(to_right,black_82%,transparent)] [scrollbar-width:none] rtl:[mask-image:linear-gradient(to_left,black_82%,transparent)] sm:grid sm:[mask-image:none] sm:grid-cols-5 sm:overflow-visible">
+                <ul ref={strip} className="flex overflow-x-auto scroll-px-3 ps-3 pe-10 [mask-image:linear-gradient(to_right,black_88%,transparent)] [scrollbar-width:none] rtl:[mask-image:linear-gradient(to_left,black_88%,transparent)] sm:p-0 sm:grid sm:[mask-image:none] sm:grid-cols-5 sm:overflow-visible">
                   {ZONES.map((z, i) => (
                     <li key={z} className="shrink-0">
                       <button
