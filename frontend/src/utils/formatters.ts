@@ -1,6 +1,11 @@
 export const formatPhoneNumber = (val?: string): string => {
   if (!val) return '';
-  const digits = val.replace(/\D/g, '').slice(0, 11);
+  let digits = val.replace(/\D/g, '');
+  // Iraqi numbers typed with the country code (+964 770..., 00964 770..., 964 770...) become 0770...,
+  // otherwise the cut to 11 digits below dropped the end of the number (+964 770 123 4567 -> 9647 701 2345)
+  if (digits.startsWith('00964')) digits = '0' + digits.slice(5);
+  else if (digits.startsWith('964') && digits.length >= 12) digits = '0' + digits.slice(3);
+  digits = digits.slice(0, 11);
   if (!digits) return '';
   if (digits.length <= 4) return digits;
   if (digits.length <= 7) return `${digits.slice(0, 4)} ${digits.slice(4)}`;
