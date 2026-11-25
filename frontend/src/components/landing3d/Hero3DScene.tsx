@@ -32,7 +32,7 @@ export type Hero3DSceneProps = {
 };
 
 const fadeOf = (p: number) => {
-  const x = Math.min(1, Math.max(0, (p - 0.9) / 0.1));
+  const x = Math.min(1, Math.max(0, (p - 0.96) / 0.04));
   return x * x * (3 - 2 * x);
 };
 

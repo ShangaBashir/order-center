@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { websiteContentApi } from '../../api';
+import { websiteContentApi, DEFAULT_WEBSITE_CONTENT } from '../../api';
 import { WebsiteContent, MultilingualText } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { waNumber } from '../../utils/customerText';
@@ -43,9 +43,12 @@ export function useLandingContent() {
     .filter((s) => s && String(s.value || '').trim())
     .map((s, i) => ({ id: s.id || String(i), value: String(s.value).trim(), label: txt(s.label) }));
 
-  const stores: string[] = (content?.home?.globalWebsites?.items || [])
-    .map((s) => (s?.name || '').trim())
-    .filter(Boolean);
+  // Store names: the CMS list, else the site's default list (the same one the home page shows)
+  const storeName = (s?: { name?: string }) => (s?.name || '').trim();
+  const cmsStores = (content?.home?.globalWebsites?.items || []).map(storeName).filter((n) => n && n !== '& More');
+  const stores: string[] = cmsStores.length
+    ? cmsStores
+    : (DEFAULT_WEBSITE_CONTENT.home.globalWebsites?.items || []).map(storeName).filter((n) => n && n !== '& More');
 
   const con = content?.contact;
   const gen = content?.general;

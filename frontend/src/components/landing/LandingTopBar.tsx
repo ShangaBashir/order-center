@@ -106,8 +106,8 @@ export default function LandingTopBar() {
             className={`ln-logo-img object-contain transition-[width,height] duration-500 ${scrolled ? 'h-[50px] w-[50px]' : 'h-[54px] w-[54px] lg:h-[60px] lg:w-[60px]'}`}
           />
           <span className="hidden leading-none sm:block">
-            <span className="block text-base font-bold tracking-tight text-white" dir="ltr">Order Center</span>
-            <span className="mt-1 block text-[10px] font-medium uppercase tracking-[0.18em] text-white/50">{t('landing.brandSub')}</span>
+            <span className="block text-lg font-semibold tracking-tight text-white" dir="ltr">Order Center</span>
+            <span className="mt-1 block text-[10px] font-medium uppercase tracking-[0.18em] text-white/60">{t('landing.brandSub')}</span>
           </span>
         </Link>
 

@@ -190,9 +190,10 @@ export function usePageMotion(rootRef: RefObject<HTMLElement>, enabled: boolean,
         );
       });
       root.querySelectorAll<HTMLElement>('[data-curtain]').forEach((el) => {
+        const r = el.dataset.curtain === 'square' ? '0px' : '28px';
         gsap.fromTo(
           el,
-          { clipPath: 'inset(9% 5% 0% 5% round 28px)' },
+          { clipPath: `inset(9% 5% 0% 5% round ${r})` },
           { clipPath: 'inset(0% 0% 0% 0% round 0px)', ease: 'none', scrollTrigger: { trigger: el, start: 'top bottom', end: 'top 25%', scrub: true } }
         );
       });
