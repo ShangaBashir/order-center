@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import { Language, Direction } from '../types';
 import { linkRequestTranslations } from './linkRequestTranslations';
 import { customerStrings } from './customerStrings';
+import { landingStrings } from './landingStrings';
 
 interface LanguageContextType {
   language: Language;
@@ -483,6 +484,8 @@ const translations: Record<Language, Record<string, string>> = {
 (Object.keys(linkRequestTranslations) as Language[]).forEach(lang => {
   if (translations[lang]) Object.assign(translations[lang], linkRequestTranslations[lang as 'en' | 'ku' | 'ar']);
 });
+
+(['en', 'ku', 'ar'] as Language[]).forEach(lang => Object.assign(translations[lang], landingStrings[lang])); // new landing page texts
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
