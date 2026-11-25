@@ -38,7 +38,7 @@ export const AdminLogin: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#2C2C2C] flex items-center justify-center p-4 relative overflow-hidden">
+    <div dir="ltr" lang="en" className="min-h-screen bg-[#2C2C2C] flex items-center justify-center p-4 relative overflow-hidden">
       {/* Background Accent Gradients */}
       <div className="absolute -top-40 -left-40 w-96 h-96 bg-[#711612]/30 rounded-full blur-3xl" />
       <div className="absolute -bottom-40 -right-40 w-96 h-96 bg-[#D4AF37]/10 rounded-full blur-3xl" />

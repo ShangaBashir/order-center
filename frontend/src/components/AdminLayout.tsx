@@ -57,7 +57,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Das
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#EBEAE8] flex items-center justify-center">
+      <div dir="ltr" lang="en" className="min-h-screen bg-[#EBEAE8] flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 border-4 border-[#711612] border-t-transparent rounded-full animate-spin" />
           <p className="text-sm font-semibold text-[#2C2C2C]">Loading Admin Dashboard...</p>
@@ -71,8 +71,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Das
     return <Navigate to={expiredRef.current ? SESSION_EXPIRED_LOGIN_PATH : '/admin/login'} replace />;
   }
 
+  // The admin panel is English only: it stays left-to-right even when a visitor chose Kurdish or
+  // Arabic on the public website (that choice sets <html dir="rtl">).
   return (
-    <div className="min-h-screen w-full bg-[#EBEAE8] text-[#2C2C2C] relative">
+    <div dir="ltr" lang="en" className="min-h-screen w-full bg-[#EBEAE8] text-[#2C2C2C] relative">
       {/* Sidebar (Fixed on desktop, drawer on mobile) */}
       <Sidebar mobileOpen={mobileOpen} setMobileOpen={setMobileOpen} />
 
@@ -83,7 +85,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Das
           <div className="flex items-center gap-4">
             <button
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-md hover:bg-slate-100 text-slate-700"
+              aria-label="Open menu"
+              className="lg:hidden w-10 h-10 flex items-center justify-center rounded-md hover:bg-slate-100 text-slate-700"
             >
               <Menu className="w-6 h-6" />
             </button>

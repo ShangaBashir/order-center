@@ -257,9 +257,12 @@ export const AdminSettings: React.FC = () => {
                     disabled={busy || !serverSettings}
                     onClick={() => toggleFlag(f.name, !on)}
                     data-testid={`flag-${f.name}`}
-                    className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition disabled:opacity-50 ${on ? 'bg-emerald-600' : 'bg-slate-300'}`}
+                    className="group -my-2 h-10 w-14 flex-shrink-0 inline-flex items-center justify-center rounded-full disabled:opacity-50"
                   >
-                    <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${on ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                    {/* 40px tap area around the 24px switch */}
+                    <span className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${on ? 'bg-emerald-600' : 'bg-slate-300'}`}>
+                      <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${on ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                    </span>
                   </button>
                 </li>
               );

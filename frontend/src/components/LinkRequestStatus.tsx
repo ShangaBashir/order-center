@@ -42,7 +42,7 @@ export const LinkRequestStatus: React.FC<{
               setBusy(false);
             }
           }}
-          className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-amber-900 text-[11px] font-semibold hover:bg-amber-100 disabled:opacity-50"
+          className="min-h-[40px] px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-amber-900 text-[11px] font-semibold hover:bg-amber-100 disabled:opacity-50"
         >
           {busy ? t('link.cancelling') : t('link.cancel')}
         </button>
