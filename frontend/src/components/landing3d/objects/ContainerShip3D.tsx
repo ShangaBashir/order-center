@@ -432,11 +432,8 @@ function CameraRig() {
       SHIP_CENTER.y + Math.sin(elev) * dist,
       SHIP_CENTER.z + Math.cos(a) * Math.cos(elev) * dist,
     );
-    // aim a little above the ship so it sits lower in the frame, with less sky-side water;
-    // tall phone canvases (aspect < 0.8) aim higher still: the ship sits in the lower ~45%,
-    // under the headline instead of behind it
-    const aim = aspect < 0.8 ? 0.16 : 0.035;
-    cam.lookAt(SHIP_CENTER.x, SHIP_CENTER.y + dist * aim, SHIP_CENTER.z);
+    // aim a little above the ship so it sits lower in the frame, with less sky-side water
+    cam.lookAt(SHIP_CENTER.x, SHIP_CENTER.y + dist * 0.035, SHIP_CENTER.z);
     // shift the projection so the frame centre lands in the middle of the ship's region
     const shift = wide ? (rtl ? -1 : 1) * (1 - region) / 2 : 0;
     const filmOffset = -shift * 2 * tanH * cam.getFilmWidth();

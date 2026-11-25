@@ -136,7 +136,7 @@ export default function LandingHero({ data }: { data: LandingContent }) {
         </div>
 
         {/* Text layer */}
-        <div ref={textLayer} className="ln-hero-text relative flex h-full items-start will-change-transform md:items-end md:pb-[14vh] lg:items-center lg:pb-0" style={{ zIndex: 2 }}>
+        <div ref={textLayer} className="ln-hero-text relative flex h-full items-start will-change-transform md:items-center" style={{ zIndex: 2 }}>
           <div className="ln-hero-inner mx-auto w-full max-w-[1400px] px-5 pt-24 sm:px-8 md:pt-20 lg:px-12 lg:[&>*]:max-w-[46%]">
             <p className="ln-eyebrow is-in">
               <span className="ln-eyebrow-line" aria-hidden />

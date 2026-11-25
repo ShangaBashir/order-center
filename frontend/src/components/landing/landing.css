@@ -1109,7 +1109,7 @@ div.ln-skel:not(.ln-skel-light) {
 @media (orientation: landscape) and (max-height: 500px) {
   .ln-root .ln-hero-title,
   .ln-root[dir='rtl'] .ln-hero-title {
-    font-size: clamp(1.8rem, 6vh + 1rem, 2.6rem);
+    font-size: min(6.4vw, 12svh);
   }
   .ln-hero .ln-hero-text {
     align-items: flex-start;
@@ -1124,7 +1124,7 @@ div.ln-skel:not(.ln-skel-light) {
     margin-top: 0.5rem;
   }
   .ln-hero .ln-hero-inner h1 + p {
-    margin-top: 1rem;
+    margin-top: 0.6rem;
     font-size: 14px;
     line-height: 1.5;
   }

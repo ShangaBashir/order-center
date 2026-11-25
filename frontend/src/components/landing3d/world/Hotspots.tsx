@@ -22,7 +22,6 @@ export type WorldCard = {
 
 const CSS = `
 .lw-dot{position:relative;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(20,30,50,.35),0 0 0 3px rgba(212,175,55,.9);cursor:pointer;border:none;padding:0;transform:translate(-50%,-50%)}
-.lw-dot::before{content:"";position:absolute;inset:-13px;border-radius:50%}
 .lw-dot::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:2px solid #fff;animation:lw-pulse 1.8s ease-out infinite}
 .lw-dot.sm{width:10px;height:10px;box-shadow:0 1px 4px rgba(20,30,50,.35),0 0 0 2px rgba(113,22,18,.85);cursor:default}
 @keyframes lw-pulse{0%{transform:scale(1);opacity:.9}100%{transform:scale(2.6);opacity:0}}

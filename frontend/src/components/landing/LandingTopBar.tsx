@@ -297,7 +297,7 @@ export default function LandingTopBar() {
     <>
     <header
       data-testid="landing-topbar"
-      className={`fixed inset-x-0 top-0 z-50 transition-[background-color,border-color,backdrop-filter,transform] duration-500 ${hidden && !open ? '-translate-y-[calc(100%+40px)]' : ''} ${
+      className={`fixed inset-x-0 top-0 z-50 transition-[background-color,border-color,backdrop-filter,transform] duration-500 ${hidden && !open ? '-translate-y-full' : ''} ${
         scrolled ? 'border-b border-white/10 bg-[#05070d]/80 backdrop-blur-xl' : 'border-b border-transparent bg-gradient-to-b from-[#04060c]/80 to-transparent'
       }`}
     >
@@ -316,12 +316,12 @@ export default function LandingTopBar() {
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-1 xl:flex" aria-label="Main">
+        <nav className="hidden items-center gap-1 lg:flex" aria-label="Main">
           {LANDING_NAV.map((n) => (
             <NavItem
               key={n.key}
               to={n.to}
-              className="ln-link-line flex min-h-[44px] items-center whitespace-nowrap px-3 text-sm font-medium text-white/75 transition-colors hover:text-white"
+              className="ln-link-line flex min-h-[44px] items-center px-3 text-sm font-medium text-white/75 transition-colors hover:text-white"
             >
               {t(n.key)}
             </NavItem>
@@ -336,7 +336,7 @@ export default function LandingTopBar() {
             onClick={() => setSearchOpen(true)}
             aria-label={t('pub.hdr.search')}
             title={t('pub.hdr.search')}
-            className={`${iconBtn} hidden xl:flex`}
+            className={`${iconBtn} hidden sm:flex`}
           >
             <Search className="h-[18px] w-[18px]" aria-hidden />
           </button>
@@ -350,7 +350,7 @@ export default function LandingTopBar() {
             <Radar className="h-4 w-4" aria-hidden />
             <span className="hidden min-[380px]:inline">{t('landing.trackPackage')}</span>
           </button>
-          <div className="hidden xl:block">
+          <div className="hidden sm:block">
             <AccountMenu onSignOut={() => setLogoutOpen(true)} />
           </div>
           <button
