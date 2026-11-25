@@ -77,7 +77,9 @@ export function FlightJourney() {
           onFail={markFailed}
         />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#03050b] via-transparent to-[#03050b]/90" aria-hidden />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#03050b]/80 via-transparent to-transparent rtl:bg-gradient-to-l" aria-hidden />
+        {/* dark veil behind the captions: from the start edge, about half the width (mirrored in RTL) */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#03050b]/80 via-transparent to-transparent rtl:bg-gradient-to-l sm:hidden" aria-hidden />
+        <div className="pointer-events-none absolute inset-y-0 start-0 hidden w-[56%] bg-gradient-to-r from-[#03050b]/90 via-[#03050b]/60 to-transparent rtl:bg-gradient-to-l sm:block" aria-hidden />
 
         <div className="relative flex h-full flex-col justify-between px-5 pb-8 pt-28 sm:px-8 lg:px-12">
           <div className="mx-auto flex w-full max-w-[1400px] items-start justify-between gap-6">
@@ -94,11 +96,11 @@ export function FlightJourney() {
 
           {/* Big caption for the current stage */}
           <div className="mx-auto w-full max-w-[1400px]" aria-live="polite">
-            <div key={`${stage}-${direction}`} className="max-w-4xl">
+            <div key={`${stage}-${direction}`} className="max-w-4xl sm:max-w-[46vw]">
               <span className="ln-display ln-stage-num block text-[clamp(4rem,13vw,11rem)] leading-none" aria-hidden>
                 <bdi dir="ltr">{pad(stage + 1)}</bdi>
               </span>
-              <h2 className="ln-display ln-split-anim text-[clamp(2.4rem,7.5vw,6.5rem)] rtl:text-[clamp(1.9rem,5.5vw,4.5rem)] text-white">
+              <h2 className="ln-display ln-split-anim text-[clamp(2.4rem,5.4vw,5.6rem)] rtl:text-[clamp(1.9rem,4.2vw,4rem)] text-white">
                 {t(STAGES[stage])
                   .split(/\s+/)
                   .map((w, i) => (
