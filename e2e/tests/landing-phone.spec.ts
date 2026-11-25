@@ -132,6 +132,28 @@ test.describe('New landing page on phones: action bar, carousel, bottom sheet', 
     }
   });
 
+  test('hero text on phones scrolls up and out fully opaque, never half-faded over the 3D (every 50 px)', async ({ page }) => {
+    for (const [w, h] of [[360, 740], [390, 844]] as const) {
+      for (const l of ['en', 'ku']) {
+        await openPhone(page, w, h, l);
+        let last = 0;
+        for (let y = 0; y <= 400; y += 50) {
+          await scrollTo(page, y, SHOTS ? 450 : 250);
+          const st = await page.evaluate(() => {
+            const t = document.querySelector<HTMLElement>('.ln-hero-text')!;
+            const m = new DOMMatrix(getComputedStyle(t).transform);
+            return { opacity: getComputedStyle(t).opacity, filter: t.style.filter, ty: m.m42 };
+          });
+          expect(st.opacity, `opacity at ${y}px`).toBe('1');
+          expect(st.filter).toBe('');
+          expect(st.ty, 'moves up, never down').toBeLessThanOrEqual(last + 1);
+          last = st.ty;
+          if (SHOTS) await page.screenshot({ path: `${SHOTS}/herotext-${w}-${l}-${String(y).padStart(3, '0')}.png` });
+        }
+      }
+    }
+  });
+
   test('hero -> journey hand-off on phones: one clean text layer at a time (screenshot every 100 px)', async ({ page }) => {
     for (const [w, h] of [[360, 740], [390, 844], [430, 932]] as const) {
       for (const l of ['en', 'ku']) {

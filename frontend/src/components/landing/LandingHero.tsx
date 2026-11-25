@@ -90,11 +90,18 @@ export default function LandingHero({ data }: { data: LandingContent }) {
       progressRef.current = p;
       // the text leaves fast and clean (no half-transparent double exposure over the truck)
       const out = range(p, 0.02, 0.18);
-      if (textLayer.current) {
+      if (textLayer.current && small && el) {
+        // phones: no cross-fade over the 3D. The words scroll up and out with the finger, fully
+        // opaque (like normal content), and are hidden once they have left the screen.
+        const y = raw * el.offsetHeight;
+        textLayer.current.style.transform = `translate3d(0, ${-y}px, 0)`;
+        textLayer.current.style.opacity = '1';
+        textLayer.current.style.filter = '';
+        textLayer.current.style.visibility = y >= window.innerHeight ? 'hidden' : 'visible';
+      } else if (textLayer.current) {
         textLayer.current.style.transform = `translate3d(0, ${-out * 16}vh, 0)`;
         textLayer.current.style.opacity = String(1 - out);
-        // phones: a plain fade (no blur), and the second line is not shown there at all
-        textLayer.current.style.filter = out > 0.01 && !small ? `blur(${out * 8}px)` : '';
+        textLayer.current.style.filter = out > 0.01 ? `blur(${out * 8}px)` : '';
         textLayer.current.style.visibility = out >= 1 ? 'hidden' : 'visible';
       }
       if (nextLayer.current) {
