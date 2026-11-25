@@ -1,7 +1,7 @@
 import { Suspense, useMemo } from 'react';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import type { LogoTextures } from './textures';
+import { hazardTexture, type LogoTextures } from './textures';
 import { ModelBoundary, useModelUrl } from './models';
 
 /**
@@ -121,36 +121,64 @@ export function Truck({ logo, position, rotation, lightsOn, quality = 'high' }: 
   );
 }
 
-/** Main-deck loader: a platform raised on scissor arms. Platform top at y = deckY. */
+/**
+ * Main-deck loader: dark grey, hazard-striped platform raised on scissor arms.
+ * Built at 0.6 scale; the platform top still lands exactly at y = deckY.
+ */
 export function Loader({ deckY }: { deckY: number }) {
-  const yellow = useMemo(() => new THREE.MeshStandardMaterial({ color: '#d9a52c', roughness: 0.5, metalness: 0.3 }), []);
+  const S = 0.6;
+  const top = deckY / S; // in the unscaled frame
+  const grey = useMemo(() => new THREE.MeshStandardMaterial({ color: '#3b3e44', roughness: 0.55, metalness: 0.45 }), []);
   const dark = useMemo(() => new THREE.MeshStandardMaterial({ color: '#1c1e22', roughness: 0.6, metalness: 0.4 }), []);
   const rollers = useMemo(() => new THREE.MeshStandardMaterial({ color: '#8d9299', roughness: 0.3, metalness: 0.9 }), []);
+  const hazard = useMemo(() => {
+    const t = hazardTexture();
+    t.repeat.set(10, 1);
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 });
+  }, []);
+  const hazardShort = useMemo(() => {
+    const m = hazard.clone();
+    m.map = hazard.map!.clone();
+    m.map.repeat.set(3, 1);
+    m.map.needsUpdate = true;
+    return m;
+  }, [hazard]);
   const lamp = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffb347').multiplyScalar(2.5), toneMapped: false }), []);
-  const arm = Math.hypot(deckY - 1.4, 8);
-  const ang = Math.atan2(deckY - 1.4, 8);
+  const arm = Math.hypot(top - 1.4, 8);
+  const ang = Math.atan2(top - 1.4, 8);
   return (
-    <group>
-      <mesh position={[0, 0.7, 0]} material={yellow}>
+    <group scale={S}>
+      <mesh position={[0, 0.7, 0]} material={grey}>
         <boxGeometry args={[3.6, 0.8, 12]} />
       </mesh>
       {[-1.6, 1.6].map((x) =>
         [-1, 1].map((s) => (
-          <mesh key={x + ':' + s} position={[x, (deckY + 1.1) / 2, 0]} rotation={[s * ang, 0, 0]} material={dark}>
+          <mesh key={x + ':' + s} position={[x, (top + 1.1) / 2, 0]} rotation={[s * ang, 0, 0]} material={dark}>
             <boxGeometry args={[0.25, 0.3, arm]} />
           </mesh>
         )),
       )}
-      <mesh position={[0, deckY - 0.25, 0]} material={yellow}>
-        <boxGeometry args={[3.8, 0.5, 12]} />
+      <mesh position={[0, top - 0.3, 0]} material={grey}>
+        <boxGeometry args={[3.8, 0.6, 12]} />
       </mesh>
+      {/* hazard-striped edges of the platform */}
+      {[-1.92, 1.92].map((x) => (
+        <mesh key={'h' + x} position={[x, top - 0.3, 0]} rotation={[0, x > 0 ? Math.PI / 2 : -Math.PI / 2, 0]} material={hazard}>
+          <planeGeometry args={[12, 0.6]} />
+        </mesh>
+      ))}
+      {[-6.02, 6.02].map((z) => (
+        <mesh key={'e' + z} position={[0, top - 0.3, z]} rotation={[0, z > 0 ? 0 : Math.PI, 0]} material={hazardShort}>
+          <planeGeometry args={[3.8, 0.6]} />
+        </mesh>
+      ))}
       {Array.from({ length: 10 }).map((_, i) => (
-        <mesh key={i} position={[0, deckY + 0.02, -5 + i * 1.1]} rotation={[0, 0, Math.PI / 2]} material={rollers}>
+        <mesh key={i} position={[0, top + 0.02, -5 + i * 1.1]} rotation={[0, 0, Math.PI / 2]} material={rollers}>
           <cylinderGeometry args={[0.08, 0.08, 3.2, 6]} />
         </mesh>
       ))}
       {[-1.7, 1.7].map((x) => (
-        <mesh key={'r' + x} position={[x, deckY + 0.6, 0]} material={yellow}>
+        <mesh key={'r' + x} position={[x, top + 0.6, 0]} material={dark}>
           <boxGeometry args={[0.1, 0.1, 12]} />
         </mesh>
       ))}

@@ -340,3 +340,46 @@ export function parcelTexture(logo: HTMLCanvasElement | null) {
   t.colorSpace = THREE.SRGBColorSpace;
   return { texture: t, redraw: (img: CanvasImageSource) => ((draw(img), (t.needsUpdate = true))) };
 }
+
+/** Yellow / black diagonal hazard stripes (tiles along U). */
+export function hazardTexture() {
+  const c = canvas(128, 32);
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#16171a';
+  g.fillRect(0, 0, 128, 32);
+  g.fillStyle = '#e8b829';
+  for (let x = -32; x < 160; x += 32) {
+    g.beginPath();
+    g.moveTo(x, 32);
+    g.lineTo(x + 16, 32);
+    g.lineTo(x + 48, 0);
+    g.lineTo(x + 32, 0);
+    g.closePath();
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+
+/** A single warm lit window with a curtain glow and a cross mullion. */
+export function litWindowTexture() {
+  const c = canvas(64, 64);
+  const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(32, 36, 4, 32, 36, 44);
+  gr.addColorStop(0, '#ffe2a6');
+  gr.addColorStop(0.6, '#f3a24c');
+  gr.addColorStop(1, '#8a4a1c');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 64, 64);
+  g.fillStyle = '#2a1a10';
+  g.fillRect(29, 0, 6, 64);
+  g.fillRect(0, 29, 64, 6);
+  g.lineWidth = 6;
+  g.strokeStyle = '#3a2a1e';
+  g.strokeRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}

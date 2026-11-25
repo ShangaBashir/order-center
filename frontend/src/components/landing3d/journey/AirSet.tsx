@@ -1,9 +1,10 @@
-import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Cloud, Clouds, Sky } from '@react-three/drei';
+import { Sky } from '@react-three/drei';
+import CloudLayers, { DAY_CLOUDS } from './CloudLayers';
 import * as THREE from 'three';
 import { APRON, CLOUD_BASE, CLOUD_TOP, GEAR_H, airPos, smooth, type JourneyState } from './timeline';
-import { cloudSpriteDataUrl, glowTexture, runwayTexture, windowsTexture, type LogoTextures } from './textures';
+import { glowTexture, runwayTexture, windowsTexture, type LogoTextures } from './textures';
 import { makeLightPoints, rng, updateLightPoints, type LightPoint } from './points';
 import { Container, Loader, Truck } from './Vehicles';
 
@@ -157,13 +158,13 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
     updateLightPoints(pts, size.height * dpr, S.t);
     if (loader.current) {
       // the loader backs away from the side cargo door once the container is aboard
-      loader.current.position.x = DOOR.x - 6.4 - smooth(S.p, 0.1, 0.125) * 10;
+      loader.current.position.x = DOOR.x - 3.9 - smooth(S.p, 0.1, 0.125) * 8;
       loader.current.visible = S.p < 0.2;
     }
     if (cont.current) {
       // container rides the loader into the open nose
       const k = smooth(S.p, 0.03, 0.095);
-      cont.current.position.set(DOOR.x - 9 + k * 9.5, deckY + 0.05, DOOR.z);
+      cont.current.position.set(DOOR.x - 5.6 + k * 6.2, deckY + 0.05, DOOR.z);
       cont.current.visible = S.p < 0.11;
     }
     if (shadow.current) {
@@ -242,11 +243,11 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
       {S.quality === 'high' && <pointLight position={[APRON.x - 45, 24, APRON.z + 30]} color="#ffb766" intensity={2600} distance={160} decay={1.6} />}
       <pointLight position={[APRON.x - 18, 16, APRON.z - 12]} color="#ffcf8f" intensity={260} distance={70} decay={1.6} />
       {/* loader + container at the nose */}
-      <group ref={loader} position={[DOOR.x - 6.4, 0, DOOR.z]} rotation={[0, Math.PI / 2, 0]}>
+      <group ref={loader} position={[DOOR.x - 3.9, 0, DOOR.z]} rotation={[0, Math.PI / 2, 0]}>
         <Loader deckY={deckY} />
       </group>
       <group ref={cont}>
-        <group scale={0.82}>
+        <group scale={0.62}>
           <Container logo={logo} />
         </group>
       </group>
@@ -254,156 +255,6 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
         <Truck logo={logo} quality={S.quality} />
       </group>
     </group>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Cloud deck                                                          */
-/* ------------------------------------------------------------------ */
-
-const TMP_C = new THREE.Color();
-
-/* ------------------------------------------------------------------ */
-/* Cloud sea: an endless sunlit deck under the cruising jet            */
-/* ------------------------------------------------------------------ */
-
-const seaVert = /* glsl */ `
-  varying vec3 vW;
-  void main() {
-    vec4 w = modelMatrix * vec4(position, 1.0);
-    vW = w.xyz;
-    gl_Position = projectionMatrix * viewMatrix * w;
-  }
-`;
-const seaFrag = /* glsl */ `
-  uniform vec3 uSun;
-  uniform vec3 uLit;
-  uniform vec3 uShade;
-  uniform vec3 uHaze;
-  uniform float uTime;
-  uniform float uBelow;
-  uniform float uOpacity;
-  varying vec3 vW;
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float noise(vec2 p) {
-    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-  }
-  float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 6; i++) { s += a * noise(p); p = p * 2.03 + 11.7; a *= 0.5; } return s; }
-  void main() {
-    vec2 p = vW.xz / 1400.0 + vec2(uTime * 0.004, 0.0);
-    float d = fbm(p);
-    float d2 = fbm(p + vec2(0.9, 0.4) * (0.02));   // offset towards the sun -> fake self-shadow
-    float cov = smoothstep(0.36, 0.62, d);
-    float shade = clamp((d - d2) * 9.0 + 0.55, 0.0, 1.0);
-    vec3 col = mix(uShade, uLit, shade * (1.0 - uBelow) + uBelow * 0.3);
-    col += uLit * pow(1.0 - cov, 2.0) * 0.15 * (1.0 - uBelow);
-    float dist = length(vW.xz - cameraPosition.xz);
-    float haze = smoothstep(2500.0, 26000.0, dist);
-    col = mix(col, uHaze, haze);
-    // gaps: the ground far below, lost in haze
-    vec3 gap = mix(uShade * 0.55, uHaze, 0.55);
-    col = mix(gap, col, mix(cov, 1.0, haze));
-    float a = mix(mix(0.25, 0.85, 1.0 - uBelow), 1.0, max(cov, haze * 0.9)) * uOpacity;
-    if (uBelow > 0.5) a = mix(cov, 1.0, haze * 0.9) * uOpacity;
-    gl_FragColor = vec4(col, a);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
-
-function CloudSea({ S }: { S: JourneyState }) {
-  const mat = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: seaVert,
-        fragmentShader: seaFrag,
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uSun: { value: new THREE.Vector3() },
-          uLit: { value: new THREE.Color() },
-          uShade: { value: new THREE.Color() },
-          uHaze: { value: new THREE.Color() },
-          uTime: { value: 0 },
-          uBelow: { value: 0 },
-          uOpacity: { value: 1 },
-        },
-      }),
-    [],
-  );
-  const ref = useRef<THREE.Mesh>(null);
-  const camera = useThree((s) => s.camera);
-  useFrame(() => {
-    const m = ref.current;
-    if (!m) return;
-    m.position.set(camera.position.x, CLOUD_TOP - 25, camera.position.z);
-    const above = smooth(camera.position.y, CLOUD_TOP - 25, CLOUD_TOP + 40);
-    const u = mat.uniforms;
-    u.uTime.value = S.t;
-    u.uBelow.value = 1 - above;
-    u.uSun.value.copy(S.sunDir);
-    u.uLit.value.set('#9d8086').lerp(TMP_C.set('#fff0dc'), above);
-    u.uShade.value.set('#5d4c58').lerp(TMP_C.set('#c99c86'), above);
-    u.uHaze.value.set('#8a7280').lerp(TMP_C.set('#f2cfa8'), above);
-    // seen from the runway it is a high broken ceiling, not a lid
-    u.uOpacity.value = THREE.MathUtils.lerp(0.55, 1, above);
-  });
-  return (
-    <mesh ref={ref} rotation={[-Math.PI / 2, 0, 0]} material={mat} renderOrder={-1} frustumCulled={false}>
-      <planeGeometry args={[60000, 60000, 1, 1]} />
-    </mesh>
-  );
-}
-
-function CloudDeck({ S }: { S: JourneyState }) {
-  const url = useMemo(cloudSpriteDataUrl, []);
-  const list = useMemo(() => {
-    const r = rng(42);
-    const n = S.quality === 'high' ? 70 : 26;
-    const out: { pos: [number, number, number]; seed: number; scale: number }[] = [];
-    const tmp = new THREE.Vector3();
-    for (let i = 0; i < n; i++) {
-      const p = 0.3 + r() * 0.25;
-      airPos(p, tmp);
-      const side = (r() - 0.5) * 2;
-      out.push({
-        pos: [tmp.x + side * 1100, (CLOUD_BASE + CLOUD_TOP) / 2 + (r() - 0.5) * 50, tmp.z + (r() - 0.5) * 600],
-        seed: i + 1,
-        scale: 0.8 + r() * 0.7,
-      });
-    }
-    // dense puffs right on the climb path so the jet really goes through them
-    for (let i = 0; i < (S.quality === 'high' ? 10 : 5); i++) {
-      airPos(0.318 + i * 0.006, tmp);
-      out.push({ pos: [tmp.x + (r() - 0.5) * 80, tmp.y - 15 + (r() - 0.5) * 30, tmp.z], seed: 100 + i, scale: 0.7 });
-    }
-    return out;
-  }, [S.quality]);
-  const segs = S.quality === 'high' ? 18 : 10;
-  const ref = useRef<THREE.Group>(null);
-  const mats = useRef<THREE.MeshBasicMaterial[]>([]);
-  const camera = useThree((st) => st.camera);
-  useFrame(() => {
-    if (!ref.current) return;
-    // the sprite clouds only matter close to the deck (climbing through it)
-    ref.current.visible = camera.position.y > 120;
-    if (!mats.current.length)
-      ref.current.traverse((o) => {
-        const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
-        if (m && (m as THREE.MeshBasicMaterial).isMeshBasicMaterial) mats.current.push(m);
-      });
-    // dusk pink-grey from below, golden white once the sun is back above the deck
-    const above = smooth(S.planePos.y, CLOUD_BASE, CLOUD_TOP + 100);
-    for (const m of mats.current) m.color.set('#b98f92').lerp(TMP_C.set('#ffe2c2'), above);
-  });
-  return (
-    <Clouds ref={ref} texture={url} limit={list.length * segs + 10} material={THREE.MeshBasicMaterial}>
-      {list.map((c) => (
-        <Cloud key={c.seed} seed={c.seed} position={c.pos} segments={segs} bounds={[160 * c.scale, 22, 160 * c.scale]} volume={120 * c.scale} smallestVolume={0.4} growth={4} speed={S.reduced ? 0 : 0.08} fade={30} color="#ffffff" opacity={0.95} concentrate="inside" />
-      ))}
-    </Clouds>
   );
 }
 
@@ -440,10 +291,7 @@ export default function AirSet({ S, logo }: { S: JourneyState; logo: LogoTexture
     <group ref={root}>
       <Sky ref={sky as never} distance={450000} sunPosition={[0, 0.01, -1]} turbidity={9} rayleigh={3} mieCoefficient={0.02} mieDirectionalG={0.95} />
       <Airport S={S} logo={logo} />
-      <CloudSea S={S} />
-      <Suspense fallback={null}>
-        <CloudDeck S={S} />
-      </Suspense>
+      <CloudLayers S={S} base={CLOUD_BASE} top={CLOUD_TOP} palette={DAY_CLOUDS} active={() => true} />
     </group>
   );
 }

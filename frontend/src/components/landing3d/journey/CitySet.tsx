@@ -1,9 +1,9 @@
-import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Cloud, Clouds } from '@react-three/drei';
+import CloudLayers, { NIGHT_CLOUDS } from './CloudLayers';
 import * as THREE from 'three';
 import { GEAR_H, TOUCH_P, TOUCH_Z, range, smooth, type JourneyState } from './timeline';
-import { cloudSpriteDataUrl, glowTexture, smokeTexture, windowsTexture } from './textures';
+import { glowTexture, smokeTexture, windowsTexture } from './textures';
 import { fbm2, makeLightPoints, noise2, rng, updateLightPoints, type LightPoint } from './points';
 import { Runway } from './AirSet';
 
@@ -146,29 +146,6 @@ function Terrain({ quality }: { quality: 'high' | 'low' }) {
   );
 }
 
-function NightClouds({ S }: { S: JourneyState }) {
-  const url = useMemo(cloudSpriteDataUrl, []);
-  const list = useMemo(() => {
-    const r = rng(77);
-    const n = S.quality === 'high' ? 30 : 12;
-    const out: { pos: [number, number, number]; seed: number }[] = [];
-    for (let i = 0; i < n; i++) {
-      const z = 4800 + r() * 3600;
-      out.push({ pos: [(r() - 0.5) * 2200 - 200, 330 + (r() - 0.5) * 40, z], seed: 300 + i });
-    }
-    for (let i = 0; i < 6; i++) out.push({ pos: [-260 + i * 25, 345, 6900 - i * 160], seed: 400 + i });
-    return out;
-  }, [S.quality]);
-  const segs = S.quality === 'high' ? 16 : 9;
-  return (
-    <Clouds texture={url} limit={list.length * segs + 10} material={THREE.MeshLambertMaterial}>
-      {list.map((c) => (
-        <Cloud key={c.seed} seed={c.seed} position={c.pos} segments={segs} bounds={[180, 20, 180]} volume={130} growth={4} speed={S.reduced ? 0 : 0.06} fade={20} color="#9aa2bd" opacity={0.85} concentrate="inside" />
-      ))}
-    </Clouds>
-  );
-}
-
 function TyreSmoke({ S }: { S: JourneyState }) {
   const tex = useMemo(smokeTexture, []);
   const puffs = useMemo(() => {
@@ -238,9 +215,7 @@ export default function CitySet({ S }: { S: JourneyState }) {
         <meshStandardMaterial color="#1c1f26" emissive="#ffffff" emissiveMap={termTex} emissiveIntensity={0.9} />
       </mesh>
       <TyreSmoke S={S} />
-      <Suspense fallback={null}>
-        <NightClouds S={S} />
-      </Suspense>
+      <CloudLayers S={S} base={300} top={385} palette={NIGHT_CLOUDS} active={() => true} />
       <group position={[0, GEAR_H, 0]} />
     </group>
   );
