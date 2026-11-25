@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useGLTF, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
 import { BRAND, FitGroup, ObjectCanvas, StudioEnv, useScene, type ObjectProps } from './shared';
+import { PortraitFrame } from '../portraitFit';
 
 /**
  * Door delivery: the real truck model (public/models/truck.glb, meshopt) turning slowly with
@@ -100,6 +101,7 @@ const AIM: [number, number, number] = [0, -0.55, 0];
 
 export default function DeliveryTruck3D(props: ObjectProps) {
   const low = props.quality === 'low';
+  const subject = useRef<THREE.Group>(null);
   return (
     <ObjectCanvas {...props} camera={{ position: [5.5, 2.4, 6.5], fov: 34 }}>
       <Aim target={AIM} />
@@ -119,11 +121,14 @@ export default function DeliveryTruck3D(props: ObjectProps) {
             <circleGeometry args={[3.6, 64]} />
             <meshBasicMaterial color="#1a2238" transparent opacity={0.55} />
           </mesh>
-          <Suspense fallback={null}>
-            <Truck low={low} />
-          </Suspense>
+          <group ref={subject}>
+            <Suspense fallback={null}>
+              <Truck low={low} />
+            </Suspense>
+          </group>
         </group>
       </FitGroup>
+      <PortraitFrame subject={subject} />
     </ObjectCanvas>
   );
 }

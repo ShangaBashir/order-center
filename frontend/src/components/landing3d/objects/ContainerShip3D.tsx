@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { PortraitFrame, type ScreenRect } from '../portraitFit';
 import {
   BRAND,
   ObjectCanvas,
@@ -445,7 +446,11 @@ function CameraRig() {
   return null;
 }
 
+/** Phones: the headline sits at the top, so the ship fills ~80% of the width in the lower half. */
+const PHONE_RECT: ScreenRect = { x0: 0.1, x1: 0.9, y0: 0.42, y1: 0.94 };
+
 export default function ContainerShip3D(props: ObjectProps) {
+  const ship = useRef<THREE.Group>(null);
   return (
     <ObjectCanvas {...props} camera={{ position: [5, 3, 8], fov: 34 }}>
       <StudioEnv intensity={0.35} />
@@ -454,7 +459,10 @@ export default function ContainerShip3D(props: ObjectProps) {
       <directionalLight position={[5, 6, 6]} intensity={1.4} color="#e8eeff" />
       <CameraRig />
       <Ocean />
-      <Ship />
+      <group ref={ship}>
+        <Ship />
+      </group>
+      <PortraitFrame subject={ship} rect={PHONE_RECT} />
     </ObjectCanvas>
   );
 }

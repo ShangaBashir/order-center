@@ -1,6 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { PortraitFrame } from '../portraitFit';
 import {
   BRAND,
   FitGroup,
@@ -289,6 +290,7 @@ function Storm() {
 }
 
 export default function ParcelStorm3D(props: ObjectProps) {
+  const subject = useRef<THREE.Group>(null);
   return (
     <ObjectCanvas {...props} camera={{ position: [0, 0.9, 10], fov: 36 }}>
       <StudioEnv intensity={0.5} />
@@ -297,8 +299,11 @@ export default function ParcelStorm3D(props: ObjectProps) {
       <directionalLight position={[-5, 1, -3]} intensity={1.1} color={BRAND.gold} />
       <pointLight position={[0, -3, 3]} intensity={6} distance={12} color={BRAND.redBright} />
       <FitGroup baseAspect={1.5} strength={0.55}>
-        <Storm />
+        <group ref={subject}>
+          <Storm />
+        </group>
       </FitGroup>
+      <PortraitFrame subject={subject} />
     </ObjectCanvas>
   );
 }
