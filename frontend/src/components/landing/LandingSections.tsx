@@ -352,6 +352,17 @@ export function ServicesStory() {
   let shown = active;
   while (shown > 0 && !avail[shown]) shown--;
   if (!avail[shown]) shown = avail.findIndex(Boolean);
+  // At most 2-3 WebGL canvases here: the shown object, the next one (already warm) and the one
+  // that is still fading out (kept 800 ms, then unmounted so its context is released).
+  const [leaving, setLeaving] = useState(-1);
+  const lastShown = useRef(shown);
+  useEffect(() => {
+    if (lastShown.current === shown) return;
+    setLeaving(lastShown.current);
+    lastShown.current = shown;
+    const t = window.setTimeout(() => setLeaving(-1), 800);
+    return () => window.clearTimeout(t);
+  }, [shown]);
 
   useScrollProgress(
     section,
@@ -440,7 +451,7 @@ export function ServicesStory() {
               <div ref={stageBox} className="relative aspect-[5/4] max-h-[78svh] w-full will-change-transform">
                 <div className="ln-stage-frame absolute inset-0 overflow-hidden">
                   {SERVICES.map((s, i) =>
-                    avail[i] && Math.abs(i - shown) <= 1 ? (
+                    avail[i] && (i === shown || i === shown + 1 || i === leaving) ? (
                       <div
                         key={s.key}
                         className="absolute inset-0 transition-[opacity,transform] duration-700"

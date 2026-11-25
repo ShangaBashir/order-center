@@ -2,6 +2,7 @@ import { Component, createContext, useContext, useEffect, useMemo, useRef, useSt
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { hasWebGL } from '../webglSupport';
 
 /** Brand palette shared by every 3D object. */
 export const BRAND = {
@@ -25,15 +26,6 @@ export type ObjectProps = {
 /* ------------------------------------------------------------------ */
 /* Environment helpers                                                 */
 /* ------------------------------------------------------------------ */
-
-function hasWebGL(): boolean {
-  try {
-    const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') || c.getContext('webgl'));
-  } catch {
-    return false;
-  }
-}
 
 function isPhone(): boolean {
   try {

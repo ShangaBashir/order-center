@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { hasWebGL } from '../webglSupport';
 
 /**
  * "Like a real flight": a scroll-driven cinematic 3D journey of an Order Center
@@ -27,15 +28,6 @@ export type FlightJourney3DProps = {
   labels?: { [stage: string]: string };
   onStage?: (i: number) => void;
 };
-
-function hasWebGL(): boolean {
-  try {
-    const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') || c.getContext('webgl'));
-  } catch {
-    return false;
-  }
-}
 
 function autoQuality(): 'high' | 'low' {
   try {

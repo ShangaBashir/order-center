@@ -280,7 +280,7 @@ export default function FlightScene(props: FlightSceneProps) {
     <Canvas
       className="!absolute inset-0"
       style={{ position: 'absolute', inset: 0 }}
-      dpr={high ? [1, 1.75] : [1, 1.25]}
+      dpr={high ? [1, 1.5] : [1, 1.25]}
       gl={{ antialias: high, powerPreference: 'high-performance', alpha: false }}
       camera={{ fov: 45, near: 0.3, far: 60000, position: [140, 10, 6] }}
       frameloop={!props.running ? 'never' : props.reduced ? 'demand' : 'always'}
