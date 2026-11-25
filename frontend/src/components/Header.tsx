@@ -12,6 +12,7 @@ import { LogoutModal } from './LogoutModal';
 import { orderApi } from '../api';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
 import { StatusTimeline } from './StatusTimeline';
+import { accessErrorText, isAccountFixable } from '../utils/accessError';
 
 // ─── Language Config ────────────────────────────────────────────────────────
 const LANGUAGES: { code: Language; name: string; nativeName: string; flag: string }[] = [
@@ -54,6 +55,7 @@ const Header: React.FC = () => {
   const [trackingLoading, setTrackingLoading] = useState(false);
   const [trackingData, setTrackingData] = useState<PublicTrackingData | null>(null);
   const [trackingError, setTrackingError] = useState('');
+  const [trackingFixable, setTrackingFixable] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const trackingInputRef = useRef<HTMLInputElement>(null);
@@ -128,13 +130,15 @@ const Header: React.FC = () => {
     setTrackingResult(null);
     setTrackingData(null);
     setTrackingError('');
+    setTrackingFixable(false);
     try {
       const data = await orderApi.trackOrder(q);
       setTrackingData(data);
       setTrackingResult('found');
     } catch (err: any) {
       setTrackingResult('notfound');
-      setTrackingError(err?.message || 'Order not found. Please verify your Order ID or Tracking Number.');
+      setTrackingError(accessErrorText(err, t, 'Order not found. Please verify your Order ID or Tracking Number.'));
+      setTrackingFixable(isAccountFixable(err));
     } finally {
       setTrackingLoading(false);
     }
@@ -146,6 +150,7 @@ const Header: React.FC = () => {
     setTrackingNumber('');
     setTrackingData(null);
     setTrackingError('');
+    setTrackingFixable(false);
   };
 
   const isActive = (path: string) =>
@@ -514,8 +519,17 @@ const Header: React.FC = () => {
                 <div className="mt-4 p-4 rounded-sm bg-red-50 border border-red-200 flex items-center gap-3">
                   <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
                   <div>
-                    <p className="text-sm font-semibold text-red-700">Unable to View Order</p>
+                    <p className="text-sm font-semibold text-red-700">{t('access.title')}</p>
                     <p className="text-xs text-red-500">{trackingError || 'Please check your Order ID or Tracking Number and try again.'}</p>
+                    {trackingFixable && (
+                      <Link
+                        to="/account"
+                        onClick={handleCloseTracking}
+                        className="inline-block mt-2 text-xs font-bold text-brand underline"
+                      >
+                        {t('access.openAccount')}
+                      </Link>
+                    )}
                   </div>
                 </div>
               )}

@@ -93,11 +93,9 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
       try {
         const custs = await customerApi.getCustomers();
         setCustomers(custs);
-        // Pre-select matching customer if exists
-        const match = custs.find(c => c.name.toLowerCase() === order.customerName.toLowerCase() || c.phone === order.phone);
-        if (match) {
-          setSelectedCustomerId(match.customerId || match._id || '');
-        }
+        // Show the Customer ID the order is attached to. Never guess one from the name or phone:
+        // saving would then attach the order (and show it) to the wrong customer.
+        setSelectedCustomerId((order.customerId || '').trim().toUpperCase());
       } catch (err) {
         console.error('Failed to load customers list for edit modal:', err);
       }
@@ -110,10 +108,12 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
     setSelectedCustomerId(custId);
 
     if (!custId) {
+      // "Not attached": the order is no longer linked to any Customer ID
+      setFormData(prev => ({ ...prev, customerId: '' }));
       return;
     }
 
-    const selectedCust = customers.find(c => c.customerId === custId || c._id === custId);
+    const selectedCust = customers.find(c => (c.customerId || '').trim().toUpperCase() === custId);
     if (selectedCust) {
       setFormData(prev => ({
         ...prev,
@@ -218,7 +218,8 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
 
       const updates: Partial<AdminOrder> = {
         ...formData,
-        customerId: selectedCustomerId || formData.customerId || order.customerId || '',
+        // The Customer ID picked in the directory decides which customer account sees this order ('' = none)
+        customerId: selectedCustomerId,
         productUrl: formData.productUrl.trim(),
         productImage: formData.productImage?.trim() || '',
         productPrice: convertedProductPrice,
@@ -291,17 +292,25 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
 
             {/* Customer Directory Dropdown */}
             <div className="bg-amber-50/70 p-3.5 rounded-xl border border-[#D4AF37]/40 space-y-1.5">
-              <label className="block text-xs font-bold text-[#711612] uppercase tracking-wider">
-                Select Customer from Directory
+              <label htmlFor="edit-order-customer" className="block text-xs font-bold text-[#711612] uppercase tracking-wider">
+                Customer ID (select from Directory)
               </label>
+              <p className="text-[11px] text-slate-600">
+                The customer whose account shows this order. Pick a customer to attach an older order to their Customer ID.
+              </p>
               <select
+                id="edit-order-customer"
+                data-testid="edit-order-customer"
                 value={selectedCustomerId}
                 onChange={handleSelectCustomer}
                 className="w-full text-sm border border-slate-300 rounded-lg py-2 px-3 focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 bg-white font-medium text-slate-800 shadow-sm"
               >
-                <option value="">Select Customer</option>
+                <option value="">Not attached to a customer</option>
+                {selectedCustomerId && !customers.some(c => (c.customerId || '').trim().toUpperCase() === selectedCustomerId) && (
+                  <option value={selectedCustomerId}>{selectedCustomerId} (not in directory)</option>
+                )}
                 {customers.map(c => (
-                  <option key={c._id || c.customerId} value={c.customerId || c._id}>
+                  <option key={c._id || c.customerId} value={(c.customerId || '').trim().toUpperCase()}>
                     {c.name} ({c.customerId}) - {formatPhoneNumber(c.phone)}
                   </option>
                 ))}

@@ -1,10 +1,7 @@
 import { Router } from 'express';
-import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
-import Order from '../models/Order';
-import User from '../models/User';
-import { memoryStore } from '../memoryStore';
 import { realtimeHub } from '../realtime';
+import { loadAccount, isAdminUser, customerCanViewOrder, findOrderByAnyId, refusal } from '../utils/orderAccess';
 
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey';
@@ -43,72 +40,33 @@ router.get('/:orderId', async (req, res) => {
 
     // Require sign-in to track orders
     if (!currentUser) {
-      return res.status(401).json({
-        message: 'Please sign in to track your order. Order tracking is only available to registered customers.'
-      });
+      const r = refusal('SIGN_IN_REQUIRED');
+      return res.status(r.status).json(r.body);
     }
 
-    // Standard Users have NO access to orders or order details
-    let isCustomer = Boolean(currentUser.isCustomer && currentUser.customerId);
-    let userCustId = (currentUser.customerId || '').trim().toUpperCase();
-
-    // Stale token resolution: check DB / memoryStore if customerId is missing from token payload
-    if (!userCustId && currentUser.email) {
-      const email = currentUser.email.trim().toLowerCase();
-      let dbUser: any = null;
-      if (mongoose.connection.readyState === 1) {
-        try {
-          dbUser = await User.findOne({ email }).lean();
-        } catch (e) {}
-      }
-      if (!dbUser) {
-        dbUser = memoryStore.findUserByEmail(email);
-      }
-      if (dbUser && (dbUser.isCustomer || dbUser.customerId) && dbUser.customerId) {
-        userCustId = dbUser.customerId.trim().toUpperCase();
-        isCustomer = true;
+    // One ownership rule for every route (utils/orderAccess.ts). The Customer ID is read from the
+    // stored account, not from the token, so a token issued before linking still works.
+    const admin = isAdminUser(currentUser);
+    let account = null;
+    if (!admin) {
+      account = await loadAccount(currentUser);
+      if (!account || !account.customerId) {
+        const r = refusal('NOT_CUSTOMER');
+        return res.status(r.status).json(r.body);
       }
     }
 
-    if (currentUser.role !== 'admin' && !isCustomer) {
-      return res.status(403).json({
-        message: 'Standard user accounts cannot view orders. Please connect your Customer ID in My Account to view your orders.'
-      });
-    }
-
-    let order: any = null;
-
-    // Try MongoDB if connected
-    try {
-      const escaped = rawId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const orClauses: any[] = [
-        { orderId: { $regex: new RegExp(`^${escaped}$`, 'i') } },
-        { trackingNumber: { $regex: new RegExp(`^${escaped}$`, 'i') } }
-      ];
-      if (mongoose.Types.ObjectId.isValid(rawId)) {
-        orClauses.push({ _id: rawId });
-      }
-      order = await Order.findOne({ $or: orClauses }).lean();
-    } catch (e) {}
-
-    // Fallback memory search
-    if (!order) {
-      order = memoryStore.findOrder(rawId);
-    }
+    const order: any = await findOrderByAnyId(rawId);
 
     if (!order) {
-      return res.status(404).json({ message: 'Order not found. Please check your Order ID or Tracking Number.' });
+      if (admin) return res.status(404).json({ message: 'Order not found. Please check your Order ID or Tracking Number.' });
+      const r = refusal('ORDER_NOT_LINKED');
+      return res.status(r.status).json(r.body);
     }
 
-    // Strict customer isolation: Each customer can ONLY see their own orders
-    if (currentUser.role !== 'admin') {
-      const ordCustId = (order.customerId || '').trim().toUpperCase();
-
-      if (!ordCustId || ordCustId !== userCustId) {
-        return res.status(403).json({
-          message: 'Access denied. This order does not belong to your account. You can only view your own orders.'
-        });
-      }
+    if (!admin && !customerCanViewOrder(order, account).ok) {
+      const r = refusal('ORDER_NOT_LINKED');
+      return res.status(r.status).json(r.body);
     }
 
     // Return customer-safe public view

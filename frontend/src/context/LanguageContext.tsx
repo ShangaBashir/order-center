@@ -135,6 +135,21 @@ const translations: Record<Language, Record<string, string>> = {
     'footer.desc': 'Your trusted partner for international shopping and shipping. We bring the world\'s best products to your doorstep.',
 
     // Language
+    // Order access and "Add order by Order ID"
+    "access.title": "Unable to View Order",
+    "access.SIGN_IN_REQUIRED": "Please sign in to track your order. Order tracking is only available to registered customers.",
+    "access.NOT_CUSTOMER": "Your account is not connected to a Customer ID yet. Open My Account and connect the Customer ID you received from Order Center to view your orders.",
+    "access.ORDER_NOT_LINKED": "We could not find this order in your account. If it is your order, open My Account and add it with \"Add order by Order ID\" (it must be an order placed with this account's phone number or email), or contact Order Center to attach it to your Customer ID.",
+    "access.CLAIM_NOT_FOUND": "No order with this ID was found for your account. Please check the Order ID, and make sure your account uses the same phone number or email address as the order.",
+    "access.CLAIM_EMPTY": "Please enter your Order ID.",
+    "access.openAccount": "Open My Account",
+    "claim.title": "Add order by Order ID",
+    "claim.hint": "Have an order that is not listed? Enter its Order ID. It must be an order placed with this account's phone number or email.",
+    "claim.placeholder": "Order ID, e.g. ORD-9X7K2M4P",
+    "claim.button": "Add order",
+    "claim.added": "Order added to your account.",
+    "claim.already": "This order is already in your account.",
+
     'lang.en': 'English',
     'lang.ku': 'Kurdish',
     'lang.ar': 'Arabic',
@@ -252,6 +267,21 @@ const translations: Record<Language, Record<string, string>> = {
     'footer.support': 'پشتگیری',
     'footer.desc': 'هاوبەشی متمانەپێکراوت بۆ کڕین و بارکردنی نێودەوڵەتی. باشترین کاڵاکانی جیهان دەهێنینە دەرگاکەت.',
 
+    // Order access and "Add order by Order ID"
+    "access.title": "ناتوانرێت داواکارییەکە ببینرێت",
+    "access.SIGN_IN_REQUIRED": "تکایە بچۆ ژوورەوە بۆ بەدواداچوونی داواکارییەکەت. بەدواداچوونی داواکاری تەنها بۆ کڕیارە تۆمارکراوەکانە.",
+    "access.NOT_CUSTOMER": "هەژمارەکەت هێشتا بە ناسنامەی کڕیار (Customer ID) نەبەستراوەتەوە. بچۆ بۆ «هەژماری من» و ئەو ناسنامەی کڕیارەی لە ئۆردەر سەنتەرەوە وەرتگرتووە بیبەستەوە بۆ بینینی داواکارییەکانت.",
+    "access.ORDER_NOT_LINKED": "ئەم داواکارییە لە هەژمارەکەتدا نەدۆزرایەوە. ئەگەر داواکاریی خۆتە، بچۆ بۆ «هەژماری من» و بە «زیادکردنی داواکاری بە ژمارەی داواکاری» زیادی بکە (دەبێت بە هەمان ژمارەی مۆبایل یان ئیمەیڵی ئەم هەژمارە تۆمارکرابێت)، یان پەیوەندی بە ئۆردەر سەنتەرەوە بکە بۆ ئەوەی بیبەستێتەوە بە ناسنامەی کڕیارەکەتەوە.",
+    "access.CLAIM_NOT_FOUND": "هیچ داواکارییەک بەم ژمارەیە بۆ هەژمارەکەت نەدۆزرایەوە. تکایە ژمارەی داواکارییەکە بپشکنە و دڵنیابە کە هەژمارەکەت هەمان ژمارەی مۆبایل یان ئیمەیڵی داواکارییەکەی هەیە.",
+    "access.CLAIM_EMPTY": "تکایە ژمارەی داواکارییەکەت بنووسە.",
+    "access.openAccount": "کردنەوەی هەژماری من",
+    "claim.title": "زیادکردنی داواکاری بە ژمارەی داواکاری",
+    "claim.hint": "داواکارییەکت هەیە کە لێرە نییە؟ ژمارەی داواکارییەکەی بنووسە. دەبێت بە هەمان ژمارەی مۆبایل یان ئیمەیڵی ئەم هەژمارە تۆمارکرابێت.",
+    "claim.placeholder": "ژمارەی داواکاری، بۆ نموونە ORD-9X7K2M4P",
+    "claim.button": "زیادکردن",
+    "claim.added": "داواکارییەکە زیادکرا بۆ هەژمارەکەت.",
+    "claim.already": "ئەم داواکارییە پێشتر لە هەژمارەکەتدایە.",
+
     'lang.en': 'English',
     'lang.ku': 'کوردی',
     'lang.ar': 'عربی',
@@ -368,6 +398,21 @@ const translations: Record<Language, Record<string, string>> = {
     'footer.faq': 'الأسئلة الشائعة',
     'footer.support': 'الدعم',
     'footer.desc': 'شريكك الموثوق للتسوق والشحن الدولي. نجلب أفضل منتجات العالم إلى بابك.',
+
+    // Order access and "Add order by Order ID"
+    "access.title": "تعذر عرض الطلب",
+    "access.SIGN_IN_REQUIRED": "يرجى تسجيل الدخول لتتبع طلبك. تتبع الطلبات متاح للعملاء المسجلين فقط.",
+    "access.NOT_CUSTOMER": "حسابك غير مرتبط برقم عميل (Customer ID) بعد. افتح «حسابي» واربط رقم العميل الذي حصلت عليه من Order Center لعرض طلباتك.",
+    "access.ORDER_NOT_LINKED": "لم نتمكن من العثور على هذا الطلب في حسابك. إذا كان طلبك، افتح «حسابي» وأضفه عبر «إضافة طلب برقم الطلب» (يجب أن يكون الطلب مسجلاً برقم الهاتف أو البريد الإلكتروني نفسه لهذا الحساب)، أو تواصل مع Order Center لربطه برقم العميل الخاص بك.",
+    "access.CLAIM_NOT_FOUND": "لم يتم العثور على طلب بهذا الرقم لحسابك. يرجى التحقق من رقم الطلب، والتأكد من أن حسابك يستخدم رقم الهاتف أو البريد الإلكتروني نفسه المسجل في الطلب.",
+    "access.CLAIM_EMPTY": "يرجى إدخال رقم الطلب.",
+    "access.openAccount": "فتح حسابي",
+    "claim.title": "إضافة طلب برقم الطلب",
+    "claim.hint": "لديك طلب غير موجود في القائمة؟ أدخل رقم الطلب. يجب أن يكون مسجلاً برقم الهاتف أو البريد الإلكتروني نفسه لهذا الحساب.",
+    "claim.placeholder": "رقم الطلب، مثال ORD-9X7K2M4P",
+    "claim.button": "إضافة الطلب",
+    "claim.added": "تمت إضافة الطلب إلى حسابك.",
+    "claim.already": "هذا الطلب موجود بالفعل في حسابك.",
 
     'lang.en': 'English',
     'lang.ku': 'Kurdish',
