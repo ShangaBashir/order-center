@@ -714,9 +714,9 @@ html.lenis body {
 }
 @media (min-width: 1024px) {
   .ln-world-veil {
-    background: radial-gradient(120% 100% at 0% 0%, rgba(246, 247, 249, 0.96) 0%, rgba(246, 247, 249, 0.85) 38%, rgba(246, 247, 249, 0) 72%);
+    background: radial-gradient(120% 100% at 0% 0%, rgba(246, 247, 249, 0.97) 0%, rgba(246, 247, 249, 0.94) 48%, rgba(246, 247, 249, 0) 80%);
   }
   .ln-root[dir='rtl'] .ln-world-veil {
-    background: radial-gradient(120% 100% at 100% 0%, rgba(246, 247, 249, 0.96) 0%, rgba(246, 247, 249, 0.85) 38%, rgba(246, 247, 249, 0) 72%);
+    background: radial-gradient(120% 100% at 100% 0%, rgba(246, 247, 249, 0.97) 0%, rgba(246, 247, 249, 0.94) 48%, rgba(246, 247, 249, 0) 80%);
   }
 }

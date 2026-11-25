@@ -24,20 +24,20 @@ function makePanelTexture(logo: HTMLImageElement) {
   g.fillStyle = '#d4af37';
   g.fillRect(0, H - 18, W, 8);
   // real logo (round badge) on the left, company name beside it
-  const s = H * 0.82;
+  const s = H * 0.92; // logo fills most of the panel height
   g.save();
   g.beginPath();
-  g.arc(40 + s / 2, H / 2, s / 2, 0, Math.PI * 2);
+  g.arc(30 + s / 2, H / 2, s / 2, 0, Math.PI * 2);
   g.fillStyle = '#ececec';
   g.fill();
   g.clip();
   const k = Math.min(s / logo.width, s / logo.height);
-  g.drawImage(logo, 40 + (s - logo.width * k) / 2, H / 2 - (logo.height * k) / 2, logo.width * k, logo.height * k);
+  g.drawImage(logo, 30 + (s - logo.width * k) / 2, H / 2 - (logo.height * k) / 2, logo.width * k, logo.height * k);
   g.restore();
   g.fillStyle = '#ffffff';
-  g.font = '700 150px "Oswald", "Arial Narrow", Impact, sans-serif';
+  g.font = '700 176px "Oswald", "Arial Narrow", Impact, sans-serif';
   g.textBaseline = 'middle';
-  g.fillText('ORDER CENTER', 80 + s, H / 2 - 6);
+  g.fillText("ORDER CENTER", 70 + s, H / 2 - 4, W - (70 + s) - 40);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;

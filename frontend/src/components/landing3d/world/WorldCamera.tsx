@@ -167,7 +167,7 @@ export default function WorldCamera({ progressRef, progress, zone, dir, animate,
     if (persp.isPerspectiveCamera) {
       const W = size.width;
       const H = size.height;
-      const ox = portrait ? 0 : Math.round((dir === 'rtl' ? 1 : -1) * W * 0.17);
+      const ox = portrait ? 0 : Math.round((dir === 'rtl' ? 1 : -1) * W * 0.2);
       const oy = portrait ? Math.round(-H * 0.12) : 0;
       const v = persp.view;
       if (!v || !v.enabled || v.offsetX !== ox || v.offsetY !== oy || v.fullWidth !== W || v.fullHeight !== H) persp.setViewOffset(W, H, ox, oy, W, H);
