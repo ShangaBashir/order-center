@@ -1827,6 +1827,11 @@ class MemoryStore {
     }
   }
 
+  // A fresh copy of the factory default content (does not change the stored content)
+  public getDefaultWebsiteContentCopy(): any {
+    return JSON.parse(JSON.stringify(this.getDefaultWebsiteContent()));
+  }
+
   public getWebsiteContent(): any {
     if (!this.websiteContent) {
       this.initWebsiteContent();

@@ -3,10 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import {
   Globe, Layers,
   CheckCircle2, AlertTriangle,
-  Truck, Tag, Phone, Home, ShoppingBag
+  Truck, Tag, Phone, Home, ShoppingBag, History, RotateCcw, X
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
-import { websiteContentApi } from '../api';
+import { websiteContentApi, WebsiteContentVersion } from '../api';
 import { useNavigationGuard } from '../context/NavigationGuardContext';
 import { WebsiteContent } from '../types';
 
@@ -35,6 +35,14 @@ export const AdminWebsiteContent: React.FC = () => {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [showHistory, setShowHistory] = useState(false);
+  const [history, setHistory] = useState<WebsiteContentVersion[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
 
   // Tab State
   const [mainTab, setMainTab] = useState<MainTab>('home');
@@ -59,19 +67,85 @@ export const AdminWebsiteContent: React.FC = () => {
     fetchContent();
   }, []);
 
+  // The editor only ever loads the real saved content. If it cannot be loaded, editing is disabled
+  // (no cached or default content is shown), so a save can never overwrite the live site with defaults.
   const fetchContent = async () => {
     setLoading(true);
+    setLoadError('');
     try {
-      const data = await websiteContentApi.getContent();
-      if (data) {
-        setContent(data);
-        setOriginalContent(JSON.parse(JSON.stringify(data)));
-      }
-    } catch (err) {
+      const data = await websiteContentApi.getContentStrict();
+      setContent(data);
+      setOriginalContent(JSON.parse(JSON.stringify(data)));
+    } catch (err: any) {
       console.error('Failed to load website content:', err);
+      setContent(null);
+      setOriginalContent(null);
+      setLoadError(err?.message || 'Unknown error');
     } finally {
       setLoading(false);
     }
+  };
+
+  const applyServerContent = (data: WebsiteContent) => {
+    setContent(data);
+    setOriginalContent(JSON.parse(JSON.stringify(data)));
+    setHasUnsavedChanges(false);
+  };
+
+  const loadHistory = async () => {
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      setHistory(await websiteContentApi.getHistory());
+    } catch (err: any) {
+      setHistoryError(err?.message || 'Unknown error');
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const toggleHistory = () => {
+    const next = !showHistory;
+    setShowHistory(next);
+    if (next) loadHistory();
+  };
+
+  const handleRestore = async (v: WebsiteContentVersion) => {
+    const when = new Date(v.createdAt).toLocaleString();
+    const extra = hasUnsavedChanges ? '\n\nYour unsaved edits on this page will be lost.' : '';
+    if (!window.confirm(`Restore the version saved before ${when}?\n\nIt goes live on the website at once. The current content is kept in the history, so this can be undone.${extra}`)) return;
+    setRestoringId(v._id);
+    try {
+      applyServerContent(await websiteContentApi.restoreVersion(v._id));
+      showSuccess('Version restored and published live.');
+      loadHistory();
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Restore failed');
+    } finally {
+      setRestoringId(null);
+    }
+  };
+
+  const handleReset = async () => {
+    const answer = window.prompt('Are you sure? This replaces ALL website content (every page) with the factory defaults and publishes it live at once.\n\nThe current content is kept in Version history.\n\nType RESET to confirm.');
+    if (answer !== 'RESET') return;
+    setResetting(true);
+    try {
+      applyServerContent(await websiteContentApi.resetContent());
+      showSuccess('Website content reset to factory defaults.');
+      loadHistory();
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Reset failed');
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const showSuccess = (msg: string) => {
+    setErrorMessage('');
+    setToastMessage(msg);
+    setShowToast(true);
+    setTimeout(() => setShowToast(false), 3500);
   };
 
   // Sync Unsaved Changes status
@@ -131,14 +205,14 @@ export const AdminWebsiteContent: React.FC = () => {
 
     setSaving(true);
     try {
-      await websiteContentApi.updateContent(content);
-      setOriginalContent(JSON.parse(JSON.stringify(content)));
-      setHasUnsavedChanges(false);
-      setToastMessage('Changes saved & published live successfully!');
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3500);
+      const saved = await websiteContentApi.updateContent(content);
+      applyServerContent(saved);
+      showSuccess('Changes saved & published live successfully!');
+      if (showHistory) loadHistory();
     } catch (err: any) {
-      alert('Failed to save website content: ' + (err.message || 'Unknown error'));
+      // Keep the edits on screen (still marked unsaved) and say clearly that nothing was saved
+      setShowToast(false);
+      setErrorMessage((err.message || 'Unknown error') + ' Your edits are still on this page; try Save again.');
     } finally {
       setSaving(false);
     }
@@ -251,12 +325,9 @@ export const AdminWebsiteContent: React.FC = () => {
 
     setSaving(true);
     try {
-      await websiteContentApi.updateContent(content);
-      setOriginalContent(JSON.parse(JSON.stringify(content)));
-      setHasUnsavedChanges(false);
-      setToastMessage('Changes saved & published successfully!');
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 3000);
+      const saved = await websiteContentApi.updateContent(content);
+      applyServerContent(saved);
+      showSuccess('Changes saved & published successfully!');
       const nav = pendingNav;
       setShowUnsavedModal(false);
       setPendingNav(null);
@@ -273,11 +344,40 @@ export const AdminWebsiteContent: React.FC = () => {
         }
       }
     } catch (err: any) {
-      alert('Failed to save: ' + (err.message || 'Unknown error'));
+      setShowUnsavedModal(false);
+      setPendingNav(null);
+      setShowToast(false);
+      setErrorMessage((err.message || 'Unknown error') + ' Your edits are still on this page; try Save again.');
     } finally {
       setSaving(false);
     }
   };
+
+  if (!loading && loadError) {
+    return (
+      <AdminLayout>
+        <div className="flex items-center justify-center min-h-[60vh] px-4">
+          <div data-testid="cms-load-error" className="max-w-md w-full bg-white border border-rose-200 rounded-3xl p-6 shadow-sm space-y-4 text-center">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <h3 className="text-lg font-black text-slate-900">Could not load the live content — editing is disabled</h3>
+            <p className="text-xs text-slate-500 font-medium leading-relaxed">
+              To protect the live website, the editor only opens with the content that is really saved on the server.
+              Nothing has been changed. Details: {loadError}
+            </p>
+            <button
+              type="button"
+              onClick={fetchContent}
+              className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[#711612] hover:bg-[#5E120F] text-white transition inline-flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-4 h-4" /> Retry
+            </button>
+          </div>
+        </div>
+      </AdminLayout>
+    );
+  }
 
   if (loading || !content) {
     return (
@@ -326,7 +426,76 @@ export const AdminWebsiteContent: React.FC = () => {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={toggleHistory}
+            data-testid="cms-history-toggle"
+            className={`ml-auto pb-2.5 px-3.5 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap ${
+              showHistory ? 'border-[#711612] text-[#711612]' : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <History className="w-4 h-4" />
+            <span>Version history</span>
+          </button>
         </div>
+
+        {/* Save / restore / reset failure: stays until dismissed, so a failed save is never missed */}
+        {errorMessage && (
+          <div role="alert" data-testid="cms-save-error" className="fixed bottom-6 right-6 left-6 sm:left-auto sm:max-w-md z-50 flex items-start gap-3 bg-rose-600 text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-bold">
+            <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+            <span className="flex-1">{errorMessage}</span>
+            <button type="button" onClick={() => setErrorMessage('')} aria-label="Dismiss" className="text-white/80 hover:text-white">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {showHistory && (
+          <div data-testid="cms-history" className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h3 className="text-sm font-black text-slate-900">Version history</h3>
+                <p className="text-[11px] text-slate-500 font-medium">The content as it was before each of the last 20 saves, resets and restores. Restore puts it live again.</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleReset}
+                disabled={resetting}
+                className="px-3 py-2 rounded-xl text-[11px] font-bold text-rose-600 hover:bg-rose-50 border border-rose-200 transition disabled:opacity-50"
+              >
+                {resetting ? 'Resetting...' : 'Reset all to factory defaults'}
+              </button>
+            </div>
+            {historyLoading && <p className="text-xs text-slate-500">Loading versions...</p>}
+            {historyError && <p className="text-xs text-rose-600 font-semibold">{historyError}</p>}
+            {!historyLoading && !historyError && history.length === 0 && (
+              <p className="text-xs text-slate-500">No earlier versions yet. One is kept automatically each time you save.</p>
+            )}
+            {history.length > 0 && (
+              <ul className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                {history.map((v) => (
+                  <li key={v._id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-800">{new Date(v.createdAt).toLocaleString()}</div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        Before {v.action === 'reset' ? 'a reset' : v.action === 'restore' ? 'a restore' : 'a save'}
+                        {v.adminEmail ? ` by ${v.adminEmail}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRestore(v)}
+                      disabled={restoringId !== null}
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-slate-900 text-white hover:bg-slate-700 transition disabled:opacity-50 flex-shrink-0"
+                    >
+                      {restoringId === v._id ? 'Restoring...' : 'Restore'}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {/* Active Page Editor Content - Each page has its own Save button at the bottom */}
         {mainTab === 'home' && (

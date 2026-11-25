@@ -45,14 +45,21 @@ const buildBackup = async () => {
   let orders: any[] = [];
   let customers: any[] = [];
   let websiteContent: any = null;
+  // User accounts WITHOUT secrets: password hashes and reset codes never go into a backup file
+  let users: any[] = [];
+  let websiteContentHistory: any[] = [];
 
   if (mongoose.connection.readyState === 1) {
     const Order = (await import('./models/Order')).default;
     const Customer = (await import('./models/Customer')).default;
     const WebsiteContent = (await import('./models/WebsiteContent')).default;
+    const WebsiteContentHistory = (await import('./models/WebsiteContentHistory')).default;
+    const User = (await import('./models/User')).default;
     orders = await Order.find().lean();
     customers = await Customer.find().lean();
-    websiteContent = await WebsiteContent.findOne().lean();
+    websiteContent = await WebsiteContent.findOne({ contentKey: 'main_website_content' }).lean();
+    users = await User.find().select('-password -resetPasswordCode -resetPasswordExpires').lean();
+    websiteContentHistory = await WebsiteContentHistory.find().sort({ createdAt: -1 }).lean();
   } else if (IS_PRODUCTION) {
     throw new Error('Database is not connected');
   } else {
@@ -61,6 +68,8 @@ const buildBackup = async () => {
     customers = memoryStore.getAllCustomers();
     websiteContent = memoryStore.getWebsiteContent();
   }
+  // Belt and braces: strip secret fields again whatever the source was
+  users = users.map(({ password, resetPasswordCode, resetPasswordExpires, ...safe }: any) => safe);
 
   return {
     version: '1.0.0',
@@ -68,9 +77,12 @@ const buildBackup = async () => {
     exportedAt: new Date().toISOString(),
     ordersCount: orders.length,
     customersCount: customers.length,
+    usersCount: users.length,
     orders,
     customers,
-    websiteContent
+    users,
+    websiteContent,
+    websiteContentHistory
   };
 };
 
