@@ -15,7 +15,9 @@ const FLAG = 'newLandingPage';
 // Main bundle budget (bytes, minified, not gzipped). Measured on 2026-11-25: integration
 // 1,056,208; with the /new route 1,062,549. The landing page and three.js live in their own
 // chunk, so the main bundle must stay under this even after the landing page grows.
-const MAIN_BUNDLE_MAX_BYTES = 1_120_000;
+// Raised from 1,120,000 after the ckb/ar translations for the public, account and tracking pages were
+// merged (about +62 KB of text). The checks below still make sure no three.js or landing code is in it.
+const MAIN_BUNDLE_MAX_BYTES = 1_200_000;
 
 async function setFlag(api: Api, on: boolean) {
   const r = await api.admin('PUT', '/api/settings', { featureFlags: { [FLAG]: on } });
