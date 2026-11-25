@@ -743,10 +743,10 @@ html.lenis body {
 }
 @media (min-width: 1024px) {
   .ln-world-veil {
-    background: radial-gradient(ellipse 100% 100% at 0% 0%, #f3efe8 0%, rgba(243, 239, 232, 0.85) 50%, rgba(243, 239, 232, 0) 100%);
+    background: radial-gradient(ellipse 100% 100% at 0% 0%, #f3efe8 0%, rgba(243, 239, 232, 0.93) 62%, rgba(243, 239, 232, 0) 100%);
   }
   .ln-root[dir='rtl'] .ln-world-veil {
-    background: radial-gradient(ellipse 100% 100% at 100% 0%, #f3efe8 0%, rgba(243, 239, 232, 0.85) 50%, rgba(243, 239, 232, 0) 100%);
+    background: radial-gradient(ellipse 100% 100% at 100% 0%, #f3efe8 0%, rgba(243, 239, 232, 0.93) 62%, rgba(243, 239, 232, 0) 100%);
   }
 }
 

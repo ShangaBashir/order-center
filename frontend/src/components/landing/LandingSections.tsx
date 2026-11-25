@@ -678,7 +678,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
         {/* Title: a clean band with a soft light veil, so the 3D never sits under the words.
             Phones: a solid band above the scene (the camera pushes the world below it). */}
         <div
-          className="ln-world-veil pointer-events-none absolute inset-x-0 top-0 h-[34%] lg:inset-x-auto lg:start-0 lg:h-[58%] lg:w-[62%]"
+          className="ln-world-veil pointer-events-none absolute inset-x-0 top-0 h-[34%] lg:inset-x-auto lg:start-0 lg:h-[60%] lg:w-[66%]"
           aria-hidden
         />
         <div className="pointer-events-none relative mx-auto max-w-[1400px] px-5 pt-24 sm:px-8 lg:px-12 lg:pt-28">
