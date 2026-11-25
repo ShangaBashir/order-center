@@ -104,9 +104,11 @@ export function MobileActionBar({ whatsappHref }: { whatsappHref: string }) {
         if (el) el.toggleAttribute('inert', !shown);
       }}
     >
-      <a href={whatsappHref} target="_blank" rel="noopener noreferrer" className="ln-btn ln-btn-primary ln-action-main" data-testid="mobile-bar-whatsapp">
+      <a href={whatsappHref} target="_blank" rel="noopener noreferrer" className="ln-btn ln-btn-primary ln-action-main" data-testid="mobile-bar-whatsapp" aria-label={t('landing.hero.cta1')}>
         <MessageCircle className="h-5 w-5 shrink-0" aria-hidden />
-        <span className="truncate">{t('landing.hero.cta1')}</span>
+        {/* full label from 380px; narrower phones get the short word (never an ellipsis) */}
+        <span className="ln-bar-long">{t('landing.hero.cta1')}</span>
+        <span className="ln-bar-short">{t('landing.bar.order')}</span>
       </a>
       <button type="button" onClick={openTrackingPopup} className="ln-action-track" data-testid="mobile-bar-track" aria-label={t('landing.trackPackage')}>
         <Radar className="h-5 w-5 shrink-0" aria-hidden />
@@ -294,7 +296,7 @@ export function MobileJourney({ stages, onFail }: { stages: string[]; onFail: ()
 export function MobileHowCards({ steps }: { steps: { key: string; icon: LucideIcon }[] }) {
   const { t } = useLanguage();
   return (
-    <section id="how" data-bg="#1d1520" className="ln-m-section relative scroll-mt-24">
+    <section id="how" data-bg="#1d1520" className="ln-m-section bg-[#1d1520] relative scroll-mt-24">
       <div className="ln-m-pad">
         <Eyebrow>{t('landing.how.label')}</Eyebrow>
         <RevealHeading lines={[t('landing.how.title')]} className="ln-m-h2 ln-balance mt-4 text-white" />

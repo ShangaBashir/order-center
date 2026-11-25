@@ -132,6 +132,33 @@ test.describe('New landing page on phones: action bar, carousel, bottom sheet', 
     }
   });
 
+  test('hero -> journey hand-off on phones: one clean text layer at a time (screenshot every 100 px)', async ({ page }) => {
+    for (const [w, h] of [[360, 740], [390, 844], [430, 932]] as const) {
+      for (const l of ['en', 'ku']) {
+        await openPhone(page, w, h, l);
+        const { heroEnd, journeyTop } = await page.evaluate(() => {
+          const hero = document.querySelector<HTMLElement>('.ln-hero')!;
+          const j = document.getElementById('journey');
+          return { heroEnd: hero.offsetTop + hero.offsetHeight, journeyTop: j ? j.getBoundingClientRect().top + scrollY : -1 };
+        });
+        // no overlap on phones: the journey (when present) starts where the hero ends
+        if (journeyTop >= 0) expect(Math.abs(journeyTop - heroEnd), `journey overlaps the hero at ${w}`).toBeLessThanOrEqual(2);
+        let i = 0;
+        for (let y = Math.max(0, heroEnd - h * 1.3); y <= heroEnd + h * 0.3; y += 100, i++) {
+          await scrollTo(page, y, SHOTS ? 500 : 150);
+          // the hero's words are either fully shown or gone, never blurred, and the second line is not on phones
+          const st = await page.evaluate(() => {
+            const t = document.querySelector<HTMLElement>('.ln-hero-text');
+            return { filter: t?.style.filter || '', next: document.querySelectorAll('.ln-hero [aria-hidden] .ln-gold-text').length };
+          });
+          expect(st.filter, 'no blur on phones').toBe('');
+          expect(st.next, 'no second hero line on phones').toBe(0);
+          if (SHOTS) await page.screenshot({ path: `${SHOTS}/handoff-${w}-${l}-${String(i).padStart(2, '0')}.png` });
+        }
+      }
+    }
+  });
+
   test('screenshots through the whole page (360 / 390 / 430, en + ckb, landscape)', async ({ page }) => {
     test.skip(!SHOTS, 'set E2E_SHOTS_DIR for screenshots');
     test.setTimeout(20 * 60_000);
@@ -139,7 +166,11 @@ test.describe('New landing page on phones: action bar, carousel, bottom sheet', 
       [360, 740, 'en'], [360, 740, 'ku'],
       [390, 844, 'en'], [390, 844, 'ku'],
       [430, 932, 'en'], [430, 932, 'ku'],
-      [844, 390, 'en'],
+      [360, 740, 'ar'], [390, 844, 'ar'],
+      [667, 375, 'en'], [667, 375, 'ar'],
+      [844, 390, 'en'], [844, 390, 'ar'],
+      [1024, 768, 'en'], [1024, 768, 'ar'],
+      [1440, 900, 'en'], [1440, 900, 'ar'],
     ];
     const only = process.env.E2E_PHONE_SHOTS || '';
     for (const [w, h, l] of runs) {

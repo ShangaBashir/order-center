@@ -12,7 +12,7 @@ export default function LandingFooter({ data }: { data: LandingContent }) {
   const { t } = useLanguage();
   const year = new Date().getFullYear();
   const phones = [data.phone, data.secondaryPhone].filter(Boolean);
-  const link = 'inline-flex min-h-[44px] items-center text-sm text-white/70 hover:text-white';
+  const link = 'inline-flex min-h-[44px] min-w-[44px] items-center px-2 -mx-2 text-sm text-white/70 hover:text-white';
 
   return (
     <footer className="relative border-t border-white/10 bg-[#03050a]">

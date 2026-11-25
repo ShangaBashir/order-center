@@ -902,6 +902,13 @@ div.ln-skel:not(.ln-skel-light) {
   .ln-action-bar.is-shown {
     transform: none;
   }
+  .ln-action-bar .ln-bar-short {
+    display: none;
+  }
+  .ln-action-bar a,
+  .ln-action-bar button {
+    white-space: nowrap;
+  }
   .ln-action-bar .ln-action-main {
     flex: 1 1 0;
     min-width: 0;
@@ -1102,7 +1109,7 @@ div.ln-skel:not(.ln-skel-light) {
 @media (orientation: landscape) and (max-height: 500px) {
   .ln-root .ln-hero-title,
   .ln-root[dir='rtl'] .ln-hero-title {
-    font-size: min(6.4vw, 12svh);
+    font-size: clamp(1.8rem, 6vh + 1rem, 2.6rem);
   }
   .ln-hero .ln-hero-text {
     align-items: flex-start;
@@ -1117,7 +1124,7 @@ div.ln-skel:not(.ln-skel-light) {
     margin-top: 0.5rem;
   }
   .ln-hero .ln-hero-inner h1 + p {
-    margin-top: 0.6rem;
+    margin-top: 1rem;
     font-size: 14px;
     line-height: 1.5;
   }
@@ -1131,6 +1138,12 @@ div.ln-skel:not(.ln-skel-light) {
     min-height: 48px;
     padding: 0 1.2rem;
   }
+  .ln-hero .ln-hero-cue {
+    display: none;
+  }
+}
+/* short screens and touch: the scroll cue would cross the buttons */
+@media (max-height: 700px), (pointer: coarse) {
   .ln-hero .ln-hero-cue {
     display: none;
   }
@@ -1162,5 +1175,29 @@ div.ln-skel:not(.ln-skel-light) {
   }
   #how.ln-m-section ol {
     grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 379px) {
+  .ln-action-bar .ln-bar-long {
+    display: none;
+  }
+  .ln-action-bar .ln-bar-short {
+    display: inline;
+  }
+}
+
+/* Phones and phones held sideways: no hand-off overlap. The journey (or the stats) starts as a
+   clean new section under the hero, never as a second text layer over the hero's last screen. */
+@media (max-width: 767px), (orientation: landscape) and (max-height: 500px) {
+  .ln-hero + #journey {
+    margin-top: 0;
+  }
+  .ln-hero + #journey::before {
+    display: none;
+  }
+  .ln-hero + .ln-after-hero {
+    margin-top: 0;
+    padding-top: 5rem;
+    background: #0a1122;
   }
 }

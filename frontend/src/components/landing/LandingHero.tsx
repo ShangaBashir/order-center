@@ -68,6 +68,8 @@ export default function LandingHero({ data }: { data: LandingContent }) {
   const reduced = useReducedMotion();
   const compact = useCompact();
   const phone = usePhoneDesign();
+  // phones (portrait, or sideways): one text layer at a time, no hand-off overlap with the journey
+  const small = compact || phone;
   const section = useRef<HTMLElement>(null);
   const progressRef = useRef(0);
   const textLayer = useRef<HTMLDivElement>(null);
@@ -91,7 +93,8 @@ export default function LandingHero({ data }: { data: LandingContent }) {
       if (textLayer.current) {
         textLayer.current.style.transform = `translate3d(0, ${-out * 16}vh, 0)`;
         textLayer.current.style.opacity = String(1 - out);
-        textLayer.current.style.filter = out > 0.01 ? `blur(${out * 8}px)` : '';
+        // phones: a plain fade (no blur), and the second line is not shown there at all
+        textLayer.current.style.filter = out > 0.01 && !small ? `blur(${out * 8}px)` : '';
         textLayer.current.style.visibility = out >= 1 ? 'hidden' : 'visible';
       }
       if (nextLayer.current) {
@@ -133,7 +136,7 @@ export default function LandingHero({ data }: { data: LandingContent }) {
         </div>
 
         {/* Text layer */}
-        <div ref={textLayer} className="ln-hero-text relative flex h-full items-start will-change-transform md:items-center" style={{ zIndex: 2 }}>
+        <div ref={textLayer} className="ln-hero-text relative flex h-full items-start will-change-transform md:items-end md:pb-[14vh] lg:items-center lg:pb-0" style={{ zIndex: 2 }}>
           <div className="ln-hero-inner mx-auto w-full max-w-[1400px] px-5 pt-24 sm:px-8 md:pt-20 lg:px-12 lg:[&>*]:max-w-[46%]">
             <p className="ln-eyebrow is-in">
               <span className="ln-eyebrow-line" aria-hidden />
@@ -171,7 +174,7 @@ export default function LandingHero({ data }: { data: LandingContent }) {
         </div>
 
         {/* The line that takes over while the truck turns */}
-        {!reduced && (
+        {!reduced && !small && (
           <div ref={nextLayer} className="pointer-events-none absolute inset-0 flex items-end will-change-transform" style={{ zIndex: 2, opacity: 0 }} aria-hidden>
             {/* bottom veil so the line always reads over the 3D scene */}
             <div className="absolute inset-x-0 bottom-0 h-[45%] bg-gradient-to-t from-[#04060c]/85 to-transparent" />

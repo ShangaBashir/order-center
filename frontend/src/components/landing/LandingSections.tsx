@@ -85,7 +85,7 @@ export function FlightJourney() {
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#03050b]/80 via-transparent to-transparent rtl:bg-gradient-to-l sm:hidden" aria-hidden />
         <div className="pointer-events-none absolute inset-y-0 start-0 hidden w-[56%] bg-gradient-to-r from-[#03050b]/90 via-[#03050b]/60 to-transparent rtl:bg-gradient-to-l sm:block" aria-hidden />
 
-        <div className="relative flex h-full flex-col justify-between px-5 pb-8 pt-28 sm:px-8 lg:px-12">
+        <div className="relative flex h-full flex-col justify-between px-5 pb-4 pt-28 sm:px-8 lg:px-12">
           <div className="mx-auto flex w-full max-w-[1400px] items-start justify-between gap-6">
             <p className="ln-eyebrow is-in">
               <span className="ln-eyebrow-line" aria-hidden />
@@ -139,7 +139,7 @@ export function FlightJourney() {
                 </span>
               </div>
             </div>
-            <div className="mt-3 hidden justify-between text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45 md:flex rtl:tracking-normal">
+            <div className="mt-3 hidden justify-between text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45 lg:flex rtl:tracking-normal">
               {labels.map((l, i) => (
                 <span key={l} className={i === stage ? 'text-[#f0d27a]' : ''}>
                   {l}
@@ -256,7 +256,7 @@ export function StatsSection({ data }: { data: LandingContent }) {
   if (data.loaded && data.stats.length === 0) return null;
   const loading = !data.loaded;
   return (
-    <section data-parallax-root data-bg="#0a1122" className="ln-after-hero relative overflow-hidden pb-24 pt-20 sm:pb-32 sm:pt-28">
+    <section data-parallax-root data-bg="#0a1122" className="ln-after-hero relative overflow-hidden pb-12 pt-20 sm:pb-16 sm:pt-28">
       {/* background layers at different speeds (the rows themselves never move) */}
       <div className="pointer-events-none absolute inset-0" aria-hidden>
         <div data-speed="-30" className="ln-grid-bg absolute inset-[-20%_0] opacity-50 [mask-image:radial-gradient(ellipse_at_center,black,transparent_70%)]" />
@@ -553,7 +553,7 @@ export function HowItWorks() {
   if (phone) return <MobileHowCards steps={STEPS} />;
   if (!horizontal) {
     return (
-      <section ref={section} id="how" data-bg="#1d1520" className="relative scroll-mt-24 py-24">
+      <section ref={section} id="how" data-bg="#1d1520" className="bg-[#1d1520] relative scroll-mt-24 py-24">
         <div className="mx-auto max-w-[1400px] px-5 sm:px-8">
           <Eyebrow>{t('landing.how.label')}</Eyebrow>
           <RevealHeading lines={[t('landing.how.title')]} className="ln-balance mt-5 text-[clamp(2rem,8vw,3rem)] rtl:text-[clamp(1.7rem,6.5vw,2.5rem)] text-white" />
@@ -579,7 +579,7 @@ export function HowItWorks() {
   }
 
   return (
-    <section ref={section} id="how" data-bg="#1d1520" className="relative scroll-mt-24" style={{ height: `calc(100svh + ${distance}px)` }}>
+    <section ref={section} id="how" data-bg="#1d1520" className="bg-[#1d1520] relative scroll-mt-24" style={{ height: `calc(100svh + ${distance}px)` }}>
       <div className="sticky top-0 flex h-[100svh] items-center overflow-hidden">
         <div ref={track} className="flex w-max items-center will-change-transform" style={{ paddingInlineStart: 'max(24px, 5vw)' }}>
           <div className="flex w-[min(40vw,560px)] shrink-0 flex-col justify-center pe-16">
@@ -708,7 +708,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
         </div>
 
         {/* Info card + zone nav */}
-        <div className="absolute inset-x-0 bottom-0 px-3 pb-3 sm:px-8 sm:pb-6 lg:px-12">
+        <div className="absolute inset-x-0 bottom-0 z-40 px-3 pb-3 sm:px-8 sm:pb-6 lg:px-12">
           <div className="mx-auto flex max-w-[1400px] flex-col gap-2 sm:gap-3 lg:flex-row lg:items-end lg:justify-between">
             {compact ? (
               <div className="ln-zone-card w-full" aria-live="polite">
@@ -722,7 +722,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
                     i
                   </span>
                   <span className="min-w-0 flex-1 truncate">
-                    <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#9a201a] rtl:tracking-normal">
+                    <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#9a201a] max-[399px]:hidden rtl:tracking-normal">
                       <bdi dir="ltr">{pad(ZONES.indexOf(zone) + 1)}</bdi> · {t(`landing.world.${zone}`)}
                     </span>
                     <span className="ln-display ms-2 text-lg text-[#0a1122]">{t(`landing.world.${zone}.title`)}</span>
@@ -756,7 +756,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
               <div className="relative">
                 {pinned && <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-0 z-10 h-[2px]" style={{ transform: 'scaleX(0)' }} aria-hidden />}
                 {/* phones: one compact strip that scrolls sideways; desktop: five equal buttons */}
-                <ul ref={strip} className="flex overflow-x-auto [scrollbar-width:none] sm:grid sm:grid-cols-5 sm:overflow-visible">
+                <ul ref={strip} className="flex overflow-x-auto [mask-image:linear-gradient(to_right,black_82%,transparent)] [scrollbar-width:none] rtl:[mask-image:linear-gradient(to_left,black_82%,transparent)] sm:grid sm:[mask-image:none] sm:grid-cols-5 sm:overflow-visible">
                   {ZONES.map((z, i) => (
                     <li key={z} className="shrink-0">
                       <button
@@ -808,6 +808,8 @@ export function ShipSection() {
       <div className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-[#03050a] via-transparent to-[#03050a]/80" aria-hidden />
       {/* veil behind the headline: the start side on desktop, the top on phones */}
       <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[62%] bg-gradient-to-b from-[#03050a]/90 via-[#03050a]/65 to-transparent lg:inset-y-0 lg:end-auto lg:start-0 lg:h-auto lg:w-[50%] lg:bg-gradient-to-r lg:from-[#03050a] lg:via-[#03050a]/75 rtl:lg:bg-gradient-to-l" aria-hidden />
+      {/* phones: a firm dark band behind the headline (the ship sits in the lower part) */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[45%] bg-gradient-to-b from-[#03050a] via-[#03050a]/85 to-transparent sm:hidden" aria-hidden />
       <div className="flex min-h-[100svh] flex-col justify-start px-5 pb-16 pt-24 sm:px-8 lg:justify-center lg:px-12 lg:py-24">
         <div className="mx-auto w-full max-w-[1400px]">
           <Eyebrow>{t('landing.ship.label')}</Eyebrow>
