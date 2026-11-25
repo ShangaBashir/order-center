@@ -438,23 +438,41 @@ html.lenis body {
   transition: opacity 0.6s ease;
 }
 
-/* Stills shown while 3D loads or when it is missing */
-.ln-object-still {
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(60% 55% at 55% 50%, rgba(212, 175, 55, 0.18), transparent 70%),
-    radial-gradient(40% 40% at 30% 70%, rgba(154, 32, 26, 0.3), transparent 70%), #070b16;
+/* Subtle shimmer while a 3D object loads */
+.ln-shimmer {
+  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.05) 50%, transparent 70%) 0 0 / 250% 100%;
+  animation: ln-shimmer 1.8s linear infinite;
 }
-.ln-journey-still {
-  background: radial-gradient(120% 70% at 50% 100%, #3a1a10 0%, #10101a 45%, #03050b 75%),
-    radial-gradient(2px 2px at 20% 30%, #fff8, transparent), radial-gradient(1.5px 1.5px at 70% 20%, #fff6, transparent),
-    radial-gradient(1.5px 1.5px at 45% 12%, #fff5, transparent);
+@keyframes ln-shimmer {
+  from { background-position: 150% 0; }
+  to { background-position: -100% 0; }
 }
-.ln-ship-still {
-  background: linear-gradient(180deg, #03050a 0%, #0b1428 55%, #102040 62%, #050a14 100%);
+
+/* Service titles: balanced wrapping, dim outline, fill sweep on the active one */
+.ln-balance {
+  text-wrap: balance;
 }
-.ln-world-still {
-  background: radial-gradient(70% 60% at 60% 55%, #ffffff 0%, #eceef2 55%, #dfe3ea 100%);
+.ln-root .ln-outline-dim {
+  -webkit-text-stroke: 1px rgba(255, 255, 255, 0.35);
+}
+.ln-title-fill {
+  color: transparent;
+  -webkit-text-stroke: 1px rgba(255, 255, 255, 0.6);
+  background: linear-gradient(90deg, #fff 50%, transparent 50%) 100% 0 / 200% 100% no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: ln-fill-sweep 0.9s cubic-bezier(0.7, 0, 0.2, 1) forwards;
+}
+.ln-root[dir='rtl'] .ln-title-fill {
+  background-image: linear-gradient(270deg, #fff 50%, transparent 50%);
+  background-position: 0 0;
+  animation-name: ln-fill-sweep-rtl;
+}
+@keyframes ln-fill-sweep {
+  to { background-position: 0 0; }
+}
+@keyframes ln-fill-sweep-rtl {
+  to { background-position: 100% 0; }
 }
 
 /* Services stage frame */
@@ -586,10 +604,16 @@ html.lenis body {
   .ln-dot-pulse,
   .ln-route-line,
   .ln-sweep,
+  .ln-shimmer,
   .ln-orb::before,
   .ln-logo-halo,
   .ln-scroll-cue::after {
     animation: none !important;
+  }
+  .ln-title-fill {
+    animation: none !important;
+    color: #fff !important;
+    background: none !important;
   }
   .ln-word-in,
   .ln-hero .ln-split .ln-word-in,

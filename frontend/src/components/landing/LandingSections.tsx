@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, MessageCircle, Phone, Plane } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import type { LandingContent } from './useLandingContent';
-import { ClipReveal, CountUp, Eyebrow, Magnetic, Object3D, RevealHeading, type ObjectName } from './kit';
+import { ClipReveal, CountUp, Eyebrow, Magnetic, Object3D, RevealHeading, objectAvailable, useObjectAvailable, type ObjectName } from './kit';
 import { range, scrollVelocity, useCompact, useReducedMotion, useRefreshOn, useScrollProgress, scrollToY } from './motion';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -22,6 +22,7 @@ export function FlightJourney() {
   const [stage, setStage] = useState(0);
   const stageRef = useRef(0);
   const rtl = direction === 'rtl';
+  const [available, markFailed] = useObjectAvailable('FlightJourney3D');
 
   useScrollProgress(
     section,
@@ -35,9 +36,10 @@ export function FlightJourney() {
       if (fill.current) fill.current.style.transform = `scaleX(${p})`;
       if (plane.current) plane.current.style.transform = `translate3d(${(rtl ? -p : p) * 100}%, 0, 0)`;
     },
-    { enabled: !reduced, deps: [compact, rtl] }
+    { enabled: !reduced && available, deps: [compact, rtl, available] }
   );
 
+  if (!available) return null;
   if (reduced) {
     return (
       <section id="journey" className="relative scroll-mt-24 bg-[#060912] py-24">
@@ -70,7 +72,7 @@ export function FlightJourney() {
           labels={labels}
           quality={compact ? 'low' : 'high'}
           className="absolute inset-0"
-          still={<div className="ln-journey-still absolute inset-0" />}
+          onFail={markFailed}
         />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#03050b] via-transparent to-[#03050b]/90" aria-hidden />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#03050b]/80 via-transparent to-transparent rtl:bg-gradient-to-l" aria-hidden />
@@ -262,9 +264,23 @@ const SERVICES: { key: string; obj: ObjectName }[] = [
 ];
 
 function ServiceVisual({ i, progressRef, quality }: { i: number; progressRef: React.MutableRefObject<number>; quality: 'high' | 'low' }) {
-  const { direction } = useLanguage();
   const s = SERVICES[i];
-  return <Object3D name={s.obj} progressRef={progressRef} quality={quality} dir={direction} className="absolute inset-0" still={<div className="ln-object-shimmer absolute inset-0" />} />;
+  if (!s.obj) return null;
+  return <Object3D name={s.obj} progressRef={progressRef} quality={quality} className="absolute inset-0" />;
+}
+
+/** Service title: number column + title column, so wrapped lines stay under the title. */
+function ServiceTitle({ i, active, text }: { i: number; active: boolean; text: string }) {
+  return (
+    <h3 className="ln-display grid grid-cols-[2.4rem_1fr] items-start text-[clamp(1.9rem,3.5vw,4rem)] rtl:text-[clamp(1.5rem,2.6vw,2.8rem)]">
+      <span className={`pt-[0.45em] text-base transition-colors duration-500 ${active ? 'text-[#d4af37]' : 'text-white/35'}`}>
+        <bdi dir="ltr">{pad(i + 1)}</bdi>
+      </span>
+      <span key={active ? 'on' : 'off'} className={`ln-balance ${active ? 'ln-title-fill' : 'ln-outline-text ln-outline-dim'}`}>
+        {text}
+      </span>
+    </h3>
+  );
 }
 
 export function ServicesStory() {
@@ -278,6 +294,12 @@ export function ServicesStory() {
   const line = useRef<HTMLDivElement>(null);
   const stageBox = useRef<HTMLDivElement>(null);
   const story = !reduced && !compact;
+  // Only real 3D objects are shown; a service without one keeps the last available object on screen
+  const avail = SERVICES.map((s) => !!s.obj && objectAvailable(s.obj));
+  const anyVisual = avail.some(Boolean);
+  let shown = active;
+  while (shown > 0 && !avail[shown]) shown--;
+  if (!avail[shown]) shown = avail.findIndex(Boolean);
 
   useScrollProgress(
     section,
@@ -291,7 +313,7 @@ export function ServicesStory() {
       }
       if (line.current) line.current.style.transform = `scaleY(${p})`;
       if (stageBox.current) {
-        const seg = refs[a].current;
+        const seg = range(p, a / n, (a + 1) / n);
         stageBox.current.style.transform = `translate3d(0, ${(0.5 - seg) * 30}px, 0) scale(${0.96 + Math.sin(seg * Math.PI) * 0.04})`;
       }
     },
@@ -304,20 +326,22 @@ export function ServicesStory() {
         <div className="mx-auto max-w-[1400px] px-5 sm:px-8 lg:px-12">
           <Eyebrow>{t('landing.services.label')}</Eyebrow>
           <RevealHeading lines={[t('landing.services.title')]} className="mt-5 max-w-4xl text-[clamp(2.2rem,8vw,4.5rem)] rtl:text-[clamp(1.8rem,6vw,3.2rem)] text-white" />
-          <ol className="mt-14 grid gap-16">
+          <ol className="mt-14 grid gap-14">
             {SERVICES.map((s, i) => (
               <li key={s.key}>
-                <ClipReveal>
-                  <div className="relative h-[300px] overflow-hidden bg-[#070b16] sm:h-[380px]">
-                    <ServiceVisual i={i} progressRef={refs[i]} quality="low" />
-                  </div>
-                </ClipReveal>
-                <div className="mt-6 flex gap-5">
-                  <span className="ln-display text-2xl text-[#d4af37]">
+                {avail[i] && (
+                  <ClipReveal className="mb-6">
+                    <div className="relative h-[300px] overflow-hidden bg-[#070b16] sm:h-[380px]">
+                      <ServiceVisual i={i} progressRef={refs[i]} quality="low" />
+                    </div>
+                  </ClipReveal>
+                )}
+                <div className="grid grid-cols-[2.4rem_1fr] border-t border-white/10 pt-6">
+                  <span className="ln-display pt-1 text-xl text-[#d4af37]">
                     <bdi dir="ltr">{pad(i + 1)}</bdi>
                   </span>
                   <div>
-                    <h3 className="ln-display text-4xl text-white rtl:text-3xl">{t(s.key)}</h3>
+                    <h3 className="ln-display ln-balance text-4xl text-white rtl:text-3xl">{t(s.key)}</h3>
                     <p className="mt-3 max-w-xl text-white/65">{t(`${s.key}.desc`)}</p>
                   </div>
                 </div>
@@ -333,7 +357,7 @@ export function ServicesStory() {
     <section ref={section} id="services" data-bg="#120f1c" className="relative scroll-mt-24" style={{ height: `${SERVICES.length * 95}svh` }}>
       <div className="sticky top-0 flex h-[100svh] items-center overflow-hidden">
         <div className="mx-auto grid w-full max-w-[1400px] grid-cols-12 items-center gap-10 px-8 lg:px-12">
-          <div className="col-span-5 pt-16">
+          <div className={`${anyVisual ? 'col-span-5' : 'col-span-7'} pt-16`}>
             <Eyebrow>{t('landing.services.label')}</Eyebrow>
             <div className="relative mt-10 ps-8">
               <div className="absolute inset-y-0 start-0 w-px bg-white/10" aria-hidden />
@@ -341,16 +365,7 @@ export function ServicesStory() {
               <ol className="grid gap-3">
                 {SERVICES.map((s, i) => (
                   <li key={s.key}>
-                    <h3
-                      className={`ln-display flex gap-4 text-[clamp(2.2rem,4.2vw,4.4rem)] rtl:text-[clamp(1.7rem,3vw,3rem)] transition-[color,opacity,transform] duration-700 ${
-                        i === active ? 'text-white' : 'ln-outline-text ln-outline-dim'
-                      }`}
-                    >
-                      <span className={`pt-[0.35em] text-base transition-colors ${i === active ? 'text-[#d4af37]' : 'text-white/30'}`}>
-                        <bdi dir="ltr">{pad(i + 1)}</bdi>
-                      </span>
-                      <span>{t(s.key)}</span>
-                    </h3>
+                    <ServiceTitle i={i} active={i === active} text={t(s.key)} />
                   </li>
                 ))}
               </ol>
@@ -363,26 +378,31 @@ export function ServicesStory() {
               </Link>
             </div>
           </div>
-          <div className="col-span-7">
-            <div ref={stageBox} className="relative aspect-[5/4] max-h-[78svh] w-full will-change-transform">
-              <div className="ln-stage-frame absolute inset-0 overflow-hidden">
-                {SERVICES.map((s, i) =>
-                  Math.abs(i - active) <= 1 ? (
-                    <div
-                      key={s.key}
-                      className="absolute inset-0 transition-[opacity,transform] duration-700"
-                      style={{ opacity: i === active ? 1 : 0, transform: i === active ? 'scale(1)' : 'scale(1.06)' }}
-                    >
-                      <ServiceVisual i={i} progressRef={refs[i]} quality="high" />
-                    </div>
-                  ) : null
-                )}
+          {anyVisual ? (
+            <div className="col-span-7">
+              <div ref={stageBox} className="relative aspect-[5/4] max-h-[78svh] w-full will-change-transform">
+                <div className="ln-stage-frame absolute inset-0 overflow-hidden">
+                  {SERVICES.map((s, i) =>
+                    avail[i] && Math.abs(i - shown) <= 1 ? (
+                      <div
+                        key={s.key}
+                        className="absolute inset-0 transition-[opacity,transform] duration-700"
+                        style={{ opacity: i === shown ? 1 : 0, transform: i === shown ? 'scale(1)' : 'scale(1.06)' }}
+                      >
+                        <ServiceVisual i={i} progressRef={refs[i]} quality="high" />
+                      </div>
+                    ) : null
+                  )}
+                </div>
               </div>
-              <span className="ln-display pointer-events-none absolute -bottom-6 end-4 text-[9rem] leading-none text-white/[0.06]" aria-hidden>
+            </div>
+          ) : (
+            <div className="col-span-5 self-end pb-16" aria-hidden>
+              <span key={active} className="ln-display ln-stage-num ln-rise block text-[clamp(10rem,22vw,20rem)]">
                 <bdi dir="ltr">{pad(active + 1)}</bdi>
               </span>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </section>
@@ -495,6 +515,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
   const fill = useRef<HTMLDivElement>(null);
   const [zone, setZone] = useState<Zone>('air');
   const zoneRef = useRef<Zone>('air');
+  const [available, markFailed] = useObjectAvailable('LogisticsWorld3D');
   const pinned = !reduced;
   const n = ZONES.length;
 
@@ -511,7 +532,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
       if (z !== zoneRef.current) pick(z);
       if (fill.current) fill.current.style.transform = `scaleX(${p})`;
     },
-    { enabled: pinned, deps: [compact] }
+    { enabled: pinned && available, deps: [compact, available] }
   );
 
   // Zone buttons scroll to that zone's part of the pinned section (or just switch when static)
@@ -534,6 +555,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
     },
   };
 
+  if (!available) return null;
   return (
     <section
       ref={section}
@@ -550,7 +572,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
           quality={compact ? 'low' : 'high'}
           className="absolute inset-0"
           extra={extra}
-          still={<div className="ln-world-still absolute inset-0" />}
+          onFail={markFailed}
         />
 
         {/* Title */}
@@ -611,8 +633,10 @@ export function ShipSection() {
   const reduced = useReducedMotion();
   const section = useRef<HTMLElement>(null);
   const progressRef = useRef(0);
-  useScrollProgress(section, (p) => (progressRef.current = p), { start: 'top bottom', end: 'bottom top', enabled: !reduced });
+  const [available, markFailed] = useObjectAvailable('ContainerShip3D');
+  useScrollProgress(section, (p) => (progressRef.current = p), { start: 'top bottom', end: 'bottom top', enabled: !reduced && available, deps: [available] });
 
+  if (!available) return null;
   return (
     <section ref={section} data-curtain data-parallax-root data-bg="#03050a" className="relative isolate min-h-[110svh] overflow-hidden bg-[#03050a] sm:min-h-[130svh]">
       <Object3D
@@ -620,7 +644,7 @@ export function ShipSection() {
         progressRef={progressRef}
         quality={compact ? 'low' : 'high'}
         className="absolute inset-0 -z-10"
-        still={<div className="ln-ship-still absolute inset-0" />}
+        onFail={markFailed}
       />
       <div className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-[#03050a] via-transparent to-[#03050a]" aria-hidden />
       <div className="flex min-h-[110svh] flex-col justify-center px-5 py-28 sm:min-h-[130svh] sm:px-8 lg:px-12">

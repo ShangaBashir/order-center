@@ -188,7 +188,7 @@ export function CursorGlow() {
 
 // ── Lazy 3D objects ──────────────────────────────────────────────────────────────────
 // The objects live in landing3d/objects/ (built separately). They are found with
-// import.meta.glob so the page still builds, and shows a still, when one is missing.
+// import.meta.glob so the page still builds when one is missing (that section then hides).
 export type ObjectName = 'CargoPlane3D' | 'ContainerShip3D' | 'ParcelStorm3D' | 'RouteGlobe3D' | 'FlightJourney3D' | 'LogisticsWorld3D' | 'DeliveryTruck3D';
 export type ObjectProps = {
   progressRef?: React.MutableRefObject<number>;
@@ -221,62 +221,86 @@ function lazyObject(name: ObjectName) {
   return lazyCache.get(name)!;
 }
 
-class Boundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+class Boundary extends Component<{ onFail: () => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
   }
-  componentDidCatch() {}
+  componentDidCatch() {
+    this.props.onFail();
+  }
   render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
+    return this.state.failed ? null : this.props.children;
   }
 }
 
+let webglCache: boolean | null = null;
 function hasWebGL(): boolean {
+  if (webglCache !== null) return webglCache;
   try {
     const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') || c.getContext('webgl'));
+    webglCache = !!(c.getContext('webgl2') || c.getContext('webgl'));
   } catch {
-    return false;
+    webglCache = false;
   }
+  return webglCache;
 }
 
-/** Renders a 3D object only when it is near the viewport; a still glow before and on failure. */
+/** True when this 3D object exists in the build and the browser has WebGL. Sections whose
+ *  3D is not available do not render at all (no empty boxes, no drawn stand-ins). */
+export function objectAvailable(name: ObjectName): boolean {
+  return typeof window !== 'undefined' && !!lazyObject(name) && hasWebGL();
+}
+
+/** Tracks whether a 3D object is usable: false when missing, without WebGL, or after it failed. */
+export function useObjectAvailable(name: ObjectName): [boolean, () => void] {
+  const [failed, setFailed] = useState(false);
+  return [!failed && objectAvailable(name), () => setFailed(true)];
+}
+
+/** Renders a 3D object only when it is near the viewport, with a subtle shimmer while it loads.
+ *  Renders nothing when the object is missing or fails (onFail tells the section). */
 export function Object3D({
   name,
   progressRef,
   quality,
   className = '',
-  still,
   dir,
   labels,
   extra,
+  onFail,
 }: {
   name: ObjectName;
   progressRef?: React.MutableRefObject<number>;
   quality?: 'high' | 'low';
   className?: string;
-  still?: ReactNode;
   dir?: 'ltr' | 'rtl';
   labels?: string[];
   /** Further props for that object (e.g. zone and callbacks for LogisticsWorld3D). */
   extra?: Partial<ObjectProps>;
+  onFail?: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const near = useNearViewport(box, '300px');
-  const [webgl] = useState(() => typeof window !== 'undefined' && hasWebGL());
-  const Comp = lazyObject(name);
-  const fallback = still ?? <div className="ln-object-still" aria-hidden />;
+  const Comp = objectAvailable(name) ? lazyObject(name) : null;
+  const [failed, setFailed] = useState(false);
+  if (!Comp || failed) return null;
+  const shimmer = <div className="ln-shimmer absolute inset-0" />;
   return (
     <div ref={box} className={`relative ${className}`} aria-hidden>
-      {near && webgl && Comp ? (
-        <Boundary fallback={fallback}>
-          <Suspense fallback={fallback}>
+      {near ? (
+        <Boundary
+          onFail={() => {
+            setFailed(true);
+            onFail?.();
+          }}
+        >
+          <Suspense fallback={shimmer}>
             <Comp progressRef={progressRef} quality={quality} dir={dir} labels={labels} {...extra} className="absolute inset-0 h-full w-full" />
           </Suspense>
         </Boundary>
       ) : (
-        fallback
+        shimmer
       )}
     </div>
   );
