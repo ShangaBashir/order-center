@@ -14,7 +14,7 @@ export const landingStrings: Record<'en' | 'ku' | 'ar', Record<string, string>> 
     'landing.closeMenu': 'Close menu',
     'landing.language': 'Language',
 
-    'landing.hero.badge': 'Shopping & shipping to Iraq',
+    'landing.hero.badge': 'Worldwide shopping & shipping',
     'landing.hero.title1': 'Shop the world.',
     'landing.hero.title2': 'We fly it home.',
     'landing.hero.sub': 'Amazon, SHEIN, Trendyol, eBay, AliExpress and more. Send us the link — we buy it, ship it and deliver it to your door in Iraq.',
@@ -92,7 +92,7 @@ export const landingStrings: Record<'en' | 'ku' | 'ar', Record<string, string>> 
     'landing.closeMenu': 'داخستنی لیست',
     'landing.language': 'زمان',
 
-    'landing.hero.badge': 'کڕین و گەیاندن بۆ عێراق',
+    'landing.hero.badge': 'کڕین و گەیاندن لە هەموو جیهانەوە',
     'landing.hero.title1': 'لە جیهان بکڕە.',
     'landing.hero.title2': 'ئێمە دەیهێنینە ماڵەوە.',
     'landing.hero.sub': 'ئەمازۆن، شی ئین، ترێندیۆل، ئیبەی، عەلی ئێکسپرێس و زیاتر. تەنها لینکەکەمان بۆ بنێرە — ئێمە دەیکڕین، دەینێرین و دەیگەیەنینە بەر دەرگاکەت لە عێراق.',
@@ -170,7 +170,7 @@ export const landingStrings: Record<'en' | 'ku' | 'ar', Record<string, string>> 
     'landing.closeMenu': 'إغلاق القائمة',
     'landing.language': 'اللغة',
 
-    'landing.hero.badge': 'تسوق وشحن إلى العراق',
+    'landing.hero.badge': 'تسوق وشحن من جميع أنحاء العالم',
     'landing.hero.title1': 'تسوّق من العالم.',
     'landing.hero.title2': 'ونحن نوصله إليك.',
     'landing.hero.sub': 'أمازون، شي إن، ترينديول، إيباي، علي إكسبريس والمزيد. أرسل لنا الرابط — نشتريه ونشحنه ونوصله إلى بابك في العراق.',
