@@ -10,7 +10,7 @@ import * as THREE from 'three';
  */
 
 export const STAGES = [0, 0.12, 0.3, 0.55, 0.75, 0.92] as const;
-export const KEY_FRAMES = [0.06, 0.22, 0.44, 0.66, 0.86, 0.965]; // reduced-motion stills
+export const KEY_FRAMES = [0.06, 0.22, 0.44, 0.7, 0.878, 0.965]; // reduced-motion stills
 
 export function stageOf(p: number) {
   let s = 0;
@@ -350,7 +350,7 @@ export function cityCamera(S: JourneyState, o: CamOut, portrait: boolean) {
   if (p < 0.835) {
     // breaking out of the clouds behind the jet, the valley lights below
     const k = smooth(p, 0.79, 0.835);
-    chase(S, lerp(-14, 34, k) * zoom, lerp(9, -2, k), lerp(55, 30, k) * zoom, lerp(500, 120, k), o.pos, o.target);
+    chase(S, lerp(-14, 42, k) * zoom, lerp(9, 1, k), lerp(55, 78, k) * zoom, lerp(500, 140, k), o.pos, o.target);
     o.target.y = S.planePos.y - lerp(110, 4, smooth(p, 0.76, 0.83));
     o.fov = lerp(52, 46, k);
     o.shake = 0.35 * (1 - smooth(p, 0.77, 0.79));

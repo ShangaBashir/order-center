@@ -115,6 +115,12 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
     else if (S.set === 'globe') globeCamera(S, o, portrait);
     else if (S.set === 'city') cityCamera(S, o, portrait);
     else doorCamera(S, o, portrait);
+    // keep the jet in frame on narrow screens (and on the night approach)
+    if (S.planeVisible && !(S.set === 'air' && S.p < 0.12)) {
+      const k = portrait ? 0.85 : S.set === 'city' ? 0.3 : 0;
+      if (k > 0) o.target.lerp(S.planePos, k);
+    }
+    if (portrait) o.fov += S.set === 'globe' ? 6 : 10;
 
     // handheld shake (never with reduced motion)
     const sh = S.reduced ? 0 : o.shake;
