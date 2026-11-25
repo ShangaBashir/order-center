@@ -42,7 +42,8 @@ export function orderRow(page: Page, orderId: string): Locator {
 /** Opens the admin orders page and waits for the order's row */
 export async function openAdminOrders(page: Page, orderId?: string) {
   await page.goto('/admin/orders');
-  await expect(page.getByRole('columnheader', { name: 'Order ID' })).toBeVisible();
+  // The table's "Order ID" header (exposed as a plain cell, not a columnheader, in Chrome)
+  await expect(page.locator('table').getByText(/^\s*order id\s*$/i).first()).toBeVisible();
   if (orderId) {
     const search = page.getByPlaceholder('Search');
     if (await search.count()) await search.first().fill(orderId);
