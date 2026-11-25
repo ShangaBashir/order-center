@@ -23,7 +23,7 @@ router.get('/', async (req: Request, res: Response) => {
     return res.json({ success: true, data });
   } catch (error: any) {
     console.error('Error fetching website content:', error);
-    return res.status(500).json({ success: false, message: 'Failed to fetch website content', error: error.message });
+    return res.status(500).json({ success: false, message: 'Failed to fetch website content' });
   }
 });
 
@@ -121,7 +121,7 @@ router.put('/', adminOnly, async (req: Request, res: Response) => {
     return res.json({ success: true, message: 'Website content updated successfully', data: updated });
   } catch (error: any) {
     console.error('Error updating website content:', error);
-    return res.status(500).json({ success: false, message: 'Failed to update website content', error: error.message });
+    return res.status(500).json({ success: false, message: 'Failed to update website content' });
   }
 });
 
@@ -142,7 +142,7 @@ router.post('/reset', adminOnly, async (req: Request, res: Response) => {
 
     return res.json({ success: true, message: 'Content reset to factory defaults', data: defaults });
   } catch (error: any) {
-    return res.status(500).json({ success: false, message: 'Failed to reset content', error: error.message });
+    console.error('Error resetting website content:', error); return res.status(500).json({ success: false, message: 'Failed to reset content' });
   }
 });
 

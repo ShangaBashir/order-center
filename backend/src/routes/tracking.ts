@@ -7,7 +7,8 @@ import { memoryStore } from '../memoryStore';
 import { realtimeHub } from '../realtime';
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey';
+// Read at use time (index.ts refuses to start in production without a real JWT_SECRET)
+const jwtSecret = () => process.env.JWT_SECRET || 'supersecretjwtkey';
 
 // GET /api/tracking/events (Real-time SSE event stream for live tracking updates)
 router.get('/events', (req, res) => {
@@ -37,7 +38,7 @@ router.get('/:orderId', async (req, res) => {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       try {
         const token = authHeader.split(' ')[1];
-        currentUser = jwt.verify(token, JWT_SECRET);
+        currentUser = jwt.verify(token, jwtSecret());
       } catch (e) {}
     }
 

@@ -61,7 +61,7 @@ router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
 
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ message: 'Error fetching customers', error: err.message });
+    console.error('Error fetching customers:', err); res.status(500).json({ message: 'Error fetching customers' });
   }
 });
 
@@ -137,7 +137,7 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       customerId
     });
   } catch (err: any) {
-    res.status(500).json({ message: 'Error creating customer', error: err.message });
+    console.error('Error creating customer:', err); res.status(500).json({ message: 'Error creating customer' });
   }
 });
 
@@ -186,7 +186,7 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
 
     res.json({ message: 'Customer updated successfully', customer: updatedCust });
   } catch (err: any) {
-    res.status(500).json({ message: 'Error updating customer', error: err.message });
+    console.error('Error updating customer:', err); res.status(500).json({ message: 'Error updating customer' });
   }
 });
 
@@ -203,7 +203,7 @@ router.delete('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
 
     res.json({ message: 'Customer deleted successfully' });
   } catch (err: any) {
-    res.status(500).json({ message: 'Error deleting customer', error: err.message });
+    console.error('Error deleting customer:', err); res.status(500).json({ message: 'Error deleting customer' });
   }
 });
 

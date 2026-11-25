@@ -12,6 +12,7 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { websiteContentApi } from '../api';
 import { WebsiteContent, MultilingualText } from '../types';
+import { safeUrl } from '../utils/safeUrl';
 
 function useVisible(threshold = 0.1) {
   const ref = useRef<HTMLDivElement>(null);
@@ -519,7 +520,7 @@ export const ContactPage: React.FC = () => {
 
                   <div className="pt-4">
                     <a
-                      href={branchMapUrl}
+                      href={safeUrl(branchMapUrl)}
                       target="_blank"
                       rel="noreferrer"
                       className="w-full py-3.5 px-6 rounded-2xl bg-brand hover:bg-brand-dark text-white font-bold text-sm shadow-md hover:shadow-xl transition-all flex items-center justify-center gap-2 group cursor-pointer"
@@ -546,7 +547,7 @@ export const ContactPage: React.FC = () => {
                       <span className="text-slate-400 font-normal">• Verified Logistics Hub</span>
                     </div>
                     <a
-                      href={branchMapUrl}
+                      href={safeUrl(branchMapUrl)}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1.5 mt-2.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer"

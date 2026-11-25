@@ -4,6 +4,7 @@ import { Phone, Mail, MapPin } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { websiteContentApi } from '../api';
 import { WebsiteContent } from '../types';
+import { safeUrl } from '../utils/safeUrl';
 
 const Footer: React.FC = () => {
   const { language, t } = useLanguage();
@@ -178,7 +179,7 @@ const Footer: React.FC = () => {
 
               <li>
                 <a
-                  href={mapTargetUrl}
+                  href={safeUrl(mapTargetUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-start gap-3 group"

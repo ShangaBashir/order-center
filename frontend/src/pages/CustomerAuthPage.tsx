@@ -53,7 +53,11 @@ export const CustomerAuthPage: React.FC = () => {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // 60-Second Countdown Timer
+  // 10-minute code validity countdown; "Resend" unlocks after the first 60 seconds
+  const CODE_VALID_SECONDS = 600;
+  const RESEND_AFTER_SECONDS = 60;
+  const resendWait = Math.max(0, countdown - (CODE_VALID_SECONDS - RESEND_AFTER_SECONDS));
+  const formatCountdown = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   useEffect(() => {
     let timer: any = null;
     if (countdown > 0) {
@@ -148,7 +152,7 @@ export const CustomerAuthPage: React.FC = () => {
     }
   };
 
-  // Step 1: Request Password Reset Code (60-second validity)
+  // Step 1: Request Password Reset Code (10-minute validity)
   const handleRequestResetCode = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setError('');
@@ -166,7 +170,7 @@ export const CustomerAuthPage: React.FC = () => {
       setForgotStep('verify');
       setSuccessMsg(res.message || `A 6-digit verification code was sent to ${cleanEmail} from Wazhamyassin98@gmail.com.`);
       setResetCode('');
-      setCountdown(60); // 60 seconds countdown
+      setCountdown(CODE_VALID_SECONDS);
     } catch (err: any) {
       setError(err.message || 'Failed to send verification code. Please check your email address.');
     } finally {
@@ -187,7 +191,7 @@ export const CustomerAuthPage: React.FC = () => {
     }
 
     if (countdown === 0) {
-      setError('The 60-second verification code has expired. Please click "Resend Code" to receive a new code.');
+      setError('The verification code has expired (codes are valid for 10 minutes). Please click "Resend Code" to receive a new code.');
       return;
     }
 
@@ -380,11 +384,11 @@ export const CustomerAuthPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleRequestResetCode}
-                      disabled={loading || countdown > 0}
+                      disabled={loading || resendWait > 0}
                       className="text-[11px] font-bold text-[#711612] hover:underline flex items-center gap-1 disabled:opacity-50 disabled:no-underline disabled:cursor-not-allowed"
                     >
                       <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-                      <span>{countdown > 0 ? `Resend (${countdown}s)` : 'Resend Code'}</span>
+                      <span>{resendWait > 0 ? `Resend (${resendWait}s)` : 'Resend Code'}</span>
                     </button>
                   </div>
                   <div className="relative">
@@ -408,7 +412,7 @@ export const CustomerAuthPage: React.FC = () => {
                     {countdown > 0 ? (
                       <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 inline-flex items-center gap-1">
                         <Clock className="w-3 h-3" />
-                        <span>Valid for: {countdown}s</span>
+                        <span>Valid for: {formatCountdown(countdown)}</span>
                       </span>
                     ) : (
                       <span className="font-semibold text-red-600 bg-red-50 px-2 py-0.5 rounded border border-red-200 inline-flex items-center gap-1">

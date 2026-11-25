@@ -114,7 +114,7 @@ router.get('/next-id', adminOnly, async (req: AuthRequest, res: Response) => {
     const orderId = await generateUniqueOrderId();
     res.json({ orderId });
   } catch (err: any) {
-    res.status(500).json({ message: 'Error generating order ID', error: err.message });
+    console.error('Error generating order ID:', err); res.status(500).json({ message: 'Error generating order ID' });
   }
 });
 

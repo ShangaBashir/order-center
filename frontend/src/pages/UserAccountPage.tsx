@@ -14,6 +14,7 @@ import { AdminOrder, Customer } from '../types';
 import { formatPhoneNumber, formatDateTime, formatDisplayDate } from '../utils/formatters';
 import { LogoutModal } from '../components/LogoutModal';
 import { useRealtimeOrders } from '../utils/realtime';
+import { safeUrl } from '../utils/safeUrl';
 
 export const UserAccountPage: React.FC = () => {
   const { user, isAuthenticated, logout, linkCustomerId, loading } = useAuth();
@@ -996,7 +997,7 @@ export const UserAccountPage: React.FC = () => {
                 </p>
                 {selectedOrderDetails.productUrl && (
                   <a
-                    href={selectedOrderDetails.productUrl}
+                    href={safeUrl(selectedOrderDetails.productUrl)}
                     target="_blank"
                     rel="noreferrer"
                     className="text-xs text-[#711612] hover:underline inline-flex items-center gap-1 mt-1 font-medium"

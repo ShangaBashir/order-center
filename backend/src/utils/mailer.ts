@@ -1,5 +1,14 @@
 import nodemailer from 'nodemailer';
 
+// Every user-supplied value put into email HTML goes through this
+export const escapeHtml = (value: string) =>
+  String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 interface SendResetEmailResult {
   success: boolean;
   messageId?: string;
@@ -13,6 +22,9 @@ export async function sendPasswordResetEmail(
 ): Promise<SendResetEmailResult> {
   const cleanEmail = toEmail.trim().toLowerCase();
   const displayName = userName?.trim() || 'Valued Customer';
+  const safeName = escapeHtml(displayName);
+  const safeCode = escapeHtml(code);
+  const isProduction = process.env.NODE_ENV === 'production';
 
   const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
   const smtpPort = Number(process.env.SMTP_PORT) || 465;
@@ -47,7 +59,7 @@ export async function sendPasswordResetEmail(
               <td style="padding: 36px 32px 28px 32px;">
                 <h2 style="margin: 0 0 12px 0; color: #1a1a1a; font-size: 20px; font-weight: 700;">Password Reset Request</h2>
                 <p style="margin: 0 0 20px 0; color: #555555; font-size: 14px; line-height: 1.6;">
-                  Hello <strong>${displayName}</strong>,
+                  Hello <strong>${safeName}</strong>,
                 </p>
                 <p style="margin: 0 0 24px 0; color: #555555; font-size: 14px; line-height: 1.6;">
                   We received a request to reset the password for your Order Center account. Please use the verification code below to verify your identity and set a new password:
@@ -59,14 +71,14 @@ export async function sendPasswordResetEmail(
                     <td align="center">
                       <div style="display: inline-block; background: #fff8eb; border: 2px dashed #D4AF37; border-radius: 12px; padding: 18px 36px; text-align: center;">
                         <span style="display: block; font-size: 11px; font-weight: 700; color: #855b00; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 6px;">Your Verification Code</span>
-                        <span style="font-family: 'Courier New', Courier, monospace; font-size: 34px; font-weight: 800; color: #711612; letter-spacing: 8px;">${code}</span>
+                        <span style="font-family: 'Courier New', Courier, monospace; font-size: 34px; font-weight: 800; color: #711612; letter-spacing: 8px;">${safeCode}</span>
                       </div>
                     </td>
                   </tr>
                 </table>
 
                 <p style="margin: 0 0 16px 0; color: #777777; font-size: 12px; line-height: 1.6; text-align: center;">
-                  ⏳ This code is valid for <strong>60 seconds (1 minute)</strong>. Please enter this code promptly on the website.
+                  ⏳ This code is valid for <strong>10 minutes</strong>. Please enter this code promptly on the website.
                 </p>
 
                 <div style="border-top: 1px solid #eeeeee; margin: 24px 0; padding-top: 20px;">
@@ -98,38 +110,43 @@ export async function sendPasswordResetEmail(
   // Send via SMTP if credentials are configured
   if (smtpUser && smtpPass) {
     try {
-      const transporter = nodemailer.createTransport({
-        service: 'gmail',
-        auth: {
-          user: smtpUser,
-          pass: smtpPass,
-        },
-      });
+      const auth = { user: smtpUser, pass: smtpPass };
+      // SMTP_HOST / SMTP_PORT pick a custom server; without them Gmail is used
+      const transporter = process.env.SMTP_HOST
+        ? nodemailer.createTransport({ host: smtpHost, port: smtpPort, secure: smtpPort === 465, auth })
+        : nodemailer.createTransport({ service: 'gmail', auth });
 
       const info = await transporter.sendMail({
         from: smtpFrom,
         replyTo: 'Wazhamyassin98@gmail.com',
         to: cleanEmail,
-        subject: `Order Center: ${code} is your 60-second password reset code`,
+        subject: `Order Center: ${code} is your password reset code`,
         html: emailHtml,
-        text: `Hello ${displayName},\n\nYour Order Center password reset code is: ${code}\n\nThis verification code expires in 60 seconds (1 minute).\n\nSent by Order Center (Wazhamyassin98@gmail.com).`,
+        text: `Hello ${displayName},\n\nYour Order Center password reset code is: ${code}\n\nThis verification code expires in 10 minutes.\n\nSent by Order Center (Wazhamyassin98@gmail.com).`,
       });
 
       console.log(`[EMAIL DISPATCH] Password reset email sent from Wazhamyassin98@gmail.com to ${cleanEmail}. Message ID: ${info.messageId}`);
       return { success: true, messageId: info.messageId };
     } catch (err: any) {
-      console.error('[EMAIL DISPATCH ERROR]', err);
+      console.error('[EMAIL DISPATCH ERROR]', err?.message || err);
+      if (isProduction) {
+        return { success: false, error: 'send_failed' };
+      }
     }
   }
 
-  // Console logging for verification
+  // In production the code is never written to the logs: without working email the reset fails
+  if (isProduction) {
+    console.error(`[EMAIL DISPATCH] Password reset email to ${cleanEmail} not sent: SMTP is not configured.`);
+    return { success: false, error: 'smtp_not_configured' };
+  }
+
+  // Local development only: print the code so the flow can be tested without SMTP
   console.log('================================================================');
-  console.log(`[ORDER CENTER VERIFICATION CODE SENT TO EMAIL]`);
-  console.log(`From Website: Wazhamyassin98@gmail.com`);
+  console.log(`[DEV ONLY - EMAIL NOT SENT] Password reset code`);
   console.log(`To Customer: ${cleanEmail}`);
-  console.log(`User: ${displayName}`);
   console.log(`6-DIGIT CODE: >>> ${code} <<<`);
-  console.log(`Validity: 60 SECONDS (1 MINUTE)`);
+  console.log(`Validity: 10 MINUTES`);
   console.log('================================================================');
 
   return {
