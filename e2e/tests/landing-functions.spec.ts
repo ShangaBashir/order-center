@@ -330,6 +330,12 @@ test.describe.serial('New landing page: every link and button works like the cur
       // World zone card "Start an order" (when the 3D world section is on the page)
       const world = page.locator('#network');
       if (await world.count()) {
+        // phones show the zone card as a collapsed chip: open it first
+        const chip = world.locator('button[aria-expanded="false"]').first();
+        if (await chip.count()) {
+          await chip.scrollIntoViewIfNeeded();
+          await chip.click();
+        }
         await expect(world.getByRole('link', { name: 'Start an order' })).toHaveAttribute('href', href!);
       }
 
