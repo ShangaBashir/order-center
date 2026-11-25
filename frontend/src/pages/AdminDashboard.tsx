@@ -43,11 +43,13 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // The list leaves out uploaded photos: open details/edit with the full order
-  const openFull = async (ord: AdminOrder, setter: (o: AdminOrder | null) => void) => {
+  const openFull = async (ord: AdminOrder, setter: React.Dispatch<React.SetStateAction<AdminOrder | null>>) => {
     setter(ord);
     try {
       const full = await orderApi.getOrder(ord.orderId);
-      setter(full);
+      // Only fill in the full copy while this same order is still open (never reopen a closed
+      // modal or replace another order the admin opened meanwhile)
+      setter((prev: AdminOrder | null) => (prev && prev.orderId === ord.orderId ? full : prev) as any);
     } catch (e) {}
   };
 

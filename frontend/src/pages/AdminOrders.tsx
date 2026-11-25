@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { phoneKey } from '../utils/phoneKey';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Search, PlusCircle, Eye, Edit, Trash2, Filter, ArrowUpDown, ChevronLeft, ChevronRight, ExternalLink
@@ -186,15 +187,21 @@ export const AdminOrders: React.FC = () => {
   };
 
   // Filter & Sort logic
+  // From Customers > "N Orders": unattached orders with the customer's phone belong to them too
+  const customerPhoneKeys = (searchParams.get('phones') || '').split(',').map(k => k.trim()).filter(k => k.length >= 7);
+  const customerSearch = (searchParams.get('search') || '').toLowerCase().trim();
   const filteredOrders = orders.filter(o => {
     const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
       !q ||
-      o.orderId.toLowerCase().includes(q) ||
-      o.customerName.toLowerCase().includes(q) ||
-      o.phone.toLowerCase().includes(q) ||
-      (o.trackingNumber && o.trackingNumber.toLowerCase().includes(q)) ||
-      o.productName.toLowerCase().includes(q);
+      (customerPhoneKeys.length > 0 && q === customerSearch && !(o.customerId || '').trim() &&
+        customerPhoneKeys.includes(phoneKey(o.phone))) ||
+      (o.orderId || '').toLowerCase().includes(q) ||
+      (o.customerId || '').toLowerCase().includes(q) ||
+      (o.customerName || '').toLowerCase().includes(q) ||
+      (o.phone || '').toLowerCase().includes(q) ||
+      (o.trackingNumber || '').toLowerCase().includes(q) ||
+      (o.productName || '').toLowerCase().includes(q);
 
     const matchesStatus = statusFilter === 'ALL' || o.status === statusFilter;
     return matchesSearch && matchesStatus;

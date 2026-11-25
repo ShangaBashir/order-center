@@ -66,11 +66,34 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
   const [copyOffer, setCopyOffer] = useState<Customer | null>(null);
   // The order list leaves out uploaded photos: load the order's own photo before it can be saved
   const [photoLoading, setPhotoLoading] = useState(false);
+  const [photoLoadFailed, setPhotoLoadFailed] = useState(false);
+  const [photoReloadKey, setPhotoReloadKey] = useState(0);
+  // Compression of a newly chosen photo is still running
+  const [photoProcessing, setPhotoProcessing] = useState(false);
+  // The photo the order had when it was opened: productImage is only sent when the admin changed it
+  const originalPhotoRef = React.useRef<string>(order.productImage || '');
   const [initialSnapshot, setInitialSnapshot] = useState<string>('');
 
   useUnsavedChangesCheck(!!initialSnapshot && JSON.stringify(formData) !== initialSnapshot);
 
+  // The parent may hand over a fresh copy of the same order (e.g. the full order after the list
+  // copy): never throw away what the admin already typed.
+  const openedOrderIdRef = React.useRef<string>('');
+  const dirtyRef = React.useRef(false);
+  dirtyRef.current = !!initialSnapshot && JSON.stringify(formData) !== initialSnapshot;
+
   useEffect(() => {
+    const sameOrder = openedOrderIdRef.current === order?.orderId;
+    openedOrderIdRef.current = order?.orderId || '';
+    if (sameOrder && dirtyRef.current) {
+      // Keep the typed values; only take a photo the form does not have yet
+      const photo = order?.productImage || '';
+      if (photo) {
+        originalPhotoRef.current = originalPhotoRef.current || photo;
+        setFormData(prev => (prev.productImage ? prev : { ...prev, productImage: photo }));
+      }
+      return;
+    }
     setCopyOffer(null);
     if (order) {
       const initial = {
@@ -98,27 +121,7 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
       };
       setFormData(initial);
       setInitialSnapshot(JSON.stringify(initial));
-    }
-
-    let cancelled = false;
-    if (order?.productImageOmitted && !order.productImage) {
-      setPhotoLoading(true);
-      orderApi.getOrder(order.orderId)
-        .then(full => {
-          if (cancelled) return;
-          const photo = full?.productImage || '';
-          // Only fill the photo if the admin has not chosen a new one meanwhile
-          setFormData(prev => (prev.productImage ? prev : { ...prev, productImage: photo }));
-          setInitialSnapshot(prev => {
-            try { const o = JSON.parse(prev); return JSON.stringify({ ...o, productImage: o.productImage || photo }); } catch (e) { return prev; }
-          });
-        })
-        .catch(() => {
-          if (!cancelled) setError('The product photo of this order could not be loaded. Close and open the order again before saving.');
-        })
-        .finally(() => { if (!cancelled) setPhotoLoading(false); });
-    } else {
-      setPhotoLoading(false);
+      originalPhotoRef.current = order.productImage || '';
     }
 
     const fetchCustomers = async () => {
@@ -133,8 +136,37 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
       }
     };
     fetchCustomers();
-    return () => { cancelled = true; };
   }, [order]);
+
+  // The order list leaves out uploaded photos: load this order's own photo (again on Retry)
+  useEffect(() => {
+    let cancelled = false;
+    setPhotoLoadFailed(false);
+    if (order?.productImageOmitted && !order.productImage) {
+      setPhotoLoading(true);
+      orderApi.getOrder(order.orderId)
+        .then(full => {
+          if (cancelled) return;
+          const photo = full?.productImage || '';
+          originalPhotoRef.current = photo;
+          // Only fill the photo if the admin has not chosen a new one meanwhile
+          setFormData(prev => (prev.productImage ? prev : { ...prev, productImage: photo }));
+          setInitialSnapshot(prev => {
+            try { const o = JSON.parse(prev); return JSON.stringify({ ...o, productImage: o.productImage || photo }); } catch (e) { return prev; }
+          });
+        })
+        .catch(() => {
+          if (!cancelled) setPhotoLoadFailed(true);
+        })
+        .finally(() => { if (!cancelled) setPhotoLoading(false); });
+    } else {
+      setPhotoLoading(false);
+    }
+    return () => { cancelled = true; };
+  }, [order, photoReloadKey]);
+
+  // Saving is blocked until the order's own photo is known (or the admin chose a new one)
+  const photoBlocked = photoLoading || photoProcessing || (photoLoadFailed && !formData.productImage);
 
   const handleSelectCustomer = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const custId = e.target.value;
@@ -196,6 +228,14 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
     e.preventDefault();
     if (photoLoading) {
       setError('The product photo is still loading. Please wait a moment and save again.');
+      return;
+    }
+    if (photoProcessing) {
+      setError('The product photo is still being prepared. Please wait a moment and save again.');
+      return;
+    }
+    if (photoLoadFailed && !formData.productImage) {
+      setError('The product photo of this order could not be loaded. Press Retry before saving.');
       return;
     }
     setSaving(true);
@@ -293,6 +333,11 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
       };
       delete (updates as any).productCurrency;
       delete (updates as any).shippingCurrency;
+      // Never send the photo unless the admin changed it (an unchanged or unloaded photo stays as stored)
+      if ((formData.productImage?.trim() || '') === (originalPhotoRef.current || '').trim()) {
+        delete (updates as any).productImage;
+      }
+      delete (updates as any).productImageOmitted;
 
       await onSave(order.orderId, updates);
       onClose();
@@ -519,9 +564,28 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
               </div>
 
               {/* Product Photo with 2 options: By Link and By Upload */}
+              {photoLoading && (
+                <div data-testid="edit-photo-loading" className="sm:col-span-2 p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-600 flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>Loading the order's product photo…</span>
+                </div>
+              )}
+              {photoLoadFailed && !photoLoading && (
+                <div data-testid="edit-photo-load-failed" className="sm:col-span-2 p-2.5 text-xs bg-red-50 border border-red-200 rounded-md text-red-700 flex flex-wrap items-center gap-2">
+                  <span className="font-medium">The product photo of this order could not be loaded. Saving is blocked so the photo is not lost.</span>
+                  <button
+                    type="button"
+                    onClick={() => setPhotoReloadKey(k => k + 1)}
+                    className="ml-auto px-3 py-1 rounded-md bg-[#711612] text-white font-bold hover:bg-[#57100d]"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
               <ProductPhotoInput
                 value={formData.productImage}
                 onChange={(productImage) => setFormData(prev => ({ ...prev, productImage }))}
+                onProcessingChange={setPhotoProcessing}
               />
 
               <div>
@@ -803,8 +867,9 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="px-5 py-2 bg-[#711612] hover:bg-[#57100d] text-white font-bold text-xs rounded-md shadow flex items-center gap-2"
+              disabled={saving || photoBlocked}
+              title={photoBlocked ? 'Wait until the product photo is ready' : undefined}
+              className="px-5 py-2 bg-[#711612] hover:bg-[#57100d] text-white font-bold text-xs rounded-md shadow flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               <span>Save Changes</span>

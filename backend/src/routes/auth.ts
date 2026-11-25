@@ -321,28 +321,34 @@ router.get('/me', async (req: Request, res: Response) => {
     }
 
     const token = authHeader.split(' ')[1];
-    const decoded: any = jwt.verify(token, jwtSecret());
+    // Only a token that fails verification signs the visitor out (401). A database problem below
+    // answers 500, so a short database hiccup does not sign every customer out.
+    let decoded: any;
+    try {
+      decoded = jwt.verify(token, jwtSecret());
+    } catch (e) {
+      return res.status(401).json({ message: 'Invalid or expired token' });
+    }
 
     let user: any = null;
     try {
       user = await User.findById(decoded.id).select('-password');
-    } catch (e) {}
+    } catch (e: any) {
+      // A token id that is not a database id (CastError) is fine; a real database error is not
+      if (e?.name !== 'CastError' && mongoose.connection.readyState === 1) throw e;
+    }
 
     if (!user) {
       user = memoryStore.findUserByEmail(decoded.email);
     }
 
+    if (!user && decoded.role === 'admin' && decoded.id === 'admin_1') {
+      // The admin login (ADMIN_EMAIL) has no database account
+      return res.json({ user: { id: decoded.id, name: decoded.name, email: decoded.email, role: 'admin' } });
+    }
     if (!user) {
-      return res.json({
-        user: {
-          id: decoded.id,
-          name: decoded.name,
-          email: decoded.email,
-          role: decoded.role,
-          isCustomer: decoded.isCustomer,
-          customerId: decoded.customerId
-        }
-      });
+      // The account no longer exists: the token's own customerId must not be trusted
+      return res.status(401).json({ message: 'Account not found. Please sign in again.' });
     }
 
     // The customer record the account is linked to (address and the phone Order Center has on file)
@@ -360,8 +366,9 @@ router.get('/me', async (req: Request, res: Response) => {
       },
       customer: customerSummary(linked)
     });
-  } catch (err) {
-    return res.status(401).json({ message: 'Invalid or expired token' });
+  } catch (err: any) {
+    console.error('GET /auth/me failed:', err?.message || err);
+    return res.status(500).json({ message: 'Could not load the account right now. Please try again.' });
   }
 });
 
@@ -616,7 +623,16 @@ router.post('/link-customer', async (req: Request, res: Response) => {
         },
         { new: true }
       ).select('-password');
-    } catch (e) {}
+    } catch (e: any) {
+      // With MongoDB connected a failed save is a failure, never a "linked!" that did not stick
+      if (mongoose.connection.readyState === 1 && !(decoded.role === 'admin' && e?.name === 'CastError')) {
+        console.error('Link customer: account update failed:', e?.message || e);
+        return res.status(500).json({ message: 'The Customer ID could not be connected. Please try again.' });
+      }
+    }
+    if (!updatedUser && mongoose.connection.readyState === 1 && decoded.role !== 'admin') {
+      return res.status(500).json({ message: 'The Customer ID could not be connected. Please try again.' });
+    }
 
     const memUser = memoryStore.updateUser(decoded.id || decoded.email, {
       isCustomer: true,
@@ -691,13 +707,22 @@ router.post('/unlink-customer', async (req: Request, res: Response) => {
       return res.status(401).json({ message: 'Invalid or expired token' });
     }
 
+    let unlinked: any = null;
     try {
-      await User.findByIdAndUpdate(decoded.id, {
+      unlinked = await User.findByIdAndUpdate(decoded.id, {
         isCustomer: false,
         customerId: '',
         role: decoded.role === 'admin' ? 'admin' : 'user'
       });
-    } catch (e) {}
+    } catch (e: any) {
+      if (mongoose.connection.readyState === 1 && !(decoded.role === 'admin' && e?.name === 'CastError')) {
+        console.error('Unlink customer: account update failed:', e?.message || e);
+        return res.status(500).json({ message: 'The Customer ID could not be disconnected. Please try again.' });
+      }
+    }
+    if (!unlinked && mongoose.connection.readyState === 1 && decoded.role !== 'admin') {
+      return res.status(500).json({ message: 'The Customer ID could not be disconnected. Please try again.' });
+    }
 
     memoryStore.updateUser(decoded.id || decoded.email, {
       isCustomer: false,

@@ -76,6 +76,10 @@ allow only the specific 4xx they expect.
 | Customer | forgot password shows a clear message |
 | Customer | language switch en / ckb / ar sets RTL for ckb and ar |
 | Customer | at 390x844 every main page has no horizontal overflow (English and Kurdish) |
+| Fixes | Edit Order with a failing photo load: Save blocked with Retry, the uploaded photo is never erased (screen and API, `removePhoto` only clears it) |
+| Fixes | an unattached order with the customer's phone counts for the customer (orders, total spent without Canceled) and blocks deleting it |
+| Fixes | orders search by Customer ID; expired customer session stays on the homepage, asks to sign in on My Account |
+| Fixes | dashboard: a slow full-order load does not reopen details or reset typed Edit input; a link without https:// opens |
 | Security | every admin route: 401 without a token, 403 with a standard-user and a verified-customer token, nothing changed |
 | Security | the demo token `demo_admin_jwt_token`, a token signed with the dev default secret, and an unsigned token are refused |
 | Security | sign-up with a reserved admin email is refused (API and form) |
@@ -93,6 +97,7 @@ e2e/
   tests/admin.spec.ts
   tests/customer.spec.ts
   tests/security.spec.ts
+  tests/fixes.spec.ts
 ```
 
 Locators prefer roles, visible text, placeholders and ids. Forms without `htmlFor` labels are

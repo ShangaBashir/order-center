@@ -4,6 +4,7 @@ import { memoryStore } from '../memoryStore';
 import WebsiteContentModel from '../models/WebsiteContent';
 import WebsiteContentHistoryModel from '../models/WebsiteContentHistory';
 import { adminOnly, AuthRequest } from '../middleware/auth';
+import { isFeatureOn, sendFeatureDisabled, FLAGS } from '../utils/featureFlags';
 
 const router = Router();
 
@@ -210,6 +211,10 @@ router.post('/reset', adminOnly, async (req: Request, res: Response) => {
 
 // GET /api/website-content/history - The saved previous versions, newest first (no content body)
 router.get('/history', adminOnly, async (req: Request, res: Response) => {
+  // Switch: Admin -> Settings -> Website sections -> websiteContentHistory
+  if (!(await isFeatureOn(FLAGS.websiteContentHistory))) {
+    return sendFeatureDisabled(res, FLAGS.websiteContentHistory);
+  }
   if (!mongoReady()) {
     return res.status(503).json({ success: false, message: 'Version history needs the database' });
   }
@@ -227,6 +232,10 @@ router.get('/history', adminOnly, async (req: Request, res: Response) => {
 
 // POST /api/website-content/restore/:id - Make an old version live again (current one is kept in history)
 router.post('/restore/:id', adminOnly, async (req: Request, res: Response) => {
+  // Switch: Admin -> Settings -> Website sections -> websiteContentHistory
+  if (!(await isFeatureOn(FLAGS.websiteContentHistory))) {
+    return sendFeatureDisabled(res, FLAGS.websiteContentHistory);
+  }
   if (!mongoReady()) {
     return res.status(503).json({ success: false, message: 'Restore needs the database' });
   }

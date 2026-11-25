@@ -7,6 +7,7 @@ import { memoryStore } from '../memoryStore';
 import User from '../models/User';
 import RetiredCustomerId from '../models/RetiredCustomerId';
 import { newCustomerIdCandidate, isDuplicateKeyError } from '../utils/customerId';
+import { phoneKey } from '../utils/orderAccess';
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
@@ -17,6 +18,22 @@ const customerIdFilter = (id: string) => {
   const clauses: any[] = [{ customerId: id }];
   if (mongoose.Types.ObjectId.isValid(id)) clauses.push({ _id: id });
   return { $or: clauses };
+};
+
+// The phone keys (last 10 digits) of a customer's phone and second phone
+const customerPhoneKeys = (cust: any): string[] =>
+  [phoneKey(cust?.phone), phoneKey(cust?.secondaryPhone)].filter(k => k.length >= 7);
+
+// The orders of a customer: attached by Customer ID, plus orders not attached to any Customer ID
+// whose phone matches the customer's phone or second phone (older orders were never attached).
+export const ordersOfCustomer = (cust: any, orders: any[]): any[] => {
+  const id = String(cust?.customerId || '').trim().toUpperCase();
+  const keys = customerPhoneKeys(cust);
+  return orders.filter(o => {
+    const oid = String(o?.customerId || '').trim().toUpperCase();
+    if (oid) return !!id && oid === id;
+    return keys.length > 0 && keys.includes(phoneKey(o?.phone));
+  });
 };
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -61,17 +78,28 @@ router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
       ? await Order.find().lean()
       : memoryStore.getAllOrders();
 
-    // Orders count only when they are attached to the customer's ID (no guessing by name or phone).
-    // Canceled orders are counted as orders but not in the total spent.
+    // Orders attached to the customer's ID, plus unattached orders with the customer's phone
+    // (never orders attached to another Customer ID). Canceled orders are counted as orders but
+    // not in the total spent.
     const byCustomerId = new Map<string, any[]>();
+    const byPhone = new Map<string, any[]>();
     for (const o of ordersList) {
       const key = normCustId(o.customerId);
-      if (!key) continue;
-      if (!byCustomerId.has(key)) byCustomerId.set(key, []);
-      byCustomerId.get(key)!.push(o);
+      if (key) {
+        if (!byCustomerId.has(key)) byCustomerId.set(key, []);
+        byCustomerId.get(key)!.push(o);
+      } else {
+        const pk = phoneKey(o.phone);
+        if (pk.length < 7) continue;
+        if (!byPhone.has(pk)) byPhone.set(pk, []);
+        byPhone.get(pk)!.push(o);
+      }
     }
     const result = customersList.map(cust => {
-      const custOrders = byCustomerId.get(normCustId(cust.customerId)) || [];
+      const attached = byCustomerId.get(normCustId(cust.customerId)) || [];
+      const byPhoneOrders = new Set<any>();
+      for (const k of customerPhoneKeys(cust)) for (const o of byPhone.get(k) || []) byPhoneOrders.add(o);
+      const custOrders = [...attached, ...byPhoneOrders];
       const totalOrders = custOrders.length;
       const totalSpent = custOrders
         .filter(o => o.status !== 'Canceled')
@@ -276,15 +304,24 @@ router.delete('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'Unknown mode. Use delete or archive.' });
     }
 
-    // Orders attached to this Customer ID: refuse, the admin can archive instead
-    const orderCount = isDbConnected()
-      ? await Order.countDocuments({ customerId: exactCi(custId) })
-      : memoryStore.getAllOrders().filter(o => normCustId(o.customerId) === custId).length;
+    // Orders of this customer (attached to the Customer ID, or unattached with the customer's
+    // phone): refuse, the admin can archive instead
+    const candidateOrders: any[] = isDbConnected()
+      ? await Order.find({
+          $or: [
+            { customerId: exactCi(custId) },
+            { customerId: { $exists: false } },
+            { customerId: null },
+            { customerId: { $regex: /^\s*$/ } }
+          ]
+        }).select('customerId phone').lean()
+      : memoryStore.getAllOrders();
+    const orderCount = ordersOfCustomer(customer, candidateOrders).length;
     if (orderCount > 0) {
       return res.status(409).json({
         code: 'CUSTOMER_HAS_ORDERS',
         orderCount,
-        message: `This customer has ${orderCount} order${orderCount === 1 ? '' : 's'} attached, so it cannot be deleted. Archive the customer instead, or move the orders to another customer first.`
+        message: `This customer has ${orderCount} order${orderCount === 1 ? '' : 's'} (by Customer ID or phone number), so it cannot be deleted. Archive the customer instead, or move the orders to another customer first.`
       });
     }
 

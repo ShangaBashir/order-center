@@ -96,13 +96,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [area]);
 
   // The server refused the saved customer session (expired or invalid token): the API layer has
-  // already removed it; reset the state and send the visitor to sign in again.
+  // already removed it; reset the state silently. Only the pages that need the customer's session
+  // (My Account, Track) send the visitor to sign in again with "Please sign in again"; a returning
+  // visitor on the homepage or any other public page simply stays there, signed out.
   useEffect(() => {
     const onExpired = () => {
       if (slotRef.current !== 'user') return;
       setToken(null);
       setUser(null);
-      navigate('/login?expired=1', { replace: true });
+      const path = typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') : '';
+      const needsSession = ['/account', '/profile', '/track', '/tracking'].includes(path);
+      if (needsSession) navigate('/login?expired=1', { replace: true });
     };
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);

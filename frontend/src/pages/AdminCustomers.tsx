@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { phoneKey } from '../utils/phoneKey';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Phone, Mail, MapPin, Search, UserPlus, Trash2, Hash, Tag, Eye, Edit3, X, Save,
@@ -12,6 +13,9 @@ import { useSettings } from '../context/SettingsContext';
 import { formatPhoneNumber } from '../utils/formatters';
 
 const ITEMS_PER_PAGE = 10;
+
+const customerPhoneKeys = (c: { phone?: string; secondaryPhone?: string }) =>
+  [phoneKey(c.phone), phoneKey(c.secondaryPhone)].filter(k => k.length >= 7);
 
 export const AdminCustomers: React.FC = () => {
   const navigate = useNavigate();
@@ -225,9 +229,15 @@ export const AdminCustomers: React.FC = () => {
   // Orders of a customer: only orders attached to its Customer ID (no guessing by name or phone,
   // which mixed up customers with similar names)
   const getCustomerOrders = (cust: Customer | null): AdminOrder[] => {
-    if (!cust || !cust.customerId) return [];
-    const id = cust.customerId.trim().toUpperCase();
-    return orders.filter(o => (o.customerId || '').trim().toUpperCase() === id);
+    if (!cust) return [];
+    // Attached by Customer ID, plus unattached orders with the customer's phone (same rule as the server)
+    const id = (cust.customerId || '').trim().toUpperCase();
+    const keys = customerPhoneKeys(cust);
+    return orders.filter(o => {
+      const oid = (o.customerId || '').trim().toUpperCase();
+      if (oid) return !!id && oid === id;
+      return keys.length > 0 && keys.includes(phoneKey(o.phone));
+    });
   };
 
   const filteredCustomers = customers.filter(c => {
@@ -384,7 +394,11 @@ export const AdminCustomers: React.FC = () => {
                           return (
                             <button
                               type="button"
-                              onClick={() => navigate(`/admin/orders?search=${encodeURIComponent(cust.customerId || cust.name)}`)}
+                              onClick={() => {
+                                const keys = customerPhoneKeys(cust);
+                                const phones = keys.length ? `&phones=${encodeURIComponent(keys.join(','))}` : '';
+                                navigate(`/admin/orders?search=${encodeURIComponent(cust.customerId || cust.name)}${phones}`);
+                              }}
                               className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-[#711612]/10 hover:border-[#711612]/30 text-slate-900 hover:text-[#711612] text-xs font-mono font-bold border border-slate-200 transition inline-flex items-center gap-1.5 group cursor-pointer"
                               title="Click to view all orders for this customer"
                             >

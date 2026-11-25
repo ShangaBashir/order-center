@@ -259,6 +259,20 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
             saveId = await generateUniqueOrderId(); // Order ID taken by a parallel request: pick another
             continue;
           }
+          if (dbErr?.code === 11000 && clientRequestId && /clientRequestId/.test(dbErr?.message || '')) {
+            // The same submission was saved by a parallel request: answer with that order
+            const existing: any = await Order.findOne({ clientRequestId }).lean();
+            if (existing) {
+              return res.status(200).json({
+                message: 'Order created successfully.',
+                order: existing,
+                orderId: existing.orderId,
+                customerId: existing.customerId || '',
+                duplicate: true,
+                ...existing
+              });
+            }
+          }
           console.error('MongoDB save failed while creating order:', dbErr?.message || dbErr);
           if (dbErr?.name === 'ValidationError') {
             return res.status(400).json({ message: 'Order could not be saved: ' + Object.values(dbErr.errors || {}).map((e: any) => e.message).join(' ') });
@@ -514,7 +528,20 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
     }
 
     // An uploaded photo that the list left out is never wiped by an edit form that did not load it
-    if (updates.productImageOmitted !== undefined) delete updates.productImageOmitted;
+    // A form built from the list copy (photo left out) never writes the photo at all
+    if (updates.productImageOmitted !== undefined) {
+      if (updates.productImageOmitted) delete updates.productImage;
+      delete updates.productImageOmitted;
+    }
+    // An empty productImage never erases a stored photo, unless the request explicitly says
+    // { removePhoto: true }. (An edit form whose photo failed to load would otherwise wipe it.)
+    const removePhoto = updates.removePhoto === true;
+    delete updates.removePhoto;
+    if (removePhoto) {
+      updates.productImage = '';
+    } else if (updates.productImage !== undefined && (typeof updates.productImage !== 'string' || !updates.productImage.trim())) {
+      delete updates.productImage;
+    }
     if (updates.exchangeRate !== undefined) {
       const n = Number(updates.exchangeRate);
       if (Number.isFinite(n) && n >= 1 && n <= 1000000) updates.exchangeRate = n;
