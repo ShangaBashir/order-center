@@ -7,6 +7,7 @@ import { useUnsavedChangesCheck } from '../context/NavigationGuardContext';
 import { useSettings } from '../context/SettingsContext';
 import { formatPhoneNumber } from '../utils/formatters';
 import { ProductPhotoInput } from './ProductPhotoInput';
+import { Skeleton, SkeletonRegion } from './skeleton';
 
 interface EditOrderModalProps {
   order: AdminOrder | null;
@@ -564,11 +565,27 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
               </div>
 
               {/* Product Photo with 2 options: By Link and By Upload */}
+              {/* While the full order (with its uploaded photo) loads: the photo field as a skeleton */}
               {photoLoading && (
-                <div data-testid="edit-photo-loading" className="sm:col-span-2 p-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-600 flex items-center gap-2">
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Loading the order's product photo…</span>
-                </div>
+                <SkeletonRegion name="edit-photo" label="Loading the order's product photo…" className="sm:col-span-2 space-y-2.5">
+                  <div data-testid="edit-photo-loading" aria-hidden="true" className="space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-3 w-28" />
+                        <Skeleton className="h-3 w-64 max-w-full" />
+                      </div>
+                      <Skeleton className="h-8 w-48 rounded-lg" />
+                    </div>
+                    <Skeleton className="h-9 w-full rounded-md" />
+                    <div className="flex items-center gap-3 p-2.5 rounded-lg border border-slate-200">
+                      <Skeleton className="w-14 h-14 rounded-lg flex-shrink-0" />
+                      <div className="flex-1 space-y-1.5">
+                        <Skeleton className="h-3 w-40" />
+                        <Skeleton className="h-3 w-24" />
+                      </div>
+                    </div>
+                  </div>
+                </SkeletonRegion>
               )}
               {photoLoadFailed && !photoLoading && (
                 <div data-testid="edit-photo-load-failed" className="sm:col-span-2 p-2.5 text-xs bg-red-50 border border-red-200 rounded-md text-red-700 flex flex-wrap items-center gap-2">
@@ -582,11 +599,11 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
                   </button>
                 </div>
               )}
-              <ProductPhotoInput
+              {!photoLoading && <ProductPhotoInput
                 value={formData.productImage}
                 onChange={(productImage) => setFormData(prev => ({ ...prev, productImage }))}
                 onProcessingChange={setPhotoProcessing}
-              />
+              />}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Quantity *</label>

@@ -13,6 +13,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { accessErrorText, isAccountFixable } from '../utils/accessError';
 import { statusLabel, placeLabel } from '../utils/customerText';
+import { Skeleton, SkeletonRegion, SkeletonStepper } from '../components/skeleton';
 
 export const PublicTrackingPage: React.FC = () => {
   const navigate = useNavigate();
@@ -254,6 +255,32 @@ export const PublicTrackingPage: React.FC = () => {
                 )}
               </div>
             </div>
+          )}
+
+          {/* While searching: the result card as a skeleton (banner, 4 detail boxes, stepper) */}
+          {loading && !trackingData && (
+            <SkeletonRegion name="tracking-result" className="bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden divide-y divide-slate-200">
+              <div aria-hidden="true" className="bg-[#711612] p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#D4AF37]/40">
+                <div className="space-y-2.5 flex-1">
+                  <Skeleton tone="dark" className="h-3 w-40" />
+                  <Skeleton tone="dark" className="h-7 w-64 max-w-full" />
+                  <Skeleton tone="dark" className="h-4 w-80 max-w-full" />
+                </div>
+                <Skeleton tone="dark" className="h-[92px] w-full sm:w-[200px] rounded-lg" />
+              </div>
+              <div aria-hidden="true" className="p-6 grid grid-cols-2 sm:grid-cols-4 gap-4 bg-slate-50/70">
+                {[0, 1, 2, 3].map(i => (
+                  <div key={i} className="bg-white p-3.5 rounded-md border border-slate-200 space-y-1.5">
+                    <Skeleton className="h-2.5 w-16" />
+                    <Skeleton className="h-3.5 w-24 max-w-full" />
+                  </div>
+                ))}
+              </div>
+              <div aria-hidden="true" className="p-6 sm:p-8 space-y-4">
+                <div className="border-b pb-2"><Skeleton className="h-4 w-36" /></div>
+                <SkeletonStepper variant="full" />
+              </div>
+            </SkeletonRegion>
           )}
 
           {/* Tracking Result View */}

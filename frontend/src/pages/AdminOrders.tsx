@@ -16,6 +16,7 @@ import { useRealtimeOrders, broadcastLocalOrderEvent } from '../utils/realtime';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
 import { getStatusBadgeClass } from '../utils/orderStatus';
 import { LoadErrorBanner } from '../components/LoadErrorBanner';
+import { Skeleton, SkeletonRegion } from '../components/skeleton';
 import { ImageIcon } from 'lucide-react';
 
 const ITEMS_PER_PAGE = 10;
@@ -59,6 +60,9 @@ export const AdminOrders: React.FC = () => {
       if (!silent) setLoading(false);
     }
   };
+
+  // Loading with nothing on screen yet: skeleton cards/rows in the final layout (never "0 orders")
+  const firstLoad = loading && orders.length === 0;
 
   const retryLoad = async () => {
     setRetrying(true);
@@ -241,7 +245,7 @@ export const AdminOrders: React.FC = () => {
         {/* Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-bold text-slate-800">All Customer Orders ({loadError && orders.length === 0 ? '—' : orders.length})</h2>
+            <h2 className="text-xl font-bold text-slate-800">All Customer Orders ({firstLoad ? <Skeleton inline className="h-4 w-8 align-[-2px]" /> : loadError && orders.length === 0 ? '—' : orders.length})</h2>
             <p className="text-xs text-slate-500 mt-0.5">Manage, update status, and track order lifecycles.</p>
           </div>
 
@@ -290,7 +294,7 @@ export const AdminOrders: React.FC = () => {
                 onChange={e => setStatusFilter(e.target.value)}
                 className="text-xs border border-slate-300 rounded-md py-1.5 px-3 bg-white font-medium text-slate-700 shadow-sm"
               >
-                <option value="ALL">All Statuses ({orders.length})</option>
+                <option value="ALL">{firstLoad ? 'All Statuses' : `All Statuses (${orders.length})`}</option>
                 <optgroup label="── In-Progress Milestones ──">
                   <option value="Purchased">1. Purchased</option>
                   <option value="Received in Warehouse">2. Received in Warehouse</option>
@@ -327,8 +331,33 @@ export const AdminOrders: React.FC = () => {
           {/* Phone / tablet: one card per order, status and actions always visible */}
           {showCards ? (
           <div className="divide-y divide-slate-200" data-testid="orders-cards">
-            {loading ? (
-              <div className="py-12 text-center text-slate-400 text-sm">Loading orders...</div>
+            {firstLoad ? (
+              <SkeletonRegion name="orders-list" className="divide-y divide-slate-200">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="p-4 space-y-2.5" aria-hidden="true">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-1.5">
+                        <Skeleton className="h-4 w-24" />
+                        <Skeleton className="h-4 w-40 max-w-full" />
+                        <Skeleton className="h-3 w-28" />
+                      </div>
+                      <Skeleton className="h-6 w-28 rounded flex-shrink-0" />
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <Skeleton className="w-8 h-8 rounded-md flex-shrink-0" />
+                      <Skeleton className="h-4 w-52 max-w-full" />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Skeleton className="h-4 w-44" />
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="w-10 h-10 rounded" />
+                        <Skeleton className="w-10 h-10 rounded" />
+                        <Skeleton className="w-10 h-10 rounded" />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </SkeletonRegion>
             ) : paginatedOrders.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-sm">
                 {loadError ? 'Orders could not be loaded. Press Retry above.' : 'No orders found matching filter criteria.'}
@@ -424,12 +453,18 @@ export const AdminOrders: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm text-slate-700">
-                {loading ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400">
-                      Loading orders...
-                    </td>
-                  </tr>
+                {firstLoad ? (
+                  Array.from({ length: ITEMS_PER_PAGE }).map((_, i) => (
+                    <tr key={i} aria-hidden="true" data-skeleton="orders-list">
+                      <td className="py-4 px-3"><Skeleton className="h-4 w-24" /></td>
+                      <td className="py-4 px-3"><Skeleton className="h-4 w-32" /><Skeleton className="h-3 w-24 mt-1.5" /></td>
+                      <td className="py-4 px-3"><div className="flex items-center gap-2.5"><Skeleton className="w-8 h-8 rounded-md flex-shrink-0" /><Skeleton className="h-4 w-36" /></div></td>
+                      <td className="py-4 px-3"><Skeleton className="h-4 w-28" /></td>
+                      <td className="py-4 px-3"><Skeleton className="h-6 w-28 rounded" /><Skeleton className="h-2.5 w-24 mt-1.5" /><Skeleton className="2xl:hidden h-3 w-20 mt-1.5" /></td>
+                      <td className="py-4 px-3 hidden 2xl:table-cell"><Skeleton className="h-4 w-20" /></td>
+                      <td className="py-4 px-3"><div className="flex items-center justify-end gap-2"><Skeleton className="w-10 h-10 rounded" /><Skeleton className="w-10 h-10 rounded" /><Skeleton className="w-10 h-10 rounded" /></div></td>
+                    </tr>
+                  ))
                 ) : paginatedOrders.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-12 text-center text-slate-400">
@@ -544,12 +579,12 @@ export const AdminOrders: React.FC = () => {
 
           {/* Pagination Footer */}
           <div className="bg-slate-50 px-4 py-3 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
-            <div>
+            {firstLoad ? <Skeleton className="h-4 w-64" /> : <div>
               Showing <span className="font-bold text-slate-900">{totalOrders > 0 ? startIndex + 1 : 0}</span> to{' '}
               <span className="font-bold text-slate-900">{endIndex}</span> of{' '}
               <span className="font-bold text-[#711612] font-mono">{totalOrders}</span> Total Orders
               <span className="ml-2 text-slate-400">(Page {currentPage} of {totalPages})</span>
-            </div>
+            </div>}
 
             <div className="flex items-center gap-1.5">
               <button

@@ -83,6 +83,8 @@ allow only the specific 4xx they expect.
 | Security | every admin route: 401 without a token, 403 with a standard-user and a verified-customer token, nothing changed |
 | Security | the demo token `demo_admin_jwt_token`, a token signed with the dev default secret, and an unsigned token are refused |
 | Security | sign-up with a reserved admin email is refused (API and form) |
+| Skeletons | with an API answer held back, each loading screen shows its skeleton (`data-skeleton`) and no "0 orders" / empty text; after the answer the skeleton is gone and the content is there: admin orders, dashboard, settings, website content editor, order details / edit order photo; My Account, tracking, Home, Services, Offers, Products |
+| Skeletons | screenshot tour (only with `E2E_SKELETON_SHOTS=<folder>`): every loading screen in its loading state and loaded, 390 and 1440 px, English and Kurdish |
 
 ## Layout
 
@@ -98,6 +100,7 @@ e2e/
   tests/customer.spec.ts
   tests/security.spec.ts
   tests/fixes.spec.ts
+  tests/skeletons.spec.ts
 ```
 
 Locators prefer roles, visible text, placeholders and ids. Forms without `htmlFor` labels are

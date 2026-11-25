@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Clock, Copy, Check, ArrowRight, Flame, Gift, Sparkles } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { websiteContentApi } from '../api';
+import { Skeleton, SkeletonRegion, SkeletonText } from '../components/skeleton';
 import { WebsiteContent, MultilingualText, FeaturedDealItem, PartnerStoreDealItem } from '../types';
 
 function useVisible(threshold = 0.1) {
@@ -97,17 +98,25 @@ export const OffersPage: React.FC = () => {
             <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-white/10 border border-white/20 mb-6 backdrop-blur-md shadow-lg">
               <Flame className="w-4 h-4 text-[#D4AF37] fill-current animate-pulse" />
               <span className="text-white text-xs font-bold tracking-widest uppercase">
-                {off ? txt(off.hero.badge, 'Promotions & Special Discounts') : 'Promotions & Special Discounts'}
+                {off ? txt(off.hero.badge, 'Promotions & Special Discounts') : <Skeleton tone="dark" className="h-3 w-44" />}
               </span>
             </div>
 
-            <h1 className="font-display font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.12] mb-6">
-              {off ? txt(off.hero.title, t('offers.title')) : t('offers.title')}
-            </h1>
-
-            <p className="text-base sm:text-lg text-white/85 font-normal leading-relaxed mb-8 max-w-2xl">
-              {off ? txt(off.hero.description, t('offers.subtitle')) : t('offers.subtitle')}
-            </p>
+            {off ? (
+              <>
+                <h1 className="font-display font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.12] mb-6">
+                  {txt(off.hero.title, t('offers.title'))}
+                </h1>
+                <p className="text-base sm:text-lg text-white/85 font-normal leading-relaxed mb-8 max-w-2xl">
+                  {txt(off.hero.description, t('offers.subtitle'))}
+                </p>
+              </>
+            ) : (
+              <SkeletonRegion name="offers-hero" className="mb-8">
+                <Skeleton tone="dark" className="h-9 sm:h-12 lg:h-[60px] w-full max-w-lg mb-6" />
+                <SkeletonText tone="dark" lines={2} lineClassName="h-4 sm:h-5" className="max-w-2xl" />
+              </SkeletonRegion>
+            )}
 
             {/* Trust Highlights */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-4 border-t border-white/15 max-w-xl">
@@ -149,14 +158,24 @@ export const OffersPage: React.FC = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <FadeSection className="text-center max-w-2xl mx-auto mb-12">
             <span className="text-xs font-bold uppercase tracking-widest text-[#711612] bg-[#711612]/10 px-3.5 py-1.5 rounded-full inline-block mb-3">
-              {off ? txt(off.featuredDeals.label, 'Active Promotions') : 'Active Promotions'}
+              {off ? txt(off.featuredDeals.label, 'Active Promotions') : <Skeleton className="h-3 w-28" />}
             </span>
-            <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-4">
-              {off ? txt(off.featuredDeals.title, 'Special Discounts for You') : 'Special Discounts for You'}
-            </h2>
-            <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
-              {off ? txt(off.featuredDeals.subtitle, 'Take advantage of limited-time discounts on international shipping and premier shopping.') : 'Take advantage of limited-time discounts on international shipping and premier shopping.'}
-            </p>
+            {off ? (
+              <>
+                <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-4">
+                  {txt(off.featuredDeals.title, 'Special Discounts for You')}
+                </h2>
+                <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
+                  {txt(off.featuredDeals.subtitle, 'Take advantage of limited-time discounts on international shipping and premier shopping.')}
+                </p>
+              </>
+            ) : (
+              <div aria-hidden="true" className="flex flex-col items-center">
+                <Skeleton className="h-9 sm:h-10 w-72 max-w-full mb-4" />
+                <Skeleton className="h-4 w-full max-w-md" />
+                <Skeleton className="h-4 w-2/3 max-w-xs mt-2" />
+              </div>
+            )}
           </FadeSection>
 
           {/* Filter Chips */}
@@ -183,7 +202,29 @@ export const OffersPage: React.FC = () => {
           </div>
 
           {/* Deals Grid - Modern Luxury Voucher Tickets */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-20">
+          {!off && (
+            <SkeletonRegion name="offers-deals" className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-20">
+              {[0, 1].map(i => (
+                <div key={i} aria-hidden="true" className="rounded-3xl border border-slate-200/90 bg-white shadow-xl overflow-hidden">
+                  <div className="p-7 sm:p-8 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <Skeleton className="h-6 w-28 rounded-full" />
+                      <Skeleton className="h-6 w-32 rounded-full" />
+                    </div>
+                    <Skeleton className="h-9 sm:h-10 w-32" />
+                    <Skeleton className="h-6 w-3/4" />
+                    <SkeletonText lines={2} lineClassName="h-3.5" />
+                    <Skeleton className="h-[68px] w-full rounded-2xl" />
+                  </div>
+                  <div className="px-7 py-2 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-3 min-h-[56px]">
+                    <Skeleton className="h-3 w-32" />
+                    <Skeleton className="h-3 w-20" />
+                  </div>
+                </div>
+              ))}
+            </SkeletonRegion>
+          )}
+          <div className={`grid grid-cols-1 md:grid-cols-2 gap-8 mb-20 ${off ? '' : 'hidden'}`}>
             {filteredDeals.map((deal, i) => (
               <FadeSection key={deal.id} delay={i * 80}>
                 <div className="rounded-3xl border border-slate-200/90 bg-white shadow-xl hover:shadow-2xl transition-all duration-300 relative overflow-hidden flex flex-col justify-between group">

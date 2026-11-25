@@ -12,6 +12,7 @@ import { Customer, AdminOrder } from '../types';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useSettings } from '../context/SettingsContext';
 import { formatPhoneNumber } from '../utils/formatters';
+import { Skeleton, SkeletonCircle, SkeletonRegion } from '../components/skeleton';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -263,6 +264,8 @@ export const AdminCustomers: React.FC = () => {
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
   const endIndex = Math.min(startIndex + ITEMS_PER_PAGE, totalCustomers);
   const paginatedCustomers = filteredCustomers.slice(startIndex, endIndex);
+  // Nothing on screen yet: skeleton rows/cards (a reload after a save keeps the list on screen)
+  const firstLoad = loading && customers.length === 0;
 
   return (
     <AdminLayout title="Customers Directory">
@@ -271,7 +274,7 @@ export const AdminCustomers: React.FC = () => {
         {/* Header Title & Add Button */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900 font-display">Customers Directory ({customers.length})</h1>
+            <h1 className="text-2xl font-bold text-slate-900 font-display">Customers Directory ({firstLoad ? <Skeleton inline className="h-5 w-8 align-[-2px]" /> : customers.length})</h1>
             <p className="text-xs text-slate-500 mt-1">
               Registered customers directory with auto-generated unique Customer IDs.
             </p>
@@ -321,8 +324,32 @@ export const AdminCustomers: React.FC = () => {
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           {showCards ? (
           <div className="divide-y divide-slate-200" data-testid="customer-cards">
-            {loading ? (
-              <div className="py-12 text-center text-slate-400 text-sm font-semibold">Loading customer directory...</div>
+            {firstLoad ? (
+              <SkeletonRegion name="customers-list" className="divide-y divide-slate-200">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="p-4 space-y-2.5" aria-hidden="true">
+                    <div className="flex items-center gap-3">
+                      <SkeletonCircle className="w-9 h-9" />
+                      <div className="flex-1 space-y-1.5">
+                        <Skeleton className="h-4 w-40 max-w-full" />
+                        <Skeleton className="h-3 w-20" />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Skeleton className="h-3.5 w-32" />
+                      <Skeleton className="h-3 w-44" />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Skeleton className="h-10 w-24 rounded-lg" />
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="w-10 h-10 rounded-lg" />
+                        <Skeleton className="w-10 h-10 rounded-lg" />
+                        <Skeleton className="w-10 h-10 rounded-lg" />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </SkeletonRegion>
             ) : paginatedCustomers.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-sm font-semibold">No customer profiles match your search criteria.</div>
             ) : (
@@ -401,13 +428,17 @@ export const AdminCustomers: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm text-slate-800">
-                {loading ? (
-                  <tr>
-                    <td colSpan={6} className="py-12 text-center text-slate-400 text-sm font-semibold">
-                      <div className="w-7 h-7 border-2 border-[#711612] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-                      Loading customer directory...
-                    </td>
-                  </tr>
+                {firstLoad ? (
+                  Array.from({ length: ITEMS_PER_PAGE }).map((_, i) => (
+                    <tr key={i} aria-hidden="true" data-skeleton="customers-list">
+                      <td className="py-4 px-5"><Skeleton className="h-7 w-24 rounded-lg" /></td>
+                      <td className="py-4 px-5"><div className="flex items-center gap-3"><SkeletonCircle className="w-9 h-9" /><Skeleton className="h-4 w-36" /></div></td>
+                      <td className="py-4 px-5"><Skeleton className="h-4 w-32" /></td>
+                      <td className="py-4 px-5"><Skeleton className="h-4 w-40" /></td>
+                      <td className="py-4 px-5"><Skeleton className="h-10 w-24 rounded-lg" /></td>
+                      <td className="py-4 px-5"><div className="flex items-center justify-end gap-2"><Skeleton className="w-10 h-10 rounded-lg" /><Skeleton className="w-10 h-10 rounded-lg" /><Skeleton className="w-10 h-10 rounded-lg" /></div></td>
+                    </tr>
+                  ))
                 ) : paginatedCustomers.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-12 text-center text-slate-400 text-sm font-semibold">
@@ -515,12 +546,12 @@ export const AdminCustomers: React.FC = () => {
 
           {/* Pagination Footer */}
           <div className="bg-slate-50 px-4 py-3 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
-            <div>
+            {firstLoad ? <Skeleton className="h-4 w-64" /> : <div>
               Showing <span className="font-bold text-slate-900">{totalCustomers > 0 ? startIndex + 1 : 0}</span> to{' '}
               <span className="font-bold text-slate-900">{endIndex}</span> of{' '}
               <span className="font-bold text-[#711612] font-mono">{totalCustomers}</span> Registered Customers
               <span className="ml-2 text-slate-400">(Page {currentPage} of {totalPages})</span>
-            </div>
+            </div>}
 
             <div className="flex items-center gap-1.5">
               <button

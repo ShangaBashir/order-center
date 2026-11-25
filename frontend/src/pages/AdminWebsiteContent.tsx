@@ -19,6 +19,59 @@ import { ContactCMS, ContactSubTab } from './website-cms/ContactCMS';
 import { GeneralCMS } from './website-cms/GeneralCMS';
 import { ProductsCMS, ProductsSubTab } from './website-cms/ProductsCMS';
 import { ValidationAlertModal } from './website-cms/CMSComponents';
+import { Skeleton, SkeletonRegion } from '../components/skeleton';
+
+// Sub-page count of each editor tab, so the loading skeleton has the same sidebar as the real editor
+const SUB_TAB_COUNT: Record<string, number> = { home: 7, about: 8, services: 5, offers: 5, contact: 7, general: 0, products: 3 };
+
+/** Skeleton of one content editor tab: sub-page sidebar + the editor card with trilingual fields. */
+const CmsEditorSkeleton: React.FC<{ tab: string }> = ({ tab }) => {
+  const subTabs = SUB_TAB_COUNT[tab] ?? 5;
+  const field = (key: number, tall = false) => (
+    <div key={key} className="space-y-2">
+      <div className="flex items-center justify-between">
+        <Skeleton className="h-3 w-40" />
+        <Skeleton className="h-5 w-44 rounded-md" />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        {[0, 1, 2].map(i => (
+          <div key={i} className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+            <div className="flex items-center justify-between">
+              <Skeleton className="h-3 w-16" />
+              <Skeleton className="h-2.5 w-10" />
+            </div>
+            <Skeleton className={`${tall ? 'h-16' : 'h-6'} w-full rounded-md`} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+  const card = (
+    <div className={`${subTabs ? 'lg:col-span-3' : ''} bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6`}>
+      <div className="border-b border-slate-100 pb-4 space-y-2">
+        <Skeleton className="h-5 w-64 max-w-full" />
+        <Skeleton className="h-3 w-96 max-w-full" />
+      </div>
+      {field(0)}
+      {field(1)}
+      {field(2, true)}
+      <div className="flex justify-end pt-2"><Skeleton className="h-10 w-40 rounded-xl" /></div>
+    </div>
+  );
+  return (
+    <SkeletonRegion name="cms-editor" className={subTabs ? 'grid grid-cols-1 lg:grid-cols-4 gap-6' : ''}>
+      {subTabs > 0 && (
+        <div className="lg:col-span-1 space-y-1.5" aria-hidden="true">
+          <div className="px-3 pb-2"><Skeleton className="h-2.5 w-28" /></div>
+          {Array.from({ length: subTabs }).map((_, i) => (
+            <Skeleton key={i} className="h-10 w-full rounded-xl" />
+          ))}
+        </div>
+      )}
+      {card}
+    </SkeletonRegion>
+  );
+};
 import { validateWebsiteContent, ValidationError } from '../utils/contentValidator';
 
 type MainTab = 'home' | 'about' | 'services' | 'offers' | 'contact' | 'general' | 'products';
@@ -383,19 +436,6 @@ export const AdminWebsiteContent: React.FC = () => {
     );
   }
 
-  if (loading || !content) {
-    return (
-      <AdminLayout>
-        <div className="flex items-center justify-center min-h-[60vh]">
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-10 h-10 border-4 border-[#711612] border-t-transparent rounded-full animate-spin" />
-            <p className="text-sm font-semibold text-slate-500">Loading website dynamic content...</p>
-          </div>
-        </div>
-      </AdminLayout>
-    );
-  }
-
   const MAIN_TABS = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'about', label: 'About', icon: Layers },
@@ -470,7 +510,19 @@ export const AdminWebsiteContent: React.FC = () => {
                 {resetting ? 'Resetting...' : 'Reset all to factory defaults'}
               </button>
             </div>
-            {historyLoading && <p className="text-xs text-slate-500">Loading versions...</p>}
+            {historyLoading && history.length === 0 && (
+              <SkeletonRegion name="cms-history" className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} aria-hidden="true" className="flex items-center justify-between gap-3 px-3 py-2.5">
+                    <div className="min-w-0 space-y-1.5">
+                      <Skeleton className="h-3.5 w-36" />
+                      <Skeleton className="h-3 w-48 max-w-full" />
+                    </div>
+                    <Skeleton className="h-7 w-16 rounded-lg flex-shrink-0" />
+                  </div>
+                ))}
+              </SkeletonRegion>
+            )}
             {historyError && <p className="text-xs text-rose-600 font-semibold">{historyError}</p>}
             {!historyLoading && !historyError && history.length === 0 && (
               <p className="text-xs text-slate-500">No earlier versions yet. One is kept automatically each time you save.</p>
@@ -502,6 +554,8 @@ export const AdminWebsiteContent: React.FC = () => {
         )}
 
         {/* Active Page Editor Content - Each page has its own Save button at the bottom */}
+        {/* While the saved content loads: the tab's editor as a skeleton (tabs and history stay usable) */}
+        {(loading || !content) ? <CmsEditorSkeleton tab={mainTab} /> : <>
         {mainTab === 'home' && (
           <HomeCMS
             data={content.home}
@@ -583,6 +637,7 @@ export const AdminWebsiteContent: React.FC = () => {
             hasUnsavedChanges={hasUnsavedChanges}
           />
         )}
+        </>}
 
         {/* Success Toast */}
         {showToast && (

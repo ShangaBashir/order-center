@@ -10,6 +10,7 @@ import { formatDisplayDate, formatDateTime } from '../utils/formatters';
 
 import { ConfirmModal } from './ConfirmModal';
 import { safeUrl } from '../utils/safeUrl';
+import { Skeleton, SkeletonRegion } from './skeleton';
 
 interface OrderDetailsModalProps {
   order: AdminOrder | null;
@@ -221,6 +222,12 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
 
             <div className="space-y-3">
               <div className="flex items-start gap-4">
+                {/* The list copy leaves out uploaded photos: a photo-sized skeleton until the full order arrives */}
+                {!order.productImage && order.productImageOmitted && (
+                  <SkeletonRegion name="details-photo" className="w-20 h-20 flex-shrink-0">
+                    <Skeleton className="w-20 h-20 rounded-xl" />
+                  </SkeletonRegion>
+                )}
                 {order.productImage && (
                   <div className="w-20 h-20 rounded-xl overflow-hidden border border-slate-200 bg-white flex-shrink-0 shadow-xs">
                     <img

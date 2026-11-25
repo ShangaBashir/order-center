@@ -5,6 +5,7 @@ import { useSettings } from '../context/SettingsContext';
 import { useFeatureFlags, FEATURE_FLAGS } from '../context/FeatureFlagsContext';
 import { settingsApi, AdminSiteSettings } from '../api';
 import axios from 'axios';
+import { Skeleton, SkeletonRegion } from '../components/skeleton';
 
 // The rate this browser used before the rate was stored on the server (read only, never written)
 const OLD_LOCAL_RATE_KEY = 'ordercenter_setting_iqd_rate';
@@ -120,6 +121,9 @@ export const AdminSettings: React.FC = () => {
     }
   };
 
+  // Until the server's settings arrive: skeletons for the rate, the preview and each switch
+  const settingsLoading = !serverSettings && !settingsLoadError;
+
   const sampleUsd = 100;
   const sampleIqd = Math.round(sampleUsd * (Number(rateInput) || 1500));
 
@@ -164,7 +168,11 @@ export const AdminSettings: React.FC = () => {
                 <label className="block font-bold text-slate-700 mb-1">
                   Exchange Rate (1 USD = ? IQD) *
                 </label>
-                <div className="relative">
+                {settingsLoading ? (
+                  <SkeletonRegion name="settings-rate">
+                    <Skeleton className="h-[46px] w-full rounded-md" />
+                  </SkeletonRegion>
+                ) : <div className="relative">
                   <input
                     type="number"
                     step="1"
@@ -176,7 +184,7 @@ export const AdminSettings: React.FC = () => {
                     className="w-full text-base font-bold text-slate-900 border-slate-300 rounded-md py-2.5 px-3 border shadow-sm focus:border-[#711612] focus:ring-[#711612]"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 font-bold text-xs text-slate-400">IQD</span>
-                </div>
+                </div>}
                 <p className="text-[11px] text-slate-400 mt-1">
                   Saved on the server: every device and page uses this rate. New and edited orders also keep the rate used.
                 </p>
@@ -202,10 +210,19 @@ export const AdminSettings: React.FC = () => {
                   <Calculator className="w-3.5 h-3.5 text-[#711612]" />
                   <span>Live Conversion Preview</span>
                 </div>
-                <div className="text-sm font-bold text-slate-800">
-                  ${sampleUsd}.00 USD = <span className="text-[#711612] text-base">{sampleIqd.toLocaleString()} IQD</span>
-                </div>
-                <div className="text-[10px] text-slate-400">Rate: 1 USD = {rateInput} IQD</div>
+                {settingsLoading ? (
+                  <>
+                    <Skeleton className="h-6 w-56 max-w-full" />
+                    <Skeleton className="h-3 w-36" />
+                  </>
+                ) : (
+                  <>
+                    <div className="text-sm font-bold text-slate-800">
+                      ${sampleUsd}.00 USD = <span className="text-[#711612] text-base">{sampleIqd.toLocaleString()} IQD</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400">Rate: 1 USD = {rateInput} IQD</div>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -214,7 +231,7 @@ export const AdminSettings: React.FC = () => {
           <div className="pt-4 border-t border-slate-200 flex justify-end">
             <button
               type="submit"
-              disabled={savingRate}
+              disabled={savingRate || settingsLoading}
               data-testid="save-rate"
               className="px-6 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold uppercase tracking-wider rounded-md shadow flex items-center gap-2 border border-[#D4AF37]/30 transition disabled:opacity-60"
             >
@@ -249,7 +266,11 @@ export const AdminSettings: React.FC = () => {
                     <div className="text-[11px] text-slate-500 mt-0.5" dir="rtl" lang="ar">{f.label.ar}: {f.hides.ar}</div>
                     <div className="text-[10px] text-slate-400 font-mono mt-0.5">{f.name}</div>
                   </div>
-                  <button
+                  {settingsLoading ? (
+                    <span data-skeleton="settings-switch" aria-busy="true" className="-my-2 h-10 w-14 flex-shrink-0 inline-flex items-center justify-center">
+                      <Skeleton className="h-6 w-11 rounded-full" />
+                    </span>
+                  ) : <button
                     type="button"
                     role="switch"
                     aria-checked={on}
@@ -263,7 +284,7 @@ export const AdminSettings: React.FC = () => {
                     <span className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${on ? 'bg-emerald-600' : 'bg-slate-300'}`}>
                       <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${on ? 'translate-x-5' : 'translate-x-0.5'}`} />
                     </span>
-                  </button>
+                  </button>}
                 </li>
               );
             })}

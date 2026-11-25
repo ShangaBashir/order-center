@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Truck, ShieldCheck, Sparkles, ArrowRight, CheckCircle2, Clock, Calculator, Zap } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { websiteContentApi } from '../api';
+import { Skeleton, SkeletonRegion, SkeletonText } from '../components/skeleton';
 import { WebsiteContent, MultilingualText, ServiceCardItem } from '../types';
 import { renderIcon } from './website-cms/CMSComponents';
 
@@ -104,17 +105,25 @@ export const ServicesPage: React.FC = () => {
             <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-white/10 border border-white/20 mb-6 backdrop-blur-md shadow-lg">
               <span className="w-2.5 h-2.5 rounded-full bg-[#D4AF37] animate-pulse" />
               <span className="text-white text-xs font-bold tracking-widest uppercase">
-                {srv ? txt(srv.hero.badge, 'Global Freight & Shopping Services') : 'Global Freight & Shopping Services'}
+                {srv ? txt(srv.hero.badge, 'Global Freight & Shopping Services') : <Skeleton tone="dark" className="h-3 w-48" />}
               </span>
             </div>
 
-            <h1 className="font-display font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.12] mb-6">
-              {srv ? txt(srv.hero.title, t('services.title')) : t('services.title')}
-            </h1>
-
-            <p className="text-base sm:text-lg text-white/85 font-normal leading-relaxed mb-8 max-w-2xl">
-              {srv ? txt(srv.hero.description, t('services.subtitle')) : t('services.subtitle')}
-            </p>
+            {srv ? (
+              <>
+                <h1 className="font-display font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.12] mb-6">
+                  {txt(srv.hero.title, t('services.title'))}
+                </h1>
+                <p className="text-base sm:text-lg text-white/85 font-normal leading-relaxed mb-8 max-w-2xl">
+                  {txt(srv.hero.description, t('services.subtitle'))}
+                </p>
+              </>
+            ) : (
+              <SkeletonRegion name="services-hero" className="mb-8">
+                <Skeleton tone="dark" className="h-9 sm:h-12 lg:h-[60px] w-full max-w-lg mb-6" />
+                <SkeletonText tone="dark" lines={2} lineClassName="h-4 sm:h-5" className="max-w-2xl" />
+              </SkeletonRegion>
+            )}
 
             {/* Quick Stats Highlights */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-4 border-t border-white/15 max-w-xl">
@@ -156,14 +165,24 @@ export const ServicesPage: React.FC = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <FadeSection className="text-center max-w-2xl mx-auto mb-12">
             <span className="text-xs font-bold uppercase tracking-widest text-[#711612] bg-[#711612]/10 px-3.5 py-1.5 rounded-full inline-block mb-3">
-              {srv ? txt(srv.servicesList.label, 'What We Offer') : 'What We Offer'}
+              {srv ? txt(srv.servicesList.label, 'What We Offer') : <Skeleton className="h-3 w-24" />}
             </span>
-            <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-4">
-              {srv ? txt(srv.servicesList.title, 'Complete Shopping & Shipping Solutions') : 'Complete Shopping & Shipping Solutions'}
-            </h2>
-            <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
-              {srv ? txt(srv.servicesList.subtitle, 'Everything you need to buy and receive goods overseas delivered right to your hands in Iraq.') : 'Everything you need to buy and receive goods overseas delivered right to your hands in Iraq.'}
-            </p>
+            {srv ? (
+              <>
+                <h2 className="font-display text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight mb-4">
+                  {txt(srv.servicesList.title, 'Complete Shopping & Shipping Solutions')}
+                </h2>
+                <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
+                  {txt(srv.servicesList.subtitle, 'Everything you need to buy and receive goods overseas delivered right to your hands in Iraq.')}
+                </p>
+              </>
+            ) : (
+              <div aria-hidden="true" className="flex flex-col items-center">
+                <Skeleton className="h-9 sm:h-10 w-80 max-w-full mb-4" />
+                <Skeleton className="h-4 w-full max-w-md" />
+                <Skeleton className="h-4 w-2/3 max-w-xs mt-2" />
+              </div>
+            )}
           </FadeSection>
 
           {/* Service Category Filter Chips */}
@@ -190,8 +209,27 @@ export const ServicesPage: React.FC = () => {
             ))}
           </div>
 
-          {/* Services Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
+          {/* Services Grid (skeleton cards until the content arrives) */}
+          {!srv && (
+            <SkeletonRegion name="services-cards" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} aria-hidden="true" className="h-full p-7 rounded-2xl border border-slate-200/80 bg-white">
+                  <Skeleton className="w-14 h-14 rounded-2xl mb-5" />
+                  <Skeleton className="h-6 w-3/4 mb-3" />
+                  <SkeletonText lines={3} lineClassName="h-3.5" className="mb-6" />
+                  <div className="pt-5 border-t border-slate-100 space-y-4">
+                    <div className="flex gap-1.5">
+                      <Skeleton className="h-5 w-16 rounded-lg" />
+                      <Skeleton className="h-5 w-20 rounded-lg" />
+                      <Skeleton className="h-5 w-14 rounded-lg" />
+                    </div>
+                    <div className="pt-2 min-h-[40px] flex items-center"><Skeleton className="h-3.5 w-28" /></div>
+                  </div>
+                </div>
+              ))}
+            </SkeletonRegion>
+          )}
+          <div className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7 ${srv ? '' : 'hidden'}`}>
             {filteredServices.map((item, i) => (
               <FadeSection key={item.id} delay={i * 60}>
                 <div
