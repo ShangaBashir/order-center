@@ -126,6 +126,11 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
     }
   };
 
+  // The directory customer this order belongs to (the order keeps its own copy of the phone)
+  const selectedCust = selectedCustomerId
+    ? customers.find(c => (c.customerId || '').trim().toUpperCase() === selectedCustomerId)
+    : undefined;
+
   const qty = Number(formData.quantity) || 0;
   const rawProdPrice = Number(formData.productPrice) || 0;
   const rawShipFee = Number(formData.shippingFee) || 0;
@@ -153,6 +158,13 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
     }
     if (!formData.phone.trim()) {
       setError('Please enter Phone Number.');
+      setSaving(false);
+      return;
+    }
+    // A changed phone must be a full number (older orders with a short number can still be saved unchanged)
+    const phoneDigits = formData.phone.replace(/\D/g, '');
+    if (phoneDigits !== (order.phone || '').replace(/\D/g, '') && (phoneDigits.length < 10 || phoneDigits.length > 15)) {
+      setError('Phone number must be a full phone number (at least 10-11 digits, e.g. 0770 156 6233).');
       setSaving(false);
       return;
     }
@@ -336,11 +348,10 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
                 <input
                   type="text"
                   required
-                  disabled={!!selectedCustomerId}
                   value={formData.customerName}
                   onChange={e => setFormData({ ...formData, customerName: e.target.value })}
                   className={`w-full text-sm border rounded-md py-2 px-3 focus:border-[#711612] shadow-sm ${
-                    selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
+                    'bg-white border-slate-300'
                   }`}
                 />
               </div>
@@ -350,24 +361,35 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
                 <input
                   type="text"
                   required
-                  disabled={!!selectedCustomerId}
                   value={formData.phone}
                   onChange={e => setFormData({ ...formData, phone: formatPhoneNumber(e.target.value) })}
-                  className={`w-full text-sm border rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono ${
-                    selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
-                  }`}
+                  className="w-full text-sm border rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono bg-white border-slate-300"
                 />
+                {selectedCust && selectedCust.phone &&
+                  selectedCust.phone.replace(/\D/g, '') !== formData.phone.replace(/\D/g, '') && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">
+                    <span>
+                      Customer's current phone: <span className="font-mono font-bold">{formatPhoneNumber(selectedCust.phone)}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFormData(prev => ({ ...prev, phone: formatPhoneNumber(selectedCust.phone) }))}
+                      className="ml-auto px-2 py-0.5 rounded bg-[#711612] text-white font-bold hover:bg-[#94201C]"
+                    >
+                      Use this number
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
                 <input
                   type="email"
-                  disabled={!!selectedCustomerId}
                   value={formData.email}
                   onChange={e => setFormData({ ...formData, email: e.target.value })}
                   className={`w-full text-sm border rounded-md py-2 px-3 focus:border-[#711612] shadow-sm ${
-                    selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
+                    'bg-white border-slate-300'
                   }`}
                 />
               </div>
@@ -377,11 +399,10 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
                 <input
                   type="text"
                   required
-                  disabled={!!selectedCustomerId}
                   value={formData.address}
                   onChange={e => setFormData({ ...formData, address: e.target.value })}
                   className={`w-full text-sm border rounded-md py-2 px-3 focus:border-[#711612] shadow-sm ${
-                    selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
+                    'bg-white border-slate-300'
                   }`}
                 />
               </div>

@@ -4,6 +4,14 @@ import { AdminOrder, PublicTrackingData, AdminUser, OrderStatus, Customer } from
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
+// The customer record a signed-in customer is linked to, as returned by /auth/me and /auth/profile
+export interface LinkedCustomer {
+  customerId: string;
+  name: string;
+  phone: string;
+  address: string;
+}
+
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 3000,
@@ -239,13 +247,23 @@ export const orderApi = {
     }
   },
 
-  // Get Current User Profile
-  async getMe(): Promise<{ user: AdminUser }> {
+  // Get Current User Profile (fresh from the server, plus the linked customer record if any)
+  async getMe(): Promise<{ user: AdminUser; customer?: LinkedCustomer | null }> {
     try {
       const res = await api.get('/auth/me');
       return res.data;
     } catch (err: any) {
       throw new Error(err.response?.data?.message || 'Failed to fetch user profile');
+    }
+  },
+
+  // The signed-in user changes their own name and/or phone number
+  async updateProfile(data: { name?: string; phone?: string }): Promise<{ message: string; token: string; user: AdminUser; customer?: LinkedCustomer | null }> {
+    try {
+      const res = await api.put('/auth/profile', data, { timeout: 10000 });
+      return res.data;
+    } catch (err: any) {
+      throw new Error(err.response?.data?.message || 'Could not save your details. Please check your connection and try again.');
     }
   },
 
@@ -752,7 +770,7 @@ export const customerApi = {
     }
   },
 
-  async updateCustomer(id: string, custData: Partial<Customer>): Promise<{ message: string; customer: Customer }> {
+  async updateCustomer(id: string, custData: Partial<Customer>): Promise<{ message: string; customer: Customer; ordersWithOtherPhone?: number }> {
     if (custData.phone !== undefined) {
       const cleanPhone = custData.phone.replace(/\D/g, '');
       if (cleanPhone.length < 10) {

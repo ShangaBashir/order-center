@@ -114,6 +114,12 @@ export const CustomerAuthPage: React.FC = () => {
           setLoading(false);
           return;
         }
+        const phoneDigits = phone.replace(/\D/g, '');
+        if (/[^\d\s+\-().]/.test(phone.trim()) || phoneDigits.length < 10 || phoneDigits.length > 15) {
+          setError('Phone number must be a full phone number (at least 10-11 digits, e.g. 0770 156 6233).');
+          setLoading(false);
+          return;
+        }
 
         if (password.length < 6) {
           setError('Password must be at least 6 characters long.');
