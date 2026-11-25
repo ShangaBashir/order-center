@@ -28,8 +28,8 @@ export const PALETTES: Record<
   }
 > = {
   warm: {
-    bg: '#f2efe9',
-    land: '#faf8f4',
+    bg: '#f1f0ec',
+    land: '#f7f6f3',
     landEdge: '#dcd6cb',
     grass: '#b9d39c',
     grassDark: '#9cc07f',
@@ -37,8 +37,8 @@ export const PALETTES: Record<
     waterDeep: '#5e9fca',
     road: '#5d6066',
     sky: '#f3f6fb',
-    groundLight: '#d8cdb8',
-    sun: '#fff0d8',
+    groundLight: '#e4e0d8',
+    sun: '#fff6ea',
   },
   soft: {
     bg: '#eef2f6',

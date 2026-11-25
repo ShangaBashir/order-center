@@ -313,6 +313,16 @@ function Invalidate({ deps }: { deps: unknown[] }) {
     invalidate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
+  // reduced motion renders on demand: a scroll (progressRef) or resize needs a fresh frame
+  useEffect(() => {
+    const on = () => invalidate();
+    window.addEventListener('scroll', on, { passive: true });
+    window.addEventListener('resize', on);
+    return () => {
+      window.removeEventListener('scroll', on);
+      window.removeEventListener('resize', on);
+    };
+  }, [invalidate]);
   return null;
 }
 
@@ -384,7 +394,7 @@ export default function LogisticsWorld3D({
         onCreated={({ gl }) => {
           // Neutral keeps whites white (Emons look) while still rolling off highlights
           gl.toneMapping = THREE.NeutralToneMapping;
-          gl.toneMappingExposure = 1.0;
+          gl.toneMappingExposure = 0.92;
           gl.setClearColor(pal.bg);
         }}
       >

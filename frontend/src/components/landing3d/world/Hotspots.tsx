@@ -108,7 +108,7 @@ function Card({ card, active, occluders }: { card: WorldCard; active: boolean; o
           <div className="lw-dot sm" />
         </div>
       </Html>
-      <Html position={top} occlude={occluders} zIndexRange={[16, 0]} style={{ pointerEvents: 'none' }}>
+      <Html position={top} occlude={occluders} zIndexRange={[30, 0]} style={{ pointerEvents: 'none' }}>
         <div
           className="lw-wrap"
           style={{

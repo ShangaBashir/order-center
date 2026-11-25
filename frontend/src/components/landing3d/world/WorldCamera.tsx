@@ -17,9 +17,10 @@ type Shot = { target: THREE.Vector3; yaw: number; pitch: number; dist: number };
 
 function shotOf(z: ZoneId | 'overview', portrait: boolean): Shot {
   const s = z === 'overview' ? OVERVIEW : CAMERA_SHOTS[z];
+  const yp = 'yawPortrait' in s && typeof s.yawPortrait === 'number' ? s.yawPortrait : s.yaw;
   return {
     target: new THREE.Vector3(...s.target),
-    yaw: s.yaw,
+    yaw: portrait ? yp : s.yaw,
     pitch: s.pitch,
     dist: portrait ? s.distPortrait : s.dist,
   };

@@ -198,13 +198,15 @@ export const TRUCK_ROUTES: { pts: V2[]; speed: number; offset: number }[] = [
 ];
 
 /** Camera framing per zone: where the camera looks, and from which direction/distance. */
-export const CAMERA_SHOTS: Record<ZoneId, { target: V3; yaw: number; pitch: number; dist: number; distPortrait: number }> = {
+export const CAMERA_SHOTS: Record<ZoneId, { target: V3; yaw: number; pitch: number; dist: number; distPortrait: number; yawPortrait?: number }> = {
   air: {
     target: [122, 0, -66],
     yaw: 0.55,
     pitch: 0.62,
     dist: 330,
     distPortrait: 520,
+    // phones: look along the runway so the long airport fits the tall screen
+    yawPortrait: 1.0,
   },
   customs: {
     target: [8, 0, -12],
@@ -225,11 +227,12 @@ export const CAMERA_SHOTS: Record<ZoneId, { target: V3; yaw: number; pitch: numb
     yaw: 0.5,
     pitch: 0.6,
     dist: 290,
-    distPortrait: 470,
+    distPortrait: 440,
+    yawPortrait: 0.15,
   },
   delivery: {
-    target: [-66, 0, -92],
-    yaw: 0.72,
+    target: [-70, 0, -96],
+    yaw: -0.3,
     pitch: 0.62,
     dist: 200,
     distPortrait: 340,
