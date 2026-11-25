@@ -307,7 +307,7 @@ export function airCamera(S: JourneyState, o: CamOut, portrait: boolean) {
     // taxi + takeoff: chase from behind and to the side, low, then let the jet climb away
     const k = smooth(p, 0.12, 0.16);
     const climb = smooth(p, LIFT_P - 0.005, 0.3);
-    chase(S, lerp(26, 13, smooth(p, 0.16, 0.22)) * zoom, lerp(6, 3.2, smooth(p, 0.16, 0.2)) - climb * 4, lerp(58, 42, smooth(p, 0.16, 0.235)) * zoom, 60, _cam, _tgt);
+    chase(S, -lerp(26, 13, smooth(p, 0.16, 0.22)) * zoom, lerp(6, 3.2, smooth(p, 0.16, 0.2)) - climb * 4, lerp(58, 42, smooth(p, 0.16, 0.235)) * zoom, 60, _cam, _tgt);
     // the camera lags the climb so the plane lifts in the frame
     _cam.y = Math.max(2.2, S.planePos.y * (1 - 0.35 * climb) + lerp(6, 3, k) - climb * 6);
     _tgt.y = S.planePos.y + 2 + climb * 4;
@@ -322,7 +322,7 @@ export function airCamera(S: JourneyState, o: CamOut, portrait: boolean) {
     o.target.copy(_tgt);
     o.fov = lerp(48, 56, S.speed) - climb * 4;
     o.shake = S.speed * (1 - climb * 0.7) * 0.9;
-    o.roll = -0.025 * S.m * S.speed;
+    o.roll = 0.025 * S.m * S.speed;
     // inside the clouds a bit of turbulence
     const inCloud = smooth(S.planePos.y, CLOUD_BASE - 40, CLOUD_BASE + 20) * (1 - smooth(S.planePos.y, CLOUD_TOP, CLOUD_TOP + 60));
     o.shake += inCloud * 0.8;
@@ -330,7 +330,7 @@ export function airCamera(S: JourneyState, o: CamOut, portrait: boolean) {
   }
   // climb through the deck, then a slow cinematic fly-by orbit
   const k0 = smooth(p, 0.33, 0.37);
-  chase(S, 10 * zoom, -1, 46 * zoom, 50, _cam, _tgt);
+  chase(S, -10 * zoom, -1, 46 * zoom, 50, _cam, _tgt);
   const ok = smooth(p, 0.37, 0.53);
   const theta = lerp(0.15, 3.6, ok);
   const elev = lerp(0.06, 0.22, Math.sin(ok * Math.PI)) - smooth(p, 0.47, 0.53) * 0.1;

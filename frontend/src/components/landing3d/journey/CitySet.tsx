@@ -102,10 +102,10 @@ function cityLightList(quality: 'high' | 'low'): LightPoint[] {
   return L;
 }
 
-function NightSky() {
+export function NightSky({ moon = MOON }: { moon?: THREE.Vector3 }) {
   const mat = useMemo(
-    () => new THREE.ShaderMaterial({ vertexShader: skyVert, fragmentShader: skyFrag, uniforms: { uMoon: { value: MOON.clone() } }, side: THREE.BackSide, depthWrite: false, fog: false }),
-    [],
+    () => new THREE.ShaderMaterial({ vertexShader: skyVert, fragmentShader: skyFrag, uniforms: { uMoon: { value: moon.clone().normalize() } }, side: THREE.BackSide, depthWrite: false, fog: false }),
+    [moon],
   );
   return (
     <mesh material={mat} renderOrder={-10} frustumCulled={false}>

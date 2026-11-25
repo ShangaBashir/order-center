@@ -45,6 +45,24 @@ export type FlightSceneProps = {
   fadeRef: MutableRefObject<HTMLDivElement | null>;
 };
 
+/**
+ * The page shows six equal caption stages (floor(progress * 6)); the flight script
+ * has its own stage lengths. Map one onto the other so the 3D stage always matches
+ * the caption on screen.
+ */
+const PAGE_STOPS = [0, 1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1];
+const FLIGHT_STOPS = [0, 0.12, 0.3, 0.55, 0.75, 0.92, 1];
+export function pageToFlight(q: number) {
+  const x = THREE.MathUtils.clamp(q, 0, 1);
+  for (let i = 1; i < PAGE_STOPS.length; i++) {
+    if (x <= PAGE_STOPS[i]) {
+      const t = (x - PAGE_STOPS[i - 1]) / (PAGE_STOPS[i] - PAGE_STOPS[i - 1]);
+      return FLIGHT_STOPS[i - 1] + t * (FLIGHT_STOPS[i] - FLIGHT_STOPS[i - 1]);
+    }
+  }
+  return 1;
+}
+
 type Fade = { at: number; w: number; color: string };
 const FADES: Fade[] = [
   { at: 0.55, w: 0.011, color: '#02040a' },
@@ -80,7 +98,7 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
     let raf = 0;
     let last = -1;
     const tick = () => {
-      const target = props.progressRef?.current ?? props.progress ?? 0;
+      const target = pageToFlight(props.progressRef?.current ?? props.progress ?? 0);
       const k = stageOf(target);
       if (k !== last) {
         last = k;
@@ -94,7 +112,7 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
 
   useFrame((_st, dtRaw) => {
     const dt = Math.min(dtRaw, 1 / 20);
-    let target = THREE.MathUtils.clamp(props.progressRef?.current ?? props.progress ?? 0, 0, 1);
+    let target = pageToFlight(THREE.MathUtils.clamp(props.progressRef?.current ?? props.progress ?? 0, 0, 1));
     if (S.reduced) target = KEY_FRAMES[stageOf(target)];
     if (first.current || S.reduced) S.p = target;
     else S.p += (target - S.p) * (1 - Math.exp(-dt * 3.2));
@@ -114,13 +132,21 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
     if (S.set === 'air') airCamera(S, o, portrait);
     else if (S.set === 'globe') globeCamera(S, o, portrait);
     else if (S.set === 'city') cityCamera(S, o, portrait);
-    else doorCamera(S, o, portrait);
+    else doorCamera(S, o, portrait, size.width / size.height);
+    if (import.meta.env.DEV) {
+      const ov = (window as unknown as { __camOverride?: { pos: number[]; target: number[]; fov?: number } }).__camOverride;
+      if (ov) {
+        o.pos.fromArray(ov.pos);
+        o.target.fromArray(ov.target);
+        if (ov.fov) o.fov = ov.fov;
+      }
+    }
     // keep the jet in frame on narrow screens (and on the night approach)
     if (S.planeVisible && !(S.set === 'air' && S.p < 0.12)) {
-      const k = portrait ? 0.85 : S.set === 'city' ? 0.3 : 0;
+      const k = portrait ? 0.85 : S.set === 'city' ? 0.3 : S.p < 0.33 ? 0.3 : 0;
       if (k > 0) o.target.lerp(S.planePos, k);
     }
-    if (portrait) o.fov += S.set === 'globe' ? 0 : 10;
+    if (portrait) o.fov += S.set === 'globe' || S.set === 'door' ? 0 : 10;
 
     // handheld shake (never with reduced motion)
     const sh = S.reduced ? 0 : o.shake;
@@ -135,12 +161,17 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
     cam.rotateZ(o.roll + (sh > 0 ? Math.sin(t * 13.7) * 0.002 * sh : 0));
     // landscape: push the subject out of the caption column (left in LTR, right in RTL)
     // with a lens shift, never by mirroring the scene
-    const shift = portrait ? 0 : S.set === 'air' && S.p < 0.12 ? 0.2 : S.set === 'door' ? 0 : 0.1;
+    // the page caption takes the start-side 46%: keep the subject on the other side
+    const shift = portrait ? 0 : S.set === 'air' ? (S.p >= 0.12 && S.p < 0.33 ? 0.06 : 0.2) : S.set === 'door' ? 0.25 : S.set === 'city' ? 0.15 : 0.1;
+    // phones: the door scene sits in the lower part, under the caption
+    const shiftY = S.set === 'door' ? (portrait ? 0.12 : 0.05) : 0;
     const offX = Math.round(-shift * size.width * S.m);
+    const offY = Math.round(-shiftY * size.height);
     const vo = cam.view;
-    const needView = offX !== 0 && (!vo || !vo.enabled || vo.offsetX !== offX || vo.fullWidth !== size.width || vo.fullHeight !== size.height);
-    if (needView) cam.setViewOffset(size.width, size.height, offX, 0, size.width, size.height);
-    else if (offX === 0 && vo && vo.enabled) cam.clearViewOffset();
+    const want = offX !== 0 || offY !== 0;
+    const needView = want && (!vo || !vo.enabled || vo.offsetX !== offX || vo.offsetY !== offY || vo.fullWidth !== size.width || vo.fullHeight !== size.height);
+    if (needView) cam.setViewOffset(size.width, size.height, offX, offY, size.width, size.height);
+    else if (!want && vo && vo.enabled) cam.clearViewOffset();
     if (Math.abs(cam.fov - o.fov) > 0.01 || needView) {
       cam.fov = o.fov;
       cam.updateProjectionMatrix();
@@ -202,8 +233,8 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
         H.intensity = 0.35;
       }
       fog.color.set('#0a1024');
-      fog.near = 35;
-      fog.far = 140;
+      fog.near = 50;
+      fog.far = 230;
       scene.environmentIntensity = 0.15;
       gl.toneMappingExposure = 1.1;
     }
@@ -229,7 +260,7 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
           }
         }
       }
-      const end = smooth(S.p, 0.975, 1);
+      const end = smooth(S.p, 0.988, 1);
       if (end > a) {
         a = end;
         color = NAVY;
