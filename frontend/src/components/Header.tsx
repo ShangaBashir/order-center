@@ -11,7 +11,7 @@ import { Language, PublicTrackingData } from '../types';
 import { LogoutModal } from './LogoutModal';
 import { orderApi } from '../api';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
-import { StatusTimeline } from './StatusTimeline';
+import { OrderProgressStepper } from './OrderProgressStepper';
 
 // ─── Language Config ────────────────────────────────────────────────────────
 const LANGUAGES: { code: Language; name: string; nativeName: string; flag: string }[] = [
@@ -605,10 +605,11 @@ const Header: React.FC = () => {
                       <Clock className="w-4 h-4 text-brand" />
                       Order Timeline
                     </h3>
-                    <StatusTimeline
-                      currentStatus={trackingData.status}
+                    <OrderProgressStepper
+                      status={trackingData.status}
                       statusHistory={trackingData.statusHistory}
-                      showNotes={false}
+                      estimatedDelivery={trackingData.estimatedDelivery}
+                      variant="full"
                     />
                   </div>
 

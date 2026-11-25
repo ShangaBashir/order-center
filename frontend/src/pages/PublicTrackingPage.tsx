@@ -5,16 +5,14 @@ import {
 } from 'lucide-react';
 import { orderApi } from '../api';
 import { PublicTrackingData } from '../types';
-import { StatusTimeline } from '../components/StatusTimeline';
-import { useSettings } from '../context/SettingsContext';
+import { OrderProgressStepper } from '../components/OrderProgressStepper';
 import { useRealtimeTracking } from '../utils/realtime';
-import { formatDisplayDate, formatDateTime } from '../utils/formatters';
+import { formatDisplayDate, formatDateTime, formatOrderPrice } from '../utils/formatters';
 import { useAuth } from '../context/AuthContext';
 
 export const PublicTrackingPage: React.FC = () => {
   const navigate = useNavigate();
   const { user, isAuthenticated } = useAuth();
-  const { formatPriceWithIqd } = useSettings();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialId = searchParams.get('id') || searchParams.get('q') || '';
 
@@ -224,7 +222,7 @@ export const PublicTrackingPage: React.FC = () => {
                     )}
                     <span>Quantity: {trackingData.quantity}</span>
                     <span>•</span>
-                    <span className="font-bold text-[#D4AF37]">Total: {formatPriceWithIqd(trackingData.totalPrice).combinedStr}</span>
+                    <span className="font-bold text-[#D4AF37]">Total: <bdi dir="ltr">{formatOrderPrice(trackingData.totalPrice, trackingData.currency)}</bdi></span>
                     {trackingData.shippingMethod && (
                       <>
                         <span>•</span>
@@ -282,10 +280,11 @@ export const PublicTrackingPage: React.FC = () => {
                   Shipment Progress Timeline
                 </h3>
 
-                <StatusTimeline
-                  currentStatus={trackingData.status}
+                <OrderProgressStepper
+                  status={trackingData.status}
                   statusHistory={trackingData.statusHistory}
-                  showNotes={false}
+                  estimatedDelivery={trackingData.estimatedDelivery}
+                  variant="full"
                 />
               </div>
 

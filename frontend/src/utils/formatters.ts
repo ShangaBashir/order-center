@@ -7,7 +7,23 @@ export const formatPhoneNumber = (val?: string): string => {
   return `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`;
 };
 
-export const formatDisplayDate = (val?: string): string => {
+/**
+ * Customer-facing price: the order's own amount in the order's own currency,
+ * with NO conversion to another currency (owner: "don't show IQD here").
+ * Admin screens keep their own USD + IQD formatting.
+ */
+export const formatOrderPrice = (amount?: number, currency?: string): string => {
+  const value = Number(amount) || 0;
+  const code = (currency || 'USD').toUpperCase().trim();
+  if (code === 'IQD') {
+    return `${Math.round(value).toLocaleString('en-US')} IQD`;
+  }
+  const fixed = value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (code === 'USD' || code === '$') return `$${fixed}`;
+  return `${fixed} ${code}`;
+};
+
+export const formatDisplayDate =(val?: string): string => {
   if (!val) return 'Pending';
   const trimmed = val.trim();
   const timestamp = Date.parse(trimmed);

@@ -8,16 +8,15 @@ import {
   MessageCircle, Lock
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { useSettings } from '../context/SettingsContext';
 import { orderApi, customerApi } from '../api';
 import { AdminOrder, Customer } from '../types';
-import { formatPhoneNumber, formatDateTime, formatDisplayDate } from '../utils/formatters';
+import { formatPhoneNumber, formatDateTime, formatDisplayDate, formatOrderPrice } from '../utils/formatters';
+import { OrderProgressStepper } from '../components/OrderProgressStepper';
 import { LogoutModal } from '../components/LogoutModal';
 import { useRealtimeOrders } from '../utils/realtime';
 
 export const UserAccountPage: React.FC = () => {
   const { user, isAuthenticated, logout, linkCustomerId, loading } = useAuth();
-  const { formatPriceWithIqd } = useSettings();
   const navigate = useNavigate();
 
   const [orders, setOrders] = useState<AdminOrder[]>([]);
@@ -222,15 +221,6 @@ export const UserAccountPage: React.FC = () => {
   const userInitial = user.name ? user.name.charAt(0).toUpperCase() : 'U';
   const isVerifiedCustomer = Boolean(user.isCustomer && user.customerId);
 
-  const getOrderStep = (st: string): number => {
-    const lower = (st || '').toLowerCase().trim();
-    if (lower === 'purchased') return 1;
-    if (lower === 'received in warehouse' || lower === 'in office') return 2;
-    if (lower === 'dispatched from warehouse' || lower === 'dispatched' || lower === 'in transit') return 3;
-    if (lower === 'arrived') return 4;
-    if (lower === 'done' || lower === 'delivered' || lower === 'completed') return 5;
-    return 1;
-  };
 
   const getCustomerBadgeClass = (status: string) => {
     const lower = (status || '').toLowerCase().trim();
@@ -628,7 +618,6 @@ export const UserAccountPage: React.FC = () => {
               ) : filteredOrders.length > 0 ? (
                 <div className="space-y-3">
                   {filteredOrders.map(order => {
-                    const step = getOrderStep(order.status);
                     return (
                       <div
                         key={order._id || order.orderId}
@@ -676,44 +665,13 @@ export const UserAccountPage: React.FC = () => {
                           </div>
 
                           <span className="font-bold text-slate-900 text-sm sm:text-right">
-                            {formatPriceWithIqd(order.totalPrice || 0).combinedStr}
+                            <bdi dir="ltr">{formatOrderPrice(order.totalPrice, order.currency)}</bdi>
                           </span>
                         </div>
 
-                        {/* Status Progress Bar: 5-Stage Lifecycle */}
+                        {/* Status Progress: shared customer stepper */}
                         <div className="pt-2">
-                          <div className="grid grid-cols-5 text-[9px] sm:text-[10px] text-slate-500 font-medium mb-1.5 gap-1">
-                            <span className={step >= 1 ? 'text-[#711612] font-bold text-left' : 'text-slate-400 text-left'}>
-                              1. Purchased
-                            </span>
-                            <span className={step >= 2 ? 'text-[#711612] font-bold text-center' : 'text-slate-400 text-center'}>
-                              2. In Warehouse
-                            </span>
-                            <span className={step >= 3 ? 'text-[#711612] font-bold text-center' : 'text-slate-400 text-center'}>
-                              3. Dispatched
-                            </span>
-                            <span className={step >= 4 ? 'text-[#711612] font-bold text-center' : 'text-slate-400 text-center'}>
-                              4. Arrived
-                            </span>
-                            <span className={step >= 5 ? 'text-emerald-700 font-bold text-right' : 'text-slate-400 text-right'}>
-                              5. Done
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden flex">
-                            <div
-                              className={`h-full transition-all duration-500 ${
-                                step === 5
-                                  ? 'w-full bg-emerald-500'
-                                  : step === 4
-                                  ? 'w-4/5 bg-indigo-600'
-                                  : step === 3
-                                  ? 'w-3/5 bg-[#711612]'
-                                  : step === 2
-                                  ? 'w-2/5 bg-sky-500'
-                                  : 'w-1/5 bg-amber-500'
-                              }`}
-                            />
-                          </div>
+                          <OrderProgressStepper status={order.status} statusHistory={order.statusHistory} variant="compact" />
                         </div>
 
                         {/* Bottom Actions with Dates */}
@@ -984,9 +942,17 @@ export const UserAccountPage: React.FC = () => {
                 <div className="text-right">
                   <span className="text-[11px] text-slate-400 font-semibold uppercase">Total Price</span>
                   <div className="text-sm font-bold text-[#711612] mt-0.5">
-                    {formatPriceWithIqd(selectedOrderDetails.totalPrice || 0).combinedStr}
+                    <bdi dir="ltr">{formatOrderPrice(selectedOrderDetails.totalPrice, selectedOrderDetails.currency)}</bdi>
                   </div>
                 </div>
+              </div>
+
+              <div className="pb-3 border-b border-slate-100">
+                <OrderProgressStepper
+                  status={selectedOrderDetails.status}
+                  statusHistory={selectedOrderDetails.statusHistory}
+                  variant="compact"
+                />
               </div>
 
               <div>
