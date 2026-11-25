@@ -9,10 +9,13 @@ import { OrderProgressStepper } from '../components/OrderProgressStepper';
 import { useRealtimeTracking } from '../utils/realtime';
 import { formatDisplayDate, formatDateTime, formatOrderPrice } from '../utils/formatters';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import { accessErrorText, isAccountFixable } from '../utils/accessError';
 
 export const PublicTrackingPage: React.FC = () => {
   const navigate = useNavigate();
   const { user, isAuthenticated } = useAuth();
+  const { t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialId = searchParams.get('id') || searchParams.get('q') || '';
 
@@ -22,6 +25,7 @@ export const PublicTrackingPage: React.FC = () => {
   const [trackingData, setTrackingData] = useState<PublicTrackingData | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [errorFixable, setErrorFixable] = useState(false);
 
   const handleGoBack = () => {
     if (window.history.state && window.history.state.idx > 0) {
@@ -35,6 +39,7 @@ export const PublicTrackingPage: React.FC = () => {
     if (!idToSearch.trim()) return;
     setLoading(true);
     setErrorMsg('');
+    setErrorFixable(false);
     setTrackingData(null);
     try {
       const data = await orderApi.trackOrder(idToSearch.trim());
@@ -43,7 +48,8 @@ export const PublicTrackingPage: React.FC = () => {
         setSearchParams({ id: idToSearch.trim() }, { replace: true });
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Order not found. Please verify your Order ID.');
+      setErrorMsg(accessErrorText(err, t, 'Order not found. Please verify your Order ID.'));
+      setErrorFixable(isAccountFixable(err));
     } finally {
       setLoading(false);
     }
@@ -196,7 +202,14 @@ export const PublicTrackingPage: React.FC = () => {
           {errorMsg && (
             <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-3">
               <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
-              <span>{errorMsg}</span>
+              <div className="space-y-1">
+                <span className="block">{errorMsg}</span>
+                {errorFixable && (
+                  <Link to="/account" className="inline-block text-xs font-bold text-[#711612] underline">
+                    {t('access.openAccount')}
+                  </Link>
+                )}
+              </div>
             </div>
           )}
 

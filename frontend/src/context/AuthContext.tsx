@@ -43,7 +43,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (savedToken && savedUser) {
       try {
         setToken(savedToken);
-        setUser(JSON.parse(savedUser));
+        const parsedUser = JSON.parse(savedUser);
+        setUser(parsedUser);
+        // The saved copy can be out of date (e.g. Customer ID connected on another device):
+        // refresh it from the server so the account page shows the right orders.
+        if (!isAdminRoute && parsedUser?.role !== 'admin') {
+          orderApi.getMe().then(res => {
+            const fresh = res?.user;
+            if (!fresh || fresh.email !== parsedUser.email) return;
+            const merged = { ...parsedUser, ...fresh };
+            setUser(merged);
+            localStorage.setItem('ordercenter_user_user', JSON.stringify(merged));
+          }).catch(() => {});
+        }
       } catch (e) {
         if (isAdminRoute) {
           localStorage.removeItem('ordercenter_admin_token');

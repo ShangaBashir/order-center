@@ -5,7 +5,7 @@ import {
   LogOut, ArrowRight, Check, Copy, Sparkles,
   Clock, Truck, AlertCircle, CheckCircle2,
   X, MapPin, Search, ExternalLink,
-  MessageCircle, Lock
+  MessageCircle, Lock, Plus
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { orderApi, customerApi } from '../api';
@@ -14,15 +14,24 @@ import { formatPhoneNumber, formatDateTime, formatDisplayDate, formatOrderPrice 
 import { OrderProgressStepper } from '../components/OrderProgressStepper';
 import { LogoutModal } from '../components/LogoutModal';
 import { useRealtimeOrders } from '../utils/realtime';
+import { useLanguage } from '../context/LanguageContext';
+import { accessErrorText } from '../utils/accessError';
 
 export const UserAccountPage: React.FC = () => {
   const { user, isAuthenticated, logout, linkCustomerId, loading } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
   const [copiedId, setCopiedId] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+
+  // "Add order by Order ID"
+  const [claimId, setClaimId] = useState('');
+  const [claiming, setClaiming] = useState(false);
+  const [claimError, setClaimError] = useState('');
+  const [claimSuccess, setClaimSuccess] = useState('');
 
   // Customer Linking Modal & State
   const [showBecomeCustomerModal, setShowBecomeCustomerModal] = useState(false);
@@ -86,16 +95,9 @@ export const UserAccountPage: React.FC = () => {
 
     try {
       if (!silent) setLoadingOrders(true);
-      const allOrders = await orderApi.getOrders();
-
-      const userCustIdClean = (user.customerId || '').trim().toUpperCase();
-
-      // Strictly match by verified Customer ID - no fuzzy name matching to prevent other customers' orders from appearing
-      const userOrders = allOrders.filter(ord => {
-        const ordCustIdClean = (ord.customerId || '').trim().toUpperCase();
-        return ordCustIdClean && ordCustIdClean === userCustIdClean;
-      });
-
+      // The server applies the ownership rule (orders attached to this Customer ID, plus orders added
+      // with "Add order by Order ID"); the page must not filter them again or added orders disappear.
+      const userOrders = await orderApi.getMyOrders();
       setOrders(userOrders);
     } catch (err) {
       console.error('Failed to load user orders:', err);
@@ -134,6 +136,29 @@ export const UserAccountPage: React.FC = () => {
       navigator.clipboard.writeText(user.customerId);
       setCopiedId(true);
       setTimeout(() => setCopiedId(false), 2000);
+    }
+  };
+
+  const handleClaimOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = claimId.trim();
+    if (claiming) return;
+    if (!id) {
+      setClaimError(t('access.CLAIM_EMPTY'));
+      return;
+    }
+    try {
+      setClaiming(true);
+      setClaimError('');
+      setClaimSuccess('');
+      const res = await orderApi.claimOrder(id);
+      setClaimSuccess(res?.message === 'This order is already in your account.' ? t('claim.already') : t('claim.added'));
+      setClaimId('');
+      await fetchUserOrders(true);
+    } catch (err: any) {
+      setClaimError(accessErrorText(err, t, 'Could not add this order'));
+    } finally {
+      setClaiming(false);
     }
   };
 
@@ -610,6 +635,55 @@ export const UserAccountPage: React.FC = () => {
                   );
                 })}
               </div>
+              {/* Add order by Order ID (for orders not yet attached to this Customer ID) */}
+              <form onSubmit={handleClaimOrder} className="space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200" data-testid="claim-form">
+                <div>
+                  <span className="block text-xs font-bold text-[#711612]">{t('claim.title')}</span>
+                  <span className="block text-[11px] text-slate-500">{t('claim.hint')}</span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <input
+                      type="text"
+                      value={claimId}
+                      onChange={e => {
+                        setClaimId(e.target.value);
+                        if (claimError) setClaimError('');
+                        if (claimSuccess) setClaimSuccess('');
+                      }}
+                      placeholder={t('claim.placeholder')}
+                      aria-label={t('claim.title')}
+                      className="w-full pl-9 pr-4 py-2 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border font-mono transition bg-white"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={claiming || !claimId.trim()}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#711612] to-[#8B1E1A] text-white text-xs font-bold shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
+                  >
+                    {claiming ? (
+                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    <span>{t('claim.button')}</span>
+                  </button>
+                </div>
+                {claimError && (
+                  <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />
+                    <span>{claimError}</span>
+                  </div>
+                )}
+                {claimSuccess && (
+                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                    <span>{claimSuccess}</span>
+                  </div>
+                )}
+              </form>
+
               {loadingOrders ? (
                 <div className="p-8 text-center text-slate-400 text-xs">
                   <div className="w-6 h-6 border-2 border-[#711612] border-t-transparent rounded-full animate-spin mx-auto mb-2" />

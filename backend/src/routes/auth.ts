@@ -9,6 +9,8 @@ import { RateLimiter, getClientIp, sendTooManyRequests } from '../middleware/rat
 import crypto from 'crypto';
 import { RESERVED_ADMIN_EMAILS } from '../middleware/auth';
 import mongoose from 'mongoose';
+// Last 10 digits (0770..., +964 770..., Arabic-Indic digits all compare equal), shared with the order routes
+import { phoneKey } from '../utils/orderAccess';
 
 const router = Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey';
@@ -43,8 +45,6 @@ const resetRequestsByIp = new RateLimiter(10, 15 * 60 * 1000);
 const resetFailuresByEmail = new RateLimiter(5, 15 * 60 * 1000);
 const resetFailuresByIp = new RateLimiter(20, 15 * 60 * 1000);
 
-// Last 10 digits, so 0770..., 964770... and +964 770... compare equal
-const phoneKey = (phone?: string) => (phone || '').replace(/\D/g, '').slice(-10);
 
 const recordLoginFailure = (ip: string, email: string) => {
   loginFailuresByIp.hit(ip, email);
@@ -413,7 +413,8 @@ router.post('/link-customer', async (req: Request, res: Response) => {
           isCustomer: true,
           customerId: customer.customerId,
           role: decoded.role === 'admin' ? 'admin' : 'customer',
-          ...(customer.phone && !decoded.phone ? { phone: customer.phone } : {})
+          // Only fill in a missing phone; never replace the account's own number (it proves claimed orders)
+          ...(customer.phone && !account.phone ? { phone: customer.phone } : {})
         },
         { new: true }
       ).select('-password');
@@ -423,7 +424,7 @@ router.post('/link-customer', async (req: Request, res: Response) => {
       isCustomer: true,
       customerId: customer.customerId,
       role: decoded.role === 'admin' ? 'admin' : 'customer',
-      ...(customer.phone && !decoded.phone ? { phone: customer.phone } : {})
+      ...(customer.phone && !account.phone ? { phone: customer.phone } : {})
     });
 
     if (!updatedUser) updatedUser = memUser;
@@ -431,7 +432,7 @@ router.post('/link-customer', async (req: Request, res: Response) => {
     const finalUserId = updatedUser?._id || updatedUser?.id || decoded.id;
     const finalName = updatedUser?.name || decoded.name;
     const finalEmail = updatedUser?.email || decoded.email;
-    const finalPhone = updatedUser?.phone || customer.phone || decoded.phone || '';
+    const finalPhone = updatedUser?.phone || account.phone || customer.phone || '';
     const finalRole = decoded.role === 'admin' ? 'admin' : 'customer';
 
     // Issue updated token

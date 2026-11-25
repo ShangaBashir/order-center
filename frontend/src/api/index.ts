@@ -50,7 +50,13 @@ api.interceptors.response.use(
 // The demo data below is only used in local development when the API is not running.
 // On the live site, API errors are shown as errors instead of being replaced by demo data.
 const useDemoFallback = (err: any) => import.meta.env.DEV && !err?.response;
-const apiError = (err: any, fallback: string) => new Error(err?.response?.data?.message || fallback);
+// The server's message, plus its `code` (e.g. ORDER_NOT_LINKED) so pages can show it in the visitor's language
+const apiError = (err: any, fallback: string) => {
+  const e: Error & { code?: string; status?: number } = new Error(err?.response?.data?.message || fallback);
+  if (err?.response?.data?.code) e.code = err.response.data.code;
+  if (err?.response?.status) e.status = err.response.status;
+  return e;
+};
 
 // Fallback seed orders when backend is unreachable or during initial boot
 const DEMO_ORDERS: AdminOrder[] = [
@@ -542,10 +548,9 @@ export const orderApi = {
       const res = await api.get(`/tracking/${orderId}`);
       return res.data;
     } catch (err: any) {
-      if (err?.response?.data?.message) {
-        throw new Error(err.response.data.message);
+      if (err?.response?.data?.message || !useDemoFallback(err)) {
+        throw apiError(err, 'Order not found. Please check your Order ID or Tracking Number.');
       }
-      if (!useDemoFallback(err)) throw apiError(err, 'Order not found. Please check your Order ID or Tracking Number.');
 
       const storedUser = localStorage.getItem('ordercenter_user_user') || localStorage.getItem('ordercenter_admin_user');
       const userObj = storedUser ? JSON.parse(storedUser) : null;

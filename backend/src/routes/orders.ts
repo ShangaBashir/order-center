@@ -7,6 +7,17 @@ import { authMiddleware, adminOnly, AuthRequest } from '../middleware/auth';
 import { memoryStore } from '../memoryStore';
 import { RateLimiter } from '../middleware/rateLimit';
 import { realtimeHub } from '../realtime';
+import {
+  loadAccount,
+  accountOwnsOrder,
+  phoneKey,
+  normId,
+  isAdminUser,
+  customerCanViewOrder,
+  filterOrdersForAccount,
+  refusal,
+  findOrderByAnyId
+} from '../utils/orderAccess';
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
@@ -19,47 +30,7 @@ const orderIdFilter = (rawId: string) => {
   return { $or: clauses };
 };
 
-// Last 10 digits, so 0770..., 964770... and +964 770... compare equal
-const phoneKey = (phone?: string) => (phone || '').replace(/\D/g, '').slice(-10);
-
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-interface Account {
-  inDb: boolean;
-  id: string;
-  email: string;
-  phone: string;
-  claimedOrders: string[];
-}
-
-// The logged-in account as stored on the server: the User document when MongoDB is connected,
-// the in-memory copy when it is offline (or for accounts that only exist in memory).
-async function loadAccount(req: AuthRequest): Promise<Account | null> {
-  const id = req.user?.id || '';
-  const email = (req.user?.email || '').trim().toLowerCase();
-
-  if (isDbConnected() && mongoose.Types.ObjectId.isValid(id)) {
-    const dbUser: any = await User.findById(id).lean();
-    if (!dbUser) return null;
-    return {
-      inDb: true,
-      id,
-      email: (dbUser.email || '').trim().toLowerCase(),
-      phone: dbUser.phone || '',
-      claimedOrders: dbUser.claimedOrders || []
-    };
-  }
-
-  const memUser = email ? memoryStore.findUserByEmail(email) : null;
-  if (!memUser) return null;
-  return {
-    inDb: false,
-    id,
-    email: memUser.email.trim().toLowerCase(),
-    phone: memUser.phone || '',
-    claimedOrders: memUser.claimedOrders || []
-  };
-}
 
 // Admin-only fields that customers never receive
 const forCustomer = (order: any) => {
@@ -70,15 +41,30 @@ const forCustomer = (order: any) => {
 // Failed claim attempts: 20 per account per hour
 const claimFailures = new RateLimiter(20, 60 * 60 * 1000);
 
-// An order belongs to an account when its phone (last 10 digits) or its email matches the account
-const accountOwnsOrder = (order: any, account: Account) => {
-  const accountPhone = phoneKey(account.phone);
-  const orderEmail = (order.email || '').trim().toLowerCase();
-  return (
-    (accountPhone.length >= 7 && phoneKey(order.phone) === accountPhone) ||
-    (!!account.email && orderEmail === account.email)
-  );
-};
+// The Customer ID of the one directory customer whose phone (last 10 digits) or email matches,
+// '' when none or more than one match (an order is never guessed onto a customer).
+async function matchCustomerId(phone?: string, email?: string): Promise<string> {
+  const key = phoneKey(phone);
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (key.length < 7 && !cleanEmail) return '';
+  const allCusts: any[] = isDbConnected() ? await Customer.find().lean() : memoryStore.getAllCustomers();
+  const matched = allCusts.filter((c: any) => {
+    const phones = [c.phone, c.secondaryPhone].map(phoneKey).filter(p => p.length >= 7);
+    const cEmail = (c.email || '').trim().toLowerCase();
+    return (key.length >= 7 && phones.includes(key)) || (!!cleanEmail && cEmail === cleanEmail);
+  });
+  const ids = Array.from(new Set(matched.map((c: any) => normId(c.customerId)).filter(Boolean)));
+  return ids.length === 1 ? ids[0] : '';
+}
+
+async function customerExists(customerId: string): Promise<boolean> {
+  if (isDbConnected()) {
+    const exact = new RegExp(`^${escapeRegex(customerId)}$`, 'i');
+    if (await Customer.exists({ customerId: exact })) return true;
+  }
+  return !!memoryStore.findCustomerById(customerId);
+}
+
 
 // Helper to generate unique random Order ID (e.g. ORD-9X7K2M4P)
 async function generateUniqueOrderId(): Promise<string> {
@@ -167,20 +153,13 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
     const initialStatus = status || 'Purchased';
     const now = new Date();
 
-    // Ensure customerId is accurately assigned to the order
-    let finalCustomerId = (customerId || req.body.selectedCustomerId || '').trim().toUpperCase();
+    // Customer ID chosen by the admin, otherwise the one directory customer with this phone or email
+    let finalCustomerId = normId(customerId || req.body.selectedCustomerId);
+    if (finalCustomerId && !(await customerExists(finalCustomerId))) {
+      return res.status(400).json({ message: `Customer ID ${finalCustomerId} is not in the Customers Directory.` });
+    }
     if (!finalCustomerId) {
-      const cleanPhone = (phone || '').replace(/\D/g, '');
-      const cleanEmail = (email || '').trim().toLowerCase();
-      const allCusts = isDbConnected() ? await Customer.find().lean() : memoryStore.getAllCustomers();
-      const matched = allCusts.find((c: any) => {
-        const cPhone = (c.phone || '').replace(/\D/g, '');
-        const cEmail = (c.email || '').trim().toLowerCase();
-        return (cleanPhone && cPhone && cleanPhone === cPhone) || (cleanEmail && cEmail && cleanEmail === cEmail);
-      });
-      if (matched && matched.customerId) {
-        finalCustomerId = matched.customerId.trim().toUpperCase();
-      }
+      finalCustomerId = await matchCustomerId(phone, email);
     }
 
     const statusHistory = [
@@ -276,101 +255,67 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
   }
 });
 
-// 2. GET /api/orders (Get All Orders for Admin or Customer's Own Orders)
+// Every order (MongoDB when connected, otherwise the in-memory copy)
+async function loadAllOrders(): Promise<any[]> {
+  // With MongoDB connected (production) the in-memory demo orders must never be returned,
+  // not even when the database has no orders yet.
+  if (isDbConnected()) {
+    return (await Order.find().sort({ createdAt: -1 }).lean()) || [];
+  }
+  return memoryStore.getAllOrders();
+}
+
+// 2. GET /api/orders (all orders for admins; for customers only the orders the shared ownership
+// rule in utils/orderAccess.ts allows: attached to their Customer ID, or added by Order ID)
 router.get('/', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
-    const userRole = req.user?.role;
-    let isCustomer = Boolean(req.user?.isCustomer && req.user?.customerId);
-    let customerId = (req.user?.customerId || '').trim().toUpperCase();
-
-    // If customerId is not present in token payload, check user record in database or memoryStore
-    if (!customerId && req.user?.email) {
-      const email = req.user.email.trim().toLowerCase();
-      let dbUser: any = null;
-      if (isDbConnected()) {
-        try {
-          dbUser = await User.findOne({ email }).lean();
-        } catch (e) {}
-      }
-      if (!dbUser) {
-        dbUser = memoryStore.findUserByEmail(email);
-      }
-      if (dbUser && (dbUser.isCustomer || dbUser.customerId) && dbUser.customerId) {
-        customerId = dbUser.customerId.trim().toUpperCase();
-        isCustomer = true;
-      }
+    if (isAdminUser(req.user)) {
+      return res.json(await loadAllOrders());
     }
-
-    // Standard Users (not verified customers) have no access to orders
-    if (userRole !== 'admin' && !isCustomer) {
-      return res.json([]);
-    }
-
-    let allOrders: any[] = [];
-    if (isDbConnected()) {
-      try {
-        allOrders = await Order.find().sort({ createdAt: -1 }).lean();
-      } catch (e) {
-        // ignore
-      }
-    }
-
-    if (!allOrders || allOrders.length === 0) {
-      allOrders = memoryStore.getAllOrders();
-    }
-
-    // Admins receive all orders
-    if (userRole === 'admin') {
-      return res.json(allOrders);
-    }
-
-    // Verified Customers receive ONLY their own orders (strictly matched by Customer ID)
-    const customerOrders = allOrders.filter((ord: any) => {
-      const ordCustId = (ord.customerId || '').trim().toUpperCase();
-      return ordCustId && ordCustId === customerId;
-    });
-
-    return res.json(customerOrders);
+    const account = await loadAccount(req.user);
+    // Standard users (no Customer ID connected) have no access to orders
+    if (!account || !account.customerId) return res.json([]);
+    return res.json(filterOrdersForAccount(await loadAllOrders(), account).map(forCustomer));
   } catch (err: any) {
     return res.status(500).json({ message: 'Server error retrieving orders.' });
   }
 });
 
-// GET /api/orders/mine - Orders the logged-in customer has claimed with their Order ID.
-// Phone and email are not verified at sign-up, so they are never enough on their own.
+// GET /api/orders/mine - The signed-in customer's orders (same rule as GET /api/orders)
 router.get('/mine', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
-    const account = await loadAccount(req);
-    const claimed = account?.claimedOrders || [];
-    if (claimed.length === 0) return res.json([]);
-
-    const mine: any[] = isDbConnected()
-      ? await Order.find({ orderId: { $in: claimed } }).sort({ createdAt: -1 }).lean()
-      : memoryStore.getAllOrders().filter(o => claimed.includes(o.orderId));
-
-    // Re-check ownership: an admin may have changed the order's phone or email since it was claimed
-    return res.json(mine.filter(o => accountOwnsOrder(o, account!)).map(forCustomer));
+    const account = await loadAccount(req.user);
+    if (!account || !account.customerId) return res.json([]);
+    return res.json(filterOrdersForAccount(await loadAllOrders(), account).map(forCustomer));
   } catch (err: any) {
     return res.status(500).json({ message: 'Server error retrieving your orders.' });
   }
 });
 
-// POST /api/orders/claim - Add an order to the logged-in account using its Order ID.
+// POST /api/orders/claim - "Add order by Order ID": add an order to the signed-in customer's account.
 // Tracking numbers are not accepted: they are printed on parcels and are much easier to obtain.
-// The order must also match the account's phone or email. Unknown and non-matching orders get the
-// same 404, so this cannot be used to find out which Order IDs exist.
+// The order must also match the account's phone or email, and must not be attached to a different
+// Customer ID. Unknown and non-matching orders get the same 404, so this cannot be used to find out
+// which Order IDs exist.
 router.post('/claim', authMiddleware, async (req: AuthRequest, res: Response) => {
-  const notFound = () => res.status(404).json({ message: 'No order with this ID was found for your account.' });
+  const notFound = () => res.status(404).json({
+    code: 'CLAIM_NOT_FOUND',
+    message: 'No order with this ID was found for your account. Please check the Order ID, and make sure your account uses the same phone number or email address as the order.'
+  });
   try {
     const raw = req.body?.orderId;
     if (typeof raw !== 'string' || !raw.trim()) {
-      return res.status(400).json({ message: 'Please enter your Order ID.' });
+      return res.status(400).json({ code: 'CLAIM_EMPTY', message: 'Please enter your Order ID.' });
     }
     const code = raw.trim();
     if (code.length > 64) return notFound();
 
-    const account = await loadAccount(req);
+    const account = await loadAccount(req.user);
     if (!account) return notFound();
+    if (!account.customerId) {
+      const r = refusal('NOT_CUSTOMER');
+      return res.status(r.status).json(r.body);
+    }
 
     const limitKey = account.id || account.email;
     const retryAfterMs = claimFailures.retryAfterMs(limitKey);
@@ -389,14 +334,20 @@ router.post('/claim', authMiddleware, async (req: AuthRequest, res: Response) =>
       matches = memoryStore.getAllOrders().filter(o => o.orderId && o.orderId.toLowerCase() === q);
     }
 
-    const owned = matches.filter(o => o.orderId && accountOwnsOrder(o, account));
+    const owned = matches.filter(o => {
+      if (!o.orderId) return false;
+      const ordCustId = normId(o.customerId);
+      // Already attached to this customer: nothing to prove
+      if (ordCustId && ordCustId === account.customerId) return true;
+      return !ordCustId && accountOwnsOrder(o, account);
+    });
     if (owned.length === 0) {
       claimFailures.hit(limitKey);
       return notFound();
     }
 
     const ids: string[] = Array.from(new Set(owned.map(o => o.orderId as string)));
-    const alreadyClaimed = ids.every(id => account.claimedOrders.includes(id));
+    const alreadyClaimed = ids.every(id => account.claimedOrders.some(c => normId(c) === normId(id)));
 
     if (account.inDb) {
       await User.updateOne({ _id: account.id }, { $addToSet: { claimedOrders: { $each: ids } } });
@@ -413,64 +364,33 @@ router.post('/claim', authMiddleware, async (req: AuthRequest, res: Response) =>
   }
 });
 
-// 3. GET /api/orders/:orderId (Get Single Order)
+// 3. GET /api/orders/:orderId (Get Single Order) - admins: any order; customers: shared ownership rule
 router.get('/:orderId', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     const rawId = req.params.orderId.trim();
-    let order: any = null;
+    const admin = isAdminUser(req.user);
 
-    try {
-      const escaped = rawId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const orClauses: any[] = [
-        { orderId: { $regex: new RegExp(`^${escaped}$`, 'i') } },
-        { trackingNumber: { $regex: new RegExp(`^${escaped}$`, 'i') } }
-      ];
-      if (mongoose.Types.ObjectId.isValid(rawId)) {
-        orClauses.push({ _id: rawId });
-      }
-      order = await Order.findOne({ $or: orClauses }).lean();
-    } catch (e) {}
-
-    if (!order) {
-      order = memoryStore.findOrder(rawId);
-    }
-
-    if (!order) {
-      return res.status(404).json({ message: 'Order not found.' });
-    }
-
-    // Role-based authorization: standard users cannot view orders; customers can only view their own
-    if (req.user?.role !== 'admin') {
-      let isCustomer = Boolean(req.user?.isCustomer && req.user?.customerId);
-      let customerId = (req.user?.customerId || '').trim().toUpperCase();
-
-      if (!customerId && req.user?.email) {
-        const email = req.user.email.trim().toLowerCase();
-        let dbUser: any = null;
-        if (isDbConnected()) {
-          try {
-            dbUser = await User.findOne({ email }).lean();
-          } catch (e) {}
-        }
-        if (!dbUser) {
-          dbUser = memoryStore.findUserByEmail(email);
-        }
-        if (dbUser && (dbUser.isCustomer || dbUser.customerId) && dbUser.customerId) {
-          customerId = dbUser.customerId.trim().toUpperCase();
-          isCustomer = true;
-        }
-      }
-
-      if (!isCustomer || !customerId) {
-        return res.status(403).json({ message: 'Access denied. You must be a verified customer to view order details.' });
-      }
-      const ordCustId = (order.customerId || '').trim().toUpperCase();
-      if (!ordCustId || ordCustId !== customerId) {
-        return res.status(403).json({ message: 'Access denied. You can only view your own orders.' });
+    let account = null;
+    if (!admin) {
+      account = await loadAccount(req.user);
+      if (!account || !account.customerId) {
+        const r = refusal('NOT_CUSTOMER');
+        return res.status(r.status).json(r.body);
       }
     }
 
-    return res.json(order);
+    const order = await findOrderByAnyId(rawId);
+
+    if (admin) {
+      if (!order) return res.status(404).json({ message: 'Order not found.' });
+      return res.json(order);
+    }
+
+    if (!order || !customerCanViewOrder(order, account).ok) {
+      const r = refusal('ORDER_NOT_LINKED');
+      return res.status(r.status).json(r.body);
+    }
+    return res.json(forCustomer(order));
   } catch (err: any) {
     return res.status(500).json({ message: 'Server error retrieving order.' });
   }
@@ -482,21 +402,25 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
     const rawId = req.params.orderId.trim();
     const updates = req.body;
 
+    // Customer ID: the admin picks it from the Customers Directory in Edit Order ('' detaches the order).
+    // This is a normal admin edit of one order, never a bulk rewrite.
     if (updates.customerId !== undefined) {
-      updates.customerId = updates.customerId.trim().toUpperCase();
-    } else {
-      const cleanPhone = (updates.phone || '').replace(/\D/g, '');
-      const cleanEmail = (updates.email || '').trim().toLowerCase();
-      if (cleanPhone || cleanEmail) {
-        const allCusts = isDbConnected() ? await Customer.find().lean() : memoryStore.getAllCustomers();
-        const matched = allCusts.find((c: any) => {
-          const cPhone = (c.phone || '').replace(/\D/g, '');
-          const cEmail = (c.email || '').trim().toLowerCase();
-          return (cleanPhone && cPhone && cleanPhone === cPhone) || (cleanEmail && cEmail && cleanEmail === cEmail);
-        });
-        if (matched && matched.customerId) {
-          updates.customerId = matched.customerId.trim().toUpperCase();
+      if (typeof updates.customerId !== 'string') {
+        return res.status(400).json({ message: 'Customer ID must be text.' });
+      }
+      updates.customerId = normId(updates.customerId);
+      if (updates.customerId) {
+        const existing = await findOrderByAnyId(rawId);
+        const unchanged = existing && normId(existing.customerId) === updates.customerId;
+        if (!unchanged && !(await customerExists(updates.customerId))) {
+          return res.status(400).json({ message: `Customer ID ${updates.customerId} is not in the Customers Directory.` });
         }
+      }
+    } else if (updates.phone !== undefined || updates.email !== undefined) {
+      const existing = await findOrderByAnyId(rawId);
+      if (existing && !normId(existing.customerId)) {
+        const matched = await matchCustomerId(updates.phone, updates.email);
+        if (matched) updates.customerId = matched;
       }
     }
 
