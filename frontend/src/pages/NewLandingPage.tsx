@@ -13,6 +13,7 @@ import {
   StoreMarquee,
 } from '../components/landing/LandingSections';
 import LandingFooter from '../components/landing/LandingFooter';
+import { MobileActionBar } from '../components/landing/MobileSections';
 import { useLandingContent } from '../components/landing/useLandingContent';
 import { CursorGlow, hasObject } from '../components/landing/kit';
 import { ScrollTrigger, useCompact, usePageMotion, useReducedMotion, useRefreshOn, useScrollProgress, useSmoothScroll } from '../components/landing/motion';
@@ -93,6 +94,8 @@ export default function NewLandingPage() {
         <CtaFinale data={data} />
       </main>
       <LandingFooter data={data} />
+      {/* phones only: sticky "Start an order / Track" bar after the hero (switch newLandingActionBar) */}
+      <MobileActionBar whatsappHref={data.whatsappHref} />
     </div>
   );
 }

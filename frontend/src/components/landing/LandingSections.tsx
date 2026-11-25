@@ -7,6 +7,7 @@ import type { LandingContent } from './useLandingContent';
 import { SkelBar, SkelBox } from './Skeleton';
 import { ClipReveal, CountUp, Eyebrow, Magnetic, Object3D, RevealHeading, objectAvailable, useObjectAvailable, type ObjectName } from './kit';
 import { range, scrollVelocity, useCompact, useReducedMotion, useRefreshOn, useScrollProgress, scrollToY } from './motion';
+import { MobileHowCards, MobileJourney, ServicesCarousel, usePhoneDesign } from './MobileSections';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -25,6 +26,7 @@ export function FlightJourney() {
   const stageRef = useRef(0);
   const rtl = direction === 'rtl';
   const [available, markFailed] = useObjectAvailable('FlightJourney3D');
+  const phone = usePhoneDesign();
 
   useScrollProgress(
     section,
@@ -38,10 +40,12 @@ export function FlightJourney() {
       if (fill.current) fill.current.style.transform = `scaleX(${p})`;
       if (plane.current) plane.current.style.transform = `translate3d(${(rtl ? -p : p) * 100}%, 0, 0)`;
     },
-    { enabled: !reduced && available, deps: [compact, rtl, available] }
+    { enabled: !reduced && available && !phone, deps: [compact, rtl, available, phone] }
   );
 
   if (!available) return null;
+  // phones: the 3D in a portrait frame on top, the stages as full-width panels below (no long pin)
+  if (phone && !reduced) return <MobileJourney stages={STAGES} onFail={markFailed} />;
   if (reduced) {
     return (
       <section id="journey" className="relative scroll-mt-24 bg-[#060912] py-24">
@@ -346,6 +350,7 @@ export function ServicesStory() {
   const line = useRef<HTMLDivElement>(null);
   const stageBox = useRef<HTMLDivElement>(null);
   const story = !reduced && !compact;
+  const phone = usePhoneDesign();
   // Only real 3D objects are shown; a service without one keeps the last available object on screen
   const avail = SERVICES.map((s) => !!s.obj && objectAvailable(s.obj));
   const anyVisual = avail.some(Boolean);
@@ -372,6 +377,7 @@ export function ServicesStory() {
     { enabled: story }
   );
 
+  if (phone) return <ServicesCarousel items={SERVICES} />;
   if (!story) {
     return (
       <section id="services" className="relative scroll-mt-24 py-24">
@@ -491,6 +497,7 @@ export function HowItWorks() {
   const reduced = useReducedMotion();
   const compact = useCompact();
   const horizontal = !reduced && !compact;
+  const phone = usePhoneDesign();
   const section = useRef<HTMLElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const last = useRef<HTMLElement>(null);
@@ -532,6 +539,7 @@ export function HowItWorks() {
     horizontal ? { deps: [distance, rtl] } : { start: 'top 70%', end: 'bottom 70%', enabled: !reduced }
   );
 
+  if (phone) return <MobileHowCards steps={STEPS} />;
   if (!horizontal) {
     return (
       <section ref={section} id="how" data-bg="#1d1520" className="relative scroll-mt-24 py-24">

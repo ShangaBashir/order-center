@@ -7,6 +7,7 @@ import type { LandingContent } from './useLandingContent';
 import { Magnetic, Words } from './kit';
 import { HeroSkeleton } from './Skeleton';
 import { range, useCompact, useReducedMotion, useScrollProgress } from './motion';
+import { usePhoneDesign } from './MobileSections';
 
 type HeroSceneProps = {
   loading?: React.ReactNode;
@@ -66,6 +67,7 @@ export default function LandingHero({ data }: { data: LandingContent }) {
   const quality = useSceneQuality();
   const reduced = useReducedMotion();
   const compact = useCompact();
+  const phone = usePhoneDesign();
   const section = useRef<HTMLElement>(null);
   const progressRef = useRef(0);
   const textLayer = useRef<HTMLDivElement>(null);
@@ -104,10 +106,11 @@ export default function LandingHero({ data }: { data: LandingContent }) {
       // the scene sinks a little and darkens at the very end, flowing into the next section
       if (sceneLayer.current) sceneLayer.current.style.transform = `scale(${1 + range(p, 0.85, 1) * 0.06})`;
     },
-    { enabled: !reduced, start: 'top top', end: 'bottom top', deps: [compact] }
+    { enabled: !reduced, start: 'top top', end: 'bottom top', deps: [compact, phone] }
   );
 
-  const height = reduced ? '100svh' : compact ? '210svh' : '300svh';
+  // phones (phone design on): a shorter pin, the 3D still plays through but the next section comes sooner
+  const height = reduced ? '100svh' : compact ? (phone ? '165svh' : '210svh') : '300svh';
 
   return (
     <section ref={section} className="ln-hero relative" style={{ height }} aria-label={t('landing.hero.badge')}>
@@ -144,7 +147,7 @@ export default function LandingHero({ data }: { data: LandingContent }) {
                 <Words text={t('landing.hero.title2')} base={420} step={90} />
               </span>
             </h1>
-            <p className="ln-rise mt-5 max-w-lg text-[15px] leading-relaxed text-white/75 sm:mt-7 sm:text-lg" style={{ ['--ln-delay' as string]: '800ms' } as React.CSSProperties}>
+            <p className="ln-rise mt-5 max-w-lg text-base leading-relaxed text-white/75 sm:mt-7 sm:text-lg" style={{ ['--ln-delay' as string]: '800ms' } as React.CSSProperties}>
               {t('landing.hero.sub')}
             </p>
             <div className="ln-rise mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5" style={{ ['--ln-delay' as string]: '950ms' } as React.CSSProperties}>
