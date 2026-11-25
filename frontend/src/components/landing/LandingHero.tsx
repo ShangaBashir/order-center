@@ -133,8 +133,8 @@ export default function LandingHero({ data }: { data: LandingContent }) {
         </div>
 
         {/* Text layer */}
-        <div ref={textLayer} className="relative flex h-full items-start will-change-transform md:items-center" style={{ zIndex: 2 }}>
-          <div className="mx-auto w-full max-w-[1400px] px-5 pt-24 sm:px-8 md:pt-20 lg:px-12 lg:[&>*]:max-w-[46%]">
+        <div ref={textLayer} className="ln-hero-text relative flex h-full items-start will-change-transform md:items-center" style={{ zIndex: 2 }}>
+          <div className="ln-hero-inner mx-auto w-full max-w-[1400px] px-5 pt-24 sm:px-8 md:pt-20 lg:px-12 lg:[&>*]:max-w-[46%]">
             <p className="ln-eyebrow is-in">
               <span className="ln-eyebrow-line" aria-hidden />
               {t('landing.hero.badge')}
@@ -184,7 +184,7 @@ export default function LandingHero({ data }: { data: LandingContent }) {
         {/* Scroll cue + gold progress line */}
         {!reduced && (
           <>
-            <div ref={cue} className="pointer-events-none absolute bottom-8 start-1/2 flex -translate-x-1/2 flex-col items-center gap-3 rtl:translate-x-1/2" style={{ zIndex: 3 }} aria-hidden>
+            <div ref={cue} className="ln-hero-cue pointer-events-none absolute bottom-8 start-1/2 flex -translate-x-1/2 flex-col items-center gap-3 rtl:translate-x-1/2" style={{ zIndex: 3 }} aria-hidden>
               <span className="text-[10px] font-semibold uppercase tracking-[0.35em] text-white/50 rtl:tracking-normal">{t('landing.hero.scroll')}</span>
               <span className="ln-scroll-cue" />
             </div>

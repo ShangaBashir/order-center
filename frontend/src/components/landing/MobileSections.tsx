@@ -6,7 +6,8 @@ import { useLanguage } from '../../context/LanguageContext';
 import { useFeature } from '../../context/FeatureFlagsContext';
 import { openTrackingPopup } from '../TrackingModal';
 import { SkelBox } from './Skeleton';
-import { ClipReveal, Eyebrow, Object3D, RevealHeading, objectAvailable, type ObjectName } from './kit';
+import Reveal from './Reveal';
+import { Eyebrow, Object3D, RevealHeading, objectAvailable, type ObjectName } from './kit';
 import { range, useCompact, useReducedMotion, useScrollProgress } from './motion';
 
 // Phone versions (max-width 767px) of the /new sections. Desktop never renders these.
@@ -17,11 +18,27 @@ import { range, useCompact, useReducedMotion, useScrollProgress } from './motion
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/** True on phones with the phone design switched on. */
+/** A phone held sideways (short landscape screen): the pinned desktop sections do not fit there. */
+const SHORT_LANDSCAPE = '(orientation: landscape) and (max-height: 500px)';
+function useShortLandscape(): boolean {
+  const [on, setOn] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(SHORT_LANDSCAPE).matches);
+  useEffect(() => {
+    const m = window.matchMedia?.(SHORT_LANDSCAPE);
+    if (!m) return;
+    const fn = () => setOn(m.matches);
+    fn();
+    m.addEventListener?.('change', fn);
+    return () => m.removeEventListener?.('change', fn);
+  }, []);
+  return on;
+}
+
+/** True on phones (portrait, or sideways with a short screen) with the phone design switched on. */
 export function usePhoneDesign(): boolean {
   const compact = useCompact();
+  const sideways = useShortLandscape();
   const on = useFeature('newLandingPhoneDesign');
-  return compact && on;
+  return (compact || sideways) && on;
 }
 
 // ── Sticky bottom action bar ──────────────────────────────────────────────────────────
@@ -283,9 +300,8 @@ export function MobileHowCards({ steps }: { steps: { key: string; icon: LucideIc
         <RevealHeading lines={[t('landing.how.title')]} className="ln-m-h2 ln-balance mt-4 text-white" />
         <ol className="mt-8 grid gap-4">
           {steps.map(({ key, icon: Icon }, i) => (
-            <li key={key}>
-              <ClipReveal delay={i * 60}>
-               <div className="ln-m-card">
+            <Reveal as="li" key={key} delay={i * 70}>
+              <div className="ln-m-card">
                 <div className="flex items-center justify-between">
                   <span className="ln-step-mark" aria-hidden>
                     <Icon className="ln-flip h-7 w-7" strokeWidth={1.5} />
@@ -299,9 +315,8 @@ export function MobileHowCards({ steps }: { steps: { key: string; icon: LucideIc
                 </p>
                 <h3 className="ln-display ln-balance mt-2 text-[1.75rem] text-white rtl:text-[1.4rem]">{t(key)}</h3>
                 <p className="mt-2 text-base leading-relaxed text-white/70">{t(`${key}.desc`)}</p>
-               </div>
-              </ClipReveal>
-            </li>
+              </div>
+            </Reveal>
           ))}
         </ol>
       </div>
