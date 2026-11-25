@@ -70,7 +70,7 @@ export function FlightJourney() {
           name="FlightJourney3D"
           progressRef={progressRef}
           dir={direction}
-          labels={labels}
+          labels={{ destination: t('landing.journey.city') }}
           quality={compact ? 'low' : 'high'}
           className="absolute inset-0"
           onFail={markFailed}

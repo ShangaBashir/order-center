@@ -196,7 +196,7 @@ export type ObjectProps = {
   className?: string;
   quality?: 'high' | 'low';
   dir?: 'ltr' | 'rtl';
-  labels?: string[];
+  labels?: string[] | Record<string, string>;
   onStage?: (i: number) => void;
   zone?: string;
   onZoneChange?: (z: string) => void;
@@ -275,7 +275,7 @@ export function Object3D({
   quality?: 'high' | 'low';
   className?: string;
   dir?: 'ltr' | 'rtl';
-  labels?: string[];
+  labels?: string[] | Record<string, string>;
   /** Further props for that object (e.g. zone and callbacks for LogisticsWorld3D). */
   extra?: Partial<ObjectProps>;
   onFail?: () => void;
