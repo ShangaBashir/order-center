@@ -1,7 +1,7 @@
 import React, { Suspense, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { ArrowRight, MessageCircle, Radar } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import { openTrackingPopup } from '../TrackingModal';
 import Hero3DFallback from '../landing3d/Hero3DFallback';
 import type { LandingContent } from './useLandingContent';
 import { Magnetic, Words } from './kit';
@@ -139,15 +139,21 @@ export default function LandingHero({ data }: { data: LandingContent }) {
               {t('landing.hero.sub')}
             </p>
             <div className="ln-rise mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5" style={{ ['--ln-delay' as string]: '950ms' } as React.CSSProperties}>
-              <Magnetic href={data.whatsappHref} target="_blank" rel="noopener noreferrer" className="ln-btn ln-btn-primary">
+              <Magnetic href={data.whatsappHref} target="_blank" rel="noopener noreferrer" className="ln-btn ln-btn-primary" data-testid="hero-whatsapp">
                 <MessageCircle className="h-5 w-5" aria-hidden />
                 {t('landing.hero.cta1')}
                 <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
               </Magnetic>
-              <Link to="/tracking" className="ln-link-line hidden min-h-[48px] sm:inline-flex items-center gap-2 px-1 text-sm font-semibold uppercase tracking-[0.14em] text-white/85 rtl:tracking-normal">
+              {/* the same track-order popup as the top bar's "Track package" */}
+              <button
+                type="button"
+                data-testid="hero-track-btn"
+                onClick={openTrackingPopup}
+                className="ln-link-line inline-flex min-h-[48px] items-center gap-2 self-start px-1 text-sm font-semibold uppercase tracking-[0.14em] text-white/85 rtl:tracking-normal"
+              >
                 <Radar className="h-4 w-4 text-[#d4af37]" aria-hidden />
                 {t('landing.hero.cta2')}
-              </Link>
+              </button>
             </div>
           </div>
         </div>

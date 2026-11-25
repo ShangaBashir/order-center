@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom';
 import { Mail, MapPin, MessageCircle, Phone } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { LANDING_NAV, LanguageSwitch, NavItem } from './LandingTopBar';
+import { openTrackingPopup } from '../TrackingModal';
+import { safeUrl } from '../../utils/safeUrl';
 import type { LandingContent } from './useLandingContent';
 
 // Dark footer for the new landing page (the shared Footer is the light site's).
@@ -9,6 +11,7 @@ export default function LandingFooter({ data }: { data: LandingContent }) {
   const { t } = useLanguage();
   const year = new Date().getFullYear();
   const phones = [data.phone, data.secondaryPhone].filter(Boolean);
+  const link = 'inline-flex min-h-[44px] items-center text-sm text-white/70 hover:text-white';
 
   return (
     <footer className="relative border-t border-white/10 bg-[#03050a]">
@@ -22,22 +25,42 @@ export default function LandingFooter({ data }: { data: LandingContent }) {
           <LanguageSwitch className="mt-6" />
         </div>
 
-        <nav aria-label={t('landing.footer.links')}>
-          <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[#d4af37]">{t('landing.footer.links')}</h2>
-          <ul className="mt-4 grid gap-1">
-            {LANDING_NAV.map((n) => (
-              <li key={n.key}>
-                <NavItem to={n.to} className="inline-flex min-h-[44px] items-center text-sm text-white/70 hover:text-white">
-                  {t(n.key)}
-                </NavItem>
+        <nav aria-label={t('landing.footer.links')} className="grid grid-cols-2 gap-6">
+          {/* The same destinations as the site footer: its pages, then the customer links */}
+          <div>
+            <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[#d4af37]">{t('landing.footer.links')}</h2>
+            <ul className="mt-4 grid gap-1">
+              {LANDING_NAV.map((n) => (
+                <li key={n.key}>
+                  <NavItem to={n.to} className={link}>
+                    {t(n.key)}
+                  </NavItem>
+                </li>
+              ))}
+              <li>
+                <Link to="/offers" className={link}>{t('nav.offers')}</Link>
               </li>
-            ))}
-            <li>
-              <Link to="/tracking" className="inline-flex min-h-[44px] items-center text-sm text-white/70 hover:text-white">
-                {t('landing.trackPackage')}
-              </Link>
-            </li>
-          </ul>
+              <li>
+                <Link to="/products" className={link}>{t('nav.products')}</Link>
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[#d4af37]">{t('footer.customer')}</h2>
+            <ul className="mt-4 grid gap-1">
+              <li>
+                <button type="button" data-testid="footer-track-btn" onClick={openTrackingPopup} className={`${link} text-start`}>
+                  {t('landing.trackPackage')}
+                </button>
+              </li>
+              <li>
+                <Link to="/contact" className={link}>{t('footer.faq')}</Link>
+              </li>
+              <li>
+                <Link to="/contact" className={link}>{t('footer.support')}</Link>
+              </li>
+            </ul>
+          </div>
         </nav>
 
         <div>
@@ -66,9 +89,11 @@ export default function LandingFooter({ data }: { data: LandingContent }) {
               </li>
             )}
             {data.location && (
-              <li className="flex min-h-[44px] items-center gap-3">
-                <MapPin className="h-4 w-4 shrink-0 text-white/40" aria-hidden />
-                {data.location}
+              <li>
+                <a href={safeUrl(data.mapUrl)} target="_blank" rel="noopener noreferrer" title={t('pub.footer.mapTitle')} className="inline-flex min-h-[44px] items-center gap-3 hover:text-white">
+                  <MapPin className="h-4 w-4 shrink-0 text-white/40" aria-hidden />
+                  <bdi>{data.location}</bdi>
+                </a>
               </li>
             )}
           </ul>

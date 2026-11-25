@@ -1,18 +1,15 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   Search, Package, Globe, X, Menu,
-  ArrowRight, Clock, AlertCircle,
   User as UserIcon, LogOut, ShieldCheck, Hash
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
-import { Language, PublicTrackingData } from '../types';
+import { Language } from '../types';
 import { LogoutModal } from './LogoutModal';
-import { orderApi } from '../api';
-import { formatDisplayDate, formatDateTime } from '../utils/formatters';
-import { OrderProgressStepper } from './OrderProgressStepper';
-import { accessErrorText, isAccountFixable } from '../utils/accessError';
+import { SearchOverlay } from './SearchOverlay';
+import { TrackingModal, TRACKING_OPEN_EVENT } from './TrackingModal';
 
 // ─── Language Config ────────────────────────────────────────────────────────
 const LANGUAGES: { code: Language; name: string; nativeName: string; flag: string }[] = [
@@ -21,23 +18,9 @@ const LANGUAGES: { code: Language; name: string; nativeName: string; flag: strin
   { code: 'ar', name: 'Arabic', nativeName: 'العربية', flag: '🇸🇦' },
 ];
 
-// ─── Mock search data ────────────────────────────────────────────────────────
-const SEARCH_DATA = [
-  { id: '1', title: 'International Shopping', desc: 'Shop from SHEIN, Amazon, AliExpress and more', url: '/services', type: 'service' },
-  { id: '2', title: 'International Shipping', desc: 'Fast and reliable worldwide shipping', url: '/services', type: 'service' },
-  { id: '3', title: 'Product Sourcing', desc: 'We source any product from global websites', url: '/services', type: 'service' },
-  { id: '4', title: 'Order Tracking', desc: 'Real-time tracking for all your orders', url: '/services', type: 'service' },
-  { id: '5', title: 'New Customer Offer', desc: '10% off your first order', url: '/offers', type: 'offer' },
-  { id: '6', title: 'Wholesale Discount', desc: 'Special rates for bulk orders', url: '/offers', type: 'offer' },
-  { id: '7', title: 'About Us', desc: 'Learn about our company and values', url: '/about', type: 'page' },
-  { id: '8', title: 'Contact', desc: 'Get in touch with our team', url: '/contact', type: 'page' },
-  { id: '9', title: 'SHEIN Shopping', desc: 'Order from SHEIN and we deliver to you', url: '/services', type: 'service' },
-  { id: '10', title: 'Alibaba Purchasing', desc: 'Wholesale from Alibaba made easy', url: '/services', type: 'service' },
-];
-
 // ─── Header Component ─────────────────────────────────────────────────────────
 const Header: React.FC = () => {
-  const { t, language, setLanguage, direction } = useLanguage();
+  const { t, language, setLanguage } = useLanguage();
   const { user, isAuthenticated, logout } = useAuth();
   const location = useLocation();
 
@@ -49,16 +32,6 @@ const Header: React.FC = () => {
   const [trackingOpen, setTrackingOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [trackingNumber, setTrackingNumber] = useState('');
-  const [trackingResult, setTrackingResult] = useState<null | 'found' | 'notfound'>(null);
-  const [trackingLoading, setTrackingLoading] = useState(false);
-  const [trackingData, setTrackingData] = useState<PublicTrackingData | null>(null);
-  const [trackingError, setTrackingError] = useState('');
-  const [trackingFixable, setTrackingFixable] = useState(false);
-
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const trackingInputRef = useRef<HTMLInputElement>(null);
   const langRef = useRef<HTMLDivElement>(null);
 
   // Scroll detection
@@ -79,16 +52,6 @@ const Header: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
-  // Focus search input when opened
-  useEffect(() => {
-    if (searchOpen) setTimeout(() => searchInputRef.current?.focus(), 100);
-  }, [searchOpen]);
-
-  // Focus tracking input when opened
-  useEffect(() => {
-    if (trackingOpen) setTimeout(() => trackingInputRef.current?.focus(), 100);
-  }, [trackingOpen]);
-
   // Close mobile menu on route change
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -96,13 +59,13 @@ const Header: React.FC = () => {
 
   // Body scroll lock when overlays open
   useEffect(() => {
-    if (searchOpen || trackingOpen || mobileMenuOpen) {
+    if (mobileMenuOpen) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = '';
     }
     return () => { document.body.style.overflow = ''; };
-  }, [searchOpen, trackingOpen, mobileMenuOpen]);
+  }, [mobileMenuOpen]);
 
   const navLinks = [
     { path: '/', label: t('nav.home') },
@@ -113,45 +76,15 @@ const Header: React.FC = () => {
     { path: '/contact', label: t('nav.contact') },
   ];
 
-  // Search filtering
-  const searchResults = searchQuery.trim().length > 0
-    ? SEARCH_DATA.filter(
-        item =>
-          item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          item.desc.toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : [];
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+  const closeTracking = useCallback(() => setTrackingOpen(false), []);
 
-  // Real Tracking submit
-  const handleTrack = async () => {
-    const q = trackingNumber.trim();
-    if (!q) return;
-    setTrackingLoading(true);
-    setTrackingResult(null);
-    setTrackingData(null);
-    setTrackingError('');
-    setTrackingFixable(false);
-    try {
-      const data = await orderApi.trackOrder(q);
-      setTrackingData(data);
-      setTrackingResult('found');
-    } catch (err: any) {
-      setTrackingResult('notfound');
-      setTrackingError(accessErrorText(err, t, 'Order not found. Please verify your Order ID or Tracking Number.'));
-      setTrackingFixable(isAccountFixable(err));
-    } finally {
-      setTrackingLoading(false);
-    }
-  };
-
-  const handleCloseTracking = () => {
-    setTrackingOpen(false);
-    setTrackingResult(null);
-    setTrackingNumber('');
-    setTrackingData(null);
-    setTrackingError('');
-    setTrackingFixable(false);
-  };
+  // "Track your order" links elsewhere on the page (openTrackingPopup) open this header's popup
+  useEffect(() => {
+    const onOpen = () => setTrackingOpen(true);
+    window.addEventListener(TRACKING_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(TRACKING_OPEN_EVENT, onOpen);
+  }, []);
 
   const isActive = (path: string) =>
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
@@ -369,290 +302,10 @@ const Header: React.FC = () => {
         )}
       </header>
 
-      {/* ─── SEARCH OVERLAY ──────────────────────────────────────────────────── */}
-      {searchOpen && (
-        <div className="overlay" onClick={() => { setSearchOpen(false); setSearchQuery(''); }}>
-          <div
-            className="modal w-full max-w-2xl mx-4"
-            onClick={e => e.stopPropagation()}
-          >
-            {/* Search Input */}
-            <div className="flex items-center gap-3 p-5 border-b border-bg-dark">
-              <Search className="w-5 h-5 text-charcoal-lighter flex-shrink-0" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder={t('search.placeholder')}
-                className="flex-1 text-base text-charcoal placeholder-charcoal-lighter/60 outline-none bg-transparent"
-                dir={direction}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    searchInputRef.current?.focus();
-                  }}
-                  className="p-1 px-2.5 py-1 text-xs font-medium text-charcoal-lighter hover:text-red-600 bg-bg hover:bg-red-50 rounded transition-colors flex items-center gap-1 flex-shrink-0"
-                  title="Clear text"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  Clear
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => { setSearchOpen(false); setSearchQuery(''); }}
-                className="p-1.5 hover:text-brand hover:bg-bg rounded transition-colors flex-shrink-0 ml-1"
-                title="Close"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      <SearchOverlay open={searchOpen} onClose={closeSearch} />
 
-            {/* Results */}
-            {searchQuery.trim().length > 0 && (
-              <div className="p-5 max-h-96 overflow-y-auto">
-                {searchResults.length > 0 ? (
-                  <div className="flex flex-col gap-1">
-                    {searchResults.map(result => (
-                      <Link
-                        key={result.id}
-                        to={result.url}
-                        onClick={() => { setSearchOpen(false); setSearchQuery(''); }}
-                        className="flex items-start gap-3 p-3 rounded-sm hover:bg-bg transition-colors duration-150 group"
-                      >
-                        <div className={`mt-0.5 w-7 h-7 rounded-sm flex items-center justify-center flex-shrink-0 ${
-                          result.type === 'service' ? 'bg-brand/10 text-brand' :
-                          result.type === 'offer' ? 'bg-gold/20 text-gold-dark' :
-                          'bg-charcoal/10 text-charcoal'
-                        }`}>
-                          {result.type === 'service' ? <Package className="w-3.5 h-3.5" /> :
-                           result.type === 'offer' ? <span className="text-[10px] font-bold">%</span> :
-                           <Globe className="w-3.5 h-3.5" />}
-                        </div>
-                        <div>
-                          <div className="text-sm font-semibold text-charcoal group-hover:text-brand transition-colors">
-                            {result.title}
-                          </div>
-                          <div className="text-xs text-charcoal-lighter">{result.desc}</div>
-                        </div>
-                        <ArrowRight className="w-4 h-4 text-charcoal-lighter ml-auto self-center opacity-0 group-hover:opacity-100 transition-opacity" />
-                      </Link>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="text-center py-8 text-charcoal-lighter">
-                    <Search className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                    <p className="text-sm">{t('search.noresult')}</p>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ─── TRACKING OVERLAY ────────────────────────────────────────────────── */}
-      {trackingOpen && (
-        <div className="overlay" onClick={handleCloseTracking}>
-          <div
-            className="modal w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto"
-            onClick={e => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between p-5 border-b border-bg-dark">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-sm bg-brand/10 flex items-center justify-center">
-                  <Package className="w-4 h-4 text-brand" />
-                </div>
-                <h2 className="font-display font-bold text-charcoal text-lg">
-                  {t('tracking.title')}
-                </h2>
-              </div>
-              <button
-                onClick={handleCloseTracking}
-                className="p-1.5 hover:text-brand transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Tracking Input */}
-            <div className="p-5 space-y-4">
-              {isStandardUser && (
-                <div className="p-3.5 rounded-sm bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-3">
-                  <span>
-                    You are signed in as a <strong>Standard User</strong>. Orders and live tracking are restricted to verified customers.
-                  </span>
-                  <Link
-                    to="/account"
-                    onClick={handleCloseTracking}
-                    className="text-brand font-bold underline hover:opacity-80 flex-shrink-0"
-                  >
-                    Become a Customer
-                  </Link>
-                </div>
-              )}
-              <div className="flex gap-3">
-                <input
-                  ref={trackingInputRef}
-                  type="text"
-                  value={trackingNumber}
-                  onChange={e => setTrackingNumber(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && handleTrack()}
-                  placeholder={t('tracking.placeholder')}
-                  className="input-field flex-1 font-mono font-medium"
-                  dir={direction}
-                />
-                <button
-                  onClick={handleTrack}
-                  disabled={trackingLoading || !trackingNumber.trim()}
-                  className="btn-primary whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
-                >
-                  {trackingLoading ? (
-                    <span className="flex items-center gap-2">
-                      <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
-                      Tracking...
-                    </span>
-                  ) : t('tracking.btn')}
-                </button>
-              </div>
-
-              {/* Result: Not Found or Forbidden */}
-              {trackingResult === 'notfound' && (
-                <div className="mt-4 p-4 rounded-sm bg-red-50 border border-red-200 flex items-center gap-3">
-                  <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
-                  <div>
-                    <p className="text-sm font-semibold text-red-700">{t('access.title')}</p>
-                    <p className="text-xs text-red-500">{trackingError || 'Please check your Order ID or Tracking Number and try again.'}</p>
-                    {trackingFixable && (
-                      <Link
-                        to="/account"
-                        onClick={handleCloseTracking}
-                        className="inline-block mt-2 text-xs font-bold text-brand underline"
-                      >
-                        {t('access.openAccount')}
-                      </Link>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Result: Found */}
-              {trackingResult === 'found' && trackingData && (
-                <div className="mt-5 animate-fade-in space-y-4">
-                  {/* Order Info Grid */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    <div className="p-3 rounded-sm bg-bg border border-bg-dark">
-                      <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
-                        {t('tracking.order')}
-                      </div>
-                      <div className="text-sm font-bold font-mono text-brand truncate" title={trackingData.orderId}>
-                        {trackingData.orderId}
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-sm bg-bg border border-bg-dark">
-                      <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
-                        Customer
-                      </div>
-                      <div className="text-sm font-semibold text-charcoal truncate" title={trackingData.customerName || 'Customer'}>
-                        {trackingData.customerName || 'Customer'}
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-sm bg-bg border border-bg-dark">
-                      <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
-                        {t('tracking.status')}
-                      </div>
-                      <div className="text-sm font-bold text-gold-dark">
-                        {trackingData.status}
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-sm bg-bg border border-bg-dark sm:col-span-2">
-                      <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
-                        {t('tracking.product')}
-                      </div>
-                      <div className="text-sm font-semibold text-charcoal truncate" title={trackingData.productName}>
-                        {trackingData.productName}
-                        {trackingData.quantity > 1 ? ` (x${trackingData.quantity})` : ''}
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-sm bg-bg border border-bg-dark">
-                      <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
-                        {t('tracking.estimated')}
-                      </div>
-                      <div className="text-sm font-semibold text-brand">
-                        {formatDisplayDate(trackingData.estimatedDelivery)}
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-sm bg-bg border border-bg-dark">
-                      <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
-                        {t('tracking.origin')}
-                      </div>
-                      <div className="text-sm font-semibold text-charcoal">
-                        {trackingData.originCountry || 'China'}
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-sm bg-bg border border-bg-dark">
-                      <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
-                        {t('tracking.destination')}
-                      </div>
-                      <div className="text-sm font-semibold text-charcoal">
-                        {trackingData.destinationCountry || 'Iraq'}
-                      </div>
-                    </div>
-
-                    <div className="p-3 rounded-sm bg-bg border border-bg-dark">
-                      <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
-                        Shipping Method
-                      </div>
-                      <div className="text-sm font-semibold text-charcoal">
-                        {trackingData.shippingMethod || 'Express Air'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Real Status Timeline */}
-                  <div className="border border-bg-dark rounded-sm p-4 bg-white">
-                    <h3 className="text-sm font-semibold text-charcoal mb-4 flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-brand" />
-                      Order Timeline
-                    </h3>
-                    <OrderProgressStepper
-                      status={trackingData.status}
-                      statusHistory={trackingData.statusHistory}
-                      estimatedDelivery={trackingData.estimatedDelivery}
-                      variant="full"
-                    />
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-                    <p className="text-xs text-charcoal-lighter">
-                      {t('tracking.updated')}: {trackingData.updatedAt ? formatDateTime(trackingData.updatedAt) : 'Recently'}
-                    </p>
-                    <Link
-                      to={`/tracking?id=${encodeURIComponent(trackingData.orderId)}`}
-                      onClick={handleCloseTracking}
-                      className="inline-flex items-center gap-2 text-xs font-bold text-brand hover:text-brand-dark hover:underline transition"
-                    >
-                      <span>View Full Live Tracking Page</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </Link>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Track-order popup (shared with the /new top bar) */}
+      <TrackingModal open={trackingOpen} onClose={closeTracking} />
       {/* Logout Confirmation Modal */}
       <LogoutModal
         isOpen={showLogoutModal}

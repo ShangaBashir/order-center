@@ -372,6 +372,11 @@ export function ServicesStory() {
               </li>
             ))}
           </ol>
+          {/* phones and reduced motion get the same "All services" link as the scroll story */}
+          <Link to="/services" className="ln-link-line mt-12 inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold uppercase tracking-[0.16em] text-[#f0d27a] rtl:tracking-normal">
+            {t('landing.services.all')}
+            <ArrowUpRight className="ln-flip h-4 w-4" aria-hidden />
+          </Link>
         </div>
       </section>
     );
