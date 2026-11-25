@@ -126,7 +126,7 @@ const FadeSection: React.FC<{ children: React.ReactNode; className?: string; del
 };
 
 export const ProductsPage: React.FC = () => {
-  const { language, direction } = useLanguage();
+  const { language, direction, t } = useLanguage();
   const isRtl = direction === 'rtl';
   const { formatPriceWithIqd } = useSettings();
   const [content, setContent] = useState<WebsiteContent | null>(null);
@@ -234,7 +234,7 @@ export const ProductsPage: React.FC = () => {
       <div className="pt-24 min-h-[70vh] flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 border-4 border-burgundy border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-semibold text-slate-500">Loading products...</p>
+          <p className="text-sm font-semibold text-slate-500">{t('prd.loading')}</p>
         </div>
       </div>
     );
@@ -264,21 +264,16 @@ export const ProductsPage: React.FC = () => {
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 border border-white/20 mb-8 backdrop-blur-md shadow-inner animate-pulse">
               <Sparkles className="w-4 h-4 text-gold" />
               <span className="text-white text-xs font-bold tracking-widest uppercase">
-                {cs ? txt(cs.badge, 'EXCLUSIVE STORE • LAUNCHING SOON') : 'EXCLUSIVE STORE • LAUNCHING SOON'}
+                {cs ? txt(cs.badge, t('prd.cs.badge')) : t('prd.cs.badge')}
               </span>
             </div>
 
             <h1 className="font-display font-extrabold text-3xl sm:text-5xl lg:text-6xl text-white tracking-tight leading-[1.15] mb-6">
-              {cs ? txt(cs.title, 'Our Global Store Is Arriving Soon') : 'Our Global Store Is Arriving Soon'}
+              {cs ? txt(cs.title, t('prd.cs.title')) : t('prd.cs.title')}
             </h1>
 
             <p className="text-lg sm:text-xl text-white/80 font-normal leading-relaxed max-w-3xl mx-auto mb-4">
-              {cs
-                ? txt(
-                    cs.subtitle,
-                    'We are preparing an exclusive collection of verified international products available for immediate purchase with fast local delivery.'
-                  )
-                : 'We are preparing an exclusive collection of verified international products available for immediate purchase with fast local delivery.'}
+              {cs ? txt(cs.subtitle, t('prd.cs.subtitle')) : t('prd.cs.subtitle')}
             </p>
           </div>
         </section>
@@ -323,27 +318,22 @@ export const ProductsPage: React.FC = () => {
               <div className="max-w-2xl space-y-4 relative z-10">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gold/20 text-gold text-xs font-bold uppercase tracking-wider">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Personal Shopping Concierge</span>
+                  <span>{t('prd.concierge')}</span>
                 </div>
 
                 <h2 className="font-display font-extrabold text-2xl sm:text-3xl lg:text-4xl">
-                  Can't wait? Order any international product today!
+                  {t('prd.cantWait')}
                 </h2>
 
                 <p className="text-sm text-white/80 leading-relaxed">
-                  {cs
-                    ? txt(
-                        cs.notice,
-                        'Want to order from Amazon, SHEIN or AliExpress right now? Send us any link and we will purchase and deliver it for you today!'
-                      )
-                    : 'Want to order from Amazon, SHEIN or AliExpress right now? Send us any link and we will purchase and deliver it for you today!'}
+                  {cs ? txt(cs.notice, t('prd.cs.notice')) : t('prd.cs.notice')}
                 </p>
 
                 <form onSubmit={handleCustomOrderSubmit} className="pt-4 flex flex-col sm:flex-row gap-3">
                   <input
                     type="text"
                     required
-                    placeholder="Paste link from Amazon, SHEIN, Zara, etc..."
+                    placeholder={t('prd.linkPh')}
                     value={customLink}
                     onChange={(e) => setCustomLink(e.target.value)}
                     className="flex-1 px-4 py-3.5 rounded-2xl bg-white/10 border border-white/20 text-white placeholder-white/50 text-sm focus:outline-none focus:ring-2 focus:ring-gold focus:border-gold backdrop-blur-sm"
@@ -353,7 +343,7 @@ export const ProductsPage: React.FC = () => {
                     className="px-6 py-3.5 rounded-2xl bg-gold text-charcoal font-bold text-sm hover:bg-gold-light hover:shadow-xl transition-all flex items-center justify-center gap-2 flex-shrink-0 cursor-pointer"
                   >
                     <MessageCircle className="w-4 h-4 text-burgundy fill-burgundy" />
-                    <span>Order via WhatsApp</span>
+                    <span>{t('prd.orderWa')}</span>
                   </button>
                 </form>
               </div>
@@ -402,15 +392,15 @@ export const ProductsPage: React.FC = () => {
             <div className="flex flex-wrap items-center gap-5 text-xs text-white/90 pt-3 border-t border-white/15">
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-gold" />
-                <span>100% Genuine Guaranteed</span>
+                <span>{t('prd.genuine')}</span>
               </span>
               <span className="flex items-center gap-1.5">
                 <Truck className="w-4 h-4 text-gold" />
-                <span>Express Doorstep Delivery</span>
+                <span>{t('prd.express')}</span>
               </span>
               <span className="flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-gold" />
-                <span>Cash on Delivery (COD)</span>
+                <span>{t('prd.cod')}</span>
               </span>
             </div>
           </div>
@@ -423,19 +413,20 @@ export const ProductsPage: React.FC = () => {
           <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
             {/* Search Input */}
             <div className="relative flex-1 max-w-lg">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search products by title, category, or keywords..."
+                placeholder={t('prd.searchPh')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-burgundy/20 focus:border-burgundy transition bg-slate-50/50 hover:bg-white"
+                className="w-full ps-10 pe-10 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-burgundy/20 focus:border-burgundy transition bg-slate-50/50 hover:bg-white"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  aria-label={t('prd.reset')}
+                  className="absolute end-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center text-slate-400 hover:text-slate-600"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -455,7 +446,7 @@ export const ProductsPage: React.FC = () => {
                 }`}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>In Stock Only</span>
+                <span>{t('prd.inStockOnly')}</span>
               </button>
 
               {/* Sort Dropdown */}
@@ -464,10 +455,10 @@ export const ProductsPage: React.FC = () => {
                 onChange={(e) => setSortBy(e.target.value as any)}
                 className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-burgundy/20"
               >
-                <option value="featured">Sort: Featured</option>
-                <option value="price-asc">Price: Low to High</option>
-                <option value="price-desc">Price: High to Low</option>
-                <option value="newest">Newest Arrivals</option>
+                <option value="featured">{t('prd.sort.featured')}</option>
+                <option value="price-asc">{t('prd.sort.asc')}</option>
+                <option value="price-desc">{t('prd.sort.desc')}</option>
+                <option value="newest">{t('prd.sort.newest')}</option>
               </select>
             </div>
           </div>
@@ -484,7 +475,7 @@ export const ProductsPage: React.FC = () => {
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                All Products ({rawItems.length})
+                {t('prd.all')} (<bdi>{rawItems.length}</bdi>)
               </button>
               {categories.map((cat) => (
                 <button
@@ -513,10 +504,10 @@ export const ProductsPage: React.FC = () => {
               <Search className="w-7 h-7" />
             </div>
             <h3 className="font-display font-bold text-lg text-charcoal">
-              No products found matching your search
+              {t('prd.none')}
             </h3>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Try adjusting your search keywords or switching category filters to view all available products.
+              {t('prd.none.desc')}
             </p>
             <button
               type="button"
@@ -527,7 +518,7 @@ export const ProductsPage: React.FC = () => {
               }}
               className="px-4 py-2 rounded-xl bg-burgundy text-white font-bold text-xs hover:bg-burgundy-700 transition"
             >
-              Reset Filters
+              {t('prd.reset')}
             </button>
           </div>
         ) : (
@@ -559,21 +550,21 @@ export const ProductsPage: React.FC = () => {
 
                       {/* Promo Badge */}
                       {prod.badge && (
-                        <div className="absolute top-3 left-3 px-3 py-1 rounded-full bg-burgundy text-white text-[11px] font-bold uppercase tracking-wider shadow-md">
+                        <div className="absolute top-3 start-3 px-3 py-1 rounded-full bg-burgundy text-white text-[11px] font-bold uppercase tracking-wider shadow-md">
                           {prod.badge}
                         </div>
                       )}
 
                       {/* Stock Status Badge */}
-                      <div className="absolute top-3 right-3">
+                      <div className="absolute top-3 end-3">
                         {prod.inStock ? (
                           <span className="px-2.5 py-1 rounded-full bg-emerald-600/90 text-white text-[10px] font-bold backdrop-blur-xs flex items-center gap-1">
                             <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                            In Stock
+                            {t('prd.inStock')}
                           </span>
                         ) : (
                           <span className="px-2.5 py-1 rounded-full bg-slate-800/80 text-white text-[10px] font-bold backdrop-blur-xs">
-                            Sold Out
+                            {t('prd.soldOut')}
                           </span>
                         )}
                       </div>
@@ -582,8 +573,9 @@ export const ProductsPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setQuickViewProduct(prod)}
-                        className="absolute bottom-3 right-3 p-2.5 rounded-xl bg-white/90 hover:bg-white text-slate-800 shadow-md opacity-0 group-hover:opacity-100 transition-all duration-200 hover:scale-110"
-                        title="Quick Preview"
+                        className="absolute bottom-3 end-3 p-2.5 rounded-xl bg-white/90 hover:bg-white text-slate-800 shadow-md opacity-0 group-hover:opacity-100 transition-all duration-200 hover:scale-110"
+                        title={t('prd.preview')}
+                        aria-label={t('prd.preview')}
                       >
                         <Eye className="w-4 h-4 text-charcoal" />
                       </button>
@@ -595,7 +587,7 @@ export const ProductsPage: React.FC = () => {
                         <span>{prod.category}</span>
                         {hasDiscount && (
                           <span className="text-red-600 font-bold">
-                            Save ${(prod.originalPrice! - prod.price).toFixed(0)}
+                            {t('prd.save')} <bdi dir="ltr">${(prod.originalPrice! - prod.price).toFixed(0)}</bdi>
                           </span>
                         )}
                       </div>
@@ -620,7 +612,7 @@ export const ProductsPage: React.FC = () => {
                       <div>
                         <div className="flex items-baseline gap-2">
                           <span className="font-display font-black text-xl text-charcoal">
-                            ${prod.price.toFixed(2)}
+                            <bdi dir="ltr">${prod.price.toFixed(2)}</bdi>
                           </span>
                           {hasDiscount && (
                             <span className="text-xs text-slate-400 line-through">
@@ -646,7 +638,7 @@ export const ProductsPage: React.FC = () => {
                       }`}
                     >
                       <MessageCircle className="w-4 h-4" />
-                      <span>{prod.inStock ? 'Order via WhatsApp' : 'Out of Stock'}</span>
+                      <span>{prod.inStock ? t('prd.orderWa') : t('prd.outOfStock')}</span>
                     </button>
                   </div>
                 </div>
@@ -659,16 +651,16 @@ export const ProductsPage: React.FC = () => {
       {/* 4. CUSTOM INQUIRY CONCIERGE FOOTER BANNER */}
       <section className="py-16 bg-gradient-to-r from-burgundy via-burgundy-900 to-charcoal text-white relative overflow-hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-left">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-start">
             <div>
               <span className="text-gold text-xs font-bold uppercase tracking-wider block mb-1">
-                Custom International Purchasing
+                {t('prd.custom.label')}
               </span>
               <h3 className="font-display font-extrabold text-2xl sm:text-3xl">
-                Looking for a specific product from abroad?
+                {t('prd.custom.title')}
               </h3>
               <p className="text-white/70 text-sm mt-1 max-w-xl">
-                Send us any item link from Amazon, eBay, Nike, or AliExpress and our concierge team will purchase, inspect, and ship it to you.
+                {t('prd.custom.desc')}
               </p>
             </div>
             <a
@@ -680,7 +672,7 @@ export const ProductsPage: React.FC = () => {
               className="inline-flex items-center gap-2 px-8 py-3.5 rounded-full bg-gold text-charcoal font-bold text-sm hover:bg-gold-light hover:shadow-xl hover:scale-105 transition-all duration-200 flex-shrink-0 shadow-lg"
             >
               <MessageCircle className="w-5 h-5 text-burgundy fill-burgundy" />
-              <span>Request Custom Product</span>
+              <span>{t('prd.custom.btn')}</span>
             </a>
           </div>
         </div>
@@ -693,7 +685,8 @@ export const ProductsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setQuickViewProduct(null)}
-              className="absolute top-4 right-4 z-10 p-2 rounded-full bg-white/90 hover:bg-white text-slate-700 shadow-md transition"
+              aria-label={t('prd.close')}
+              className="absolute top-4 end-4 z-10 p-2.5 rounded-full bg-white/90 hover:bg-white text-slate-700 shadow-md transition"
             >
               <X className="w-5 h-5" />
             </button>
@@ -713,7 +706,7 @@ export const ProductsPage: React.FC = () => {
                   </div>
                 )}
                 {quickViewProduct.badge && (
-                  <span className="absolute top-4 left-4 px-3 py-1 rounded-full bg-burgundy text-white text-xs font-bold uppercase tracking-wider">
+                  <span className="absolute top-4 start-4 px-3 py-1 rounded-full bg-burgundy text-white text-xs font-bold uppercase tracking-wider">
                     {quickViewProduct.badge}
                   </span>
                 )}
@@ -733,7 +726,7 @@ export const ProductsPage: React.FC = () => {
                   <div className="space-y-1">
                     <div className="flex items-baseline gap-2">
                       <span className="font-display font-black text-2xl text-charcoal">
-                        ${quickViewProduct.price.toFixed(2)} USD
+                        <bdi dir="ltr">${quickViewProduct.price.toFixed(2)} USD</bdi>
                       </span>
                       {quickViewProduct.originalPrice && quickViewProduct.originalPrice > quickViewProduct.price && (
                         <span className="text-sm text-slate-400 line-through">
@@ -748,7 +741,7 @@ export const ProductsPage: React.FC = () => {
 
                   <div className="pt-2 border-t border-slate-100">
                     <h5 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                      Description & Specifications:
+                      {t('prd.specs')}
                     </h5>
                     <p className="text-xs text-slate-600 leading-relaxed max-h-48 overflow-y-auto">
                       {txt(quickViewProduct.description)}
@@ -767,10 +760,10 @@ export const ProductsPage: React.FC = () => {
                     className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    <span>Order via WhatsApp Now</span>
+                    <span>{t('prd.orderNow')}</span>
                   </button>
                   <p className="text-[11px] text-center text-slate-400">
-                    Pay upon arrival • Fast courier delivery to your doorstep
+                    {t('prd.payNote')}
                   </p>
                 </div>
               </div>

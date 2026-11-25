@@ -181,7 +181,7 @@ const Header: React.FC = () => {
                   Order Center
                 </div>
                 <div className="text-[10px] text-charcoal-lighter font-medium tracking-[0.15em] uppercase leading-none mt-0.5">
-                  Global Shopping & Shipping
+                  {t('pub.brandTag')}
                 </div>
               </div>
             </Link>
@@ -192,7 +192,7 @@ const Header: React.FC = () => {
                 <Link
                   key={link.path}
                   to={link.path}
-                  className={`nav-link px-4 py-2 rounded-sm ${isActive(link.path) ? 'active' : ''}`}
+                  className={`nav-link px-4 py-2.5 rounded-sm ${isActive(link.path) ? 'active' : ''}`}
                 >
                   {link.label}
                 </Link>
@@ -205,8 +205,9 @@ const Header: React.FC = () => {
               <button
                 id="header-search-btn"
                 onClick={() => setSearchOpen(true)}
-                title="Search"
-                className="w-9 h-9 lg:w-10 lg:h-10 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
+                title={t('pub.hdr.search')}
+                aria-label={t('pub.hdr.search')}
+                className="w-10 h-10 lg:w-11 lg:h-11 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
               >
                 <Search className="w-[18px] h-[18px]" />
               </button>
@@ -216,8 +217,9 @@ const Header: React.FC = () => {
                 <button
                   id="header-tracking-btn"
                   onClick={() => setTrackingOpen(true)}
-                  title="Track Order"
-                  className="w-9 h-9 lg:w-10 lg:h-10 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
+                  title={t('footer.track')}
+                  aria-label={t('footer.track')}
+                  className="w-10 h-10 lg:w-11 lg:h-11 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
                 >
                   <Package className="w-[18px] h-[18px]" />
                 </button>
@@ -228,8 +230,9 @@ const Header: React.FC = () => {
                 <button
                   id="header-lang-btn"
                   onClick={() => setLangOpen(!langOpen)}
-                  title="Language"
-                  className="w-9 h-9 lg:w-10 lg:h-10 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
+                  title={t('pub.hdr.lang')}
+                  aria-label={t('pub.hdr.lang')}
+                  className="w-10 h-10 lg:w-11 lg:h-11 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
                 >
                   <Globe className="w-[18px] h-[18px]" />
                 </button>
@@ -259,8 +262,9 @@ const Header: React.FC = () => {
                 <Link
                   to="/account"
                   id="header-user-btn"
-                  title="My Account"
-                  className="w-9 h-9 lg:w-10 lg:h-10 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
+                  title={t('account.title')}
+                  aria-label={t('account.title')}
+                  className="w-10 h-10 lg:w-11 lg:h-11 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
                 >
                   <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#711612] to-[#8B1E1A] text-white flex items-center justify-center font-bold text-xs shadow-sm">
                     {user.name ? user.name.charAt(0).toUpperCase() : 'U'}
@@ -270,8 +274,9 @@ const Header: React.FC = () => {
                 <Link
                   to="/login"
                   id="header-user-btn"
-                  title="Sign In"
-                  className="w-9 h-9 lg:w-10 lg:h-10 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
+                  title={t('auth.tab.login')}
+                  aria-label={t('auth.tab.login')}
+                  className="w-10 h-10 lg:w-11 lg:h-11 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
                 >
                   <UserIcon className="w-[18px] h-[18px]" />
                 </Link>
@@ -281,7 +286,8 @@ const Header: React.FC = () => {
               <button
                 id="mobile-menu-btn"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="lg:hidden w-9 h-9 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200 ml-1"
+                aria-label={t('pub.hdr.menu')}
+                className="lg:hidden w-10 h-10 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200 ms-1"
               >
                 {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
               </button>
@@ -318,7 +324,7 @@ const Header: React.FC = () => {
                     >
                       <div className="flex items-center justify-between">
                         <div className="font-bold text-sm text-slate-900">{user.name}</div>
-                        <span className="text-[11px] font-semibold text-[#711612]">View Account →</span>
+                        <span className="text-[11px] font-semibold text-[#711612]">{t('pub.menu.viewAccount')} <span className="inline-block rtl:rotate-180">→</span></span>
                       </div>
                       <div className="text-xs text-slate-500">{user.email}</div>
                       {user.customerId && (
@@ -335,15 +341,15 @@ const Header: React.FC = () => {
                         className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold text-slate-700 hover:bg-slate-100"
                       >
                         <ShieldCheck className="w-4 h-4 text-[#711612]" />
-                        <span>Admin Dashboard</span>
+                        <span>{t('pub.menu.admin')}</span>
                       </Link>
                     )}
                     <button
                       onClick={() => { setMobileMenuOpen(false); setShowLogoutModal(true); }}
-                      className="w-full flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold text-red-600 hover:bg-red-50 text-left"
+                      className="w-full flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold text-red-600 hover:bg-red-50 text-start"
                     >
                       <LogOut className="w-4 h-4" />
-                      <span>Sign Out</span>
+                      <span>{t('pub.menu.signOut')}</span>
                     </button>
                   </div>
                 ) : (
@@ -353,7 +359,7 @@ const Header: React.FC = () => {
                     className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-[#711612] to-[#8B1E1A] shadow"
                   >
                     <UserIcon className="w-4 h-4 text-[#D4AF37]" />
-                    <span>Sign In / Create Account</span>
+                    <span>{t('pub.menu.signIn')}</span>
                   </Link>
                 )}
               </div>

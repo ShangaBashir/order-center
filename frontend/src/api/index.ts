@@ -2120,7 +2120,7 @@ export const DEFAULT_WEBSITE_CONTENT: WebsiteContent = {
     "hero": {
       "badge": {
         "en": "Customer Care & Branch Network",
-        "ku": "خزمەتگوزاری کڕیاران و تۆڕی ل высەکان",
+        "ku": "خزمەتگوزاری کڕیاران و تۆڕی لقەکان",
         "ar": "خدمة العملاء وشبكة الفروع"
       },
       "title": {

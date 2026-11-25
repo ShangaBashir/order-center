@@ -226,21 +226,21 @@ export const ContactPage: React.FC = () => {
                 </div>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200/60">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Primary Line
+                  {t('con.primary')}
                 </span>
               </div>
               <h4 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-1">
-                Direct Hotline
+                {t('con.direct')}
               </h4>
               <div className="text-xl sm:text-2xl font-extrabold text-charcoal group-hover:text-brand transition-colors font-sans tracking-tight">
-                {phoneNum1}
+                <bdi dir="ltr">{phoneNum1}</bdi>
               </div>
               <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                Instant call & WhatsApp replies for orders and tracking.
+                {t('con.direct.desc')}
               </p>
             </div>
-            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand group-hover:translate-x-0.5 transition-transform">
-              <span>Call Hotline 1</span>
+            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 transition-transform">
+              <span>{t('con.call1')}</span>
               <ExternalLink className="w-4 h-4 opacity-70 group-hover:opacity-100" />
             </div>
           </a>
@@ -256,21 +256,21 @@ export const ContactPage: React.FC = () => {
                   <Phone className="w-5 h-5 group-hover:scale-110 transition-transform" />
                 </div>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200">
-                  Support Line
+                  {t('con.support')}
                 </span>
               </div>
               <h4 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-1">
-                Secondary Hotline
+                {t('con.secondary')}
               </h4>
               <div className="text-xl sm:text-2xl font-extrabold text-charcoal group-hover:text-brand transition-colors font-sans tracking-tight">
-                {phoneNum2}
+                <bdi dir="ltr">{phoneNum2}</bdi>
               </div>
               <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                Direct voice support and cargo consultations.
+                {t('con.secondary.desc')}
               </p>
             </div>
-            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand group-hover:translate-x-0.5 transition-transform">
-              <span>Call Hotline 2</span>
+            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 transition-transform">
+              <span>{t('con.call2')}</span>
               <ExternalLink className="w-4 h-4 opacity-70 group-hover:opacity-100" />
             </div>
           </a>
@@ -286,21 +286,21 @@ export const ContactPage: React.FC = () => {
                   <Mail className="w-5 h-5 group-hover:scale-110 transition-transform" />
                 </div>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-brand/5 text-brand border border-brand/20">
-                  Official Email
+                  {t('con.officialEmail')}
                 </span>
               </div>
               <h4 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-1">
-                Customer Care Desk
+                {t('con.care')}
               </h4>
               <div className="text-base sm:text-lg font-extrabold text-charcoal group-hover:text-brand transition-colors break-all tracking-tight leading-snug">
-                {emailAddr}
+                <bdi dir="ltr">{emailAddr}</bdi>
               </div>
               <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                Send official inquiries, quotes, or documents anytime.
+                {t('con.care.desc')}
               </p>
             </div>
-            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand group-hover:translate-x-0.5 transition-transform">
-              <span>Send Email</span>
+            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 transition-transform">
+              <span>{t('con.sendEmail')}</span>
               <ExternalLink className="w-4 h-4 opacity-70 group-hover:opacity-100" />
             </div>
           </a>
@@ -454,16 +454,16 @@ export const ContactPage: React.FC = () => {
                   <div data-testid="contact-fallback" className="pt-4 border-t border-slate-100 text-center text-xs text-slate-600 space-y-1.5">
                     <p className="font-semibold">{t('contact.form.fallback')}</p>
                     <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5">
-                      <a href={`tel:${phoneNum1.replace(/\s+/g, '')}`} className="inline-flex items-center gap-1.5 font-bold text-brand hover:underline" dir="ltr">
-                        <Phone className="w-3.5 h-3.5" />{phoneNum1}
+                      <a href={`tel:${phoneNum1.replace(/\s+/g, '')}`} className="inline-flex items-center gap-1.5 min-h-[40px] font-bold text-brand hover:underline">
+                        <Phone className="w-3.5 h-3.5" /><bdi dir="ltr">{phoneNum1}</bdi>
                       </a>
                       {phoneNum2 && (
-                        <a href={`tel:${phoneNum2.replace(/\s+/g, '')}`} className="inline-flex items-center gap-1.5 font-bold text-brand hover:underline" dir="ltr">
-                          <Phone className="w-3.5 h-3.5" />{phoneNum2}
+                        <a href={`tel:${phoneNum2.replace(/\s+/g, '')}`} className="inline-flex items-center gap-1.5 min-h-[40px] font-bold text-brand hover:underline">
+                          <Phone className="w-3.5 h-3.5" /><bdi dir="ltr">{phoneNum2}</bdi>
                         </a>
                       )}
-                      <a href={`mailto:${emailAddr}`} className="inline-flex items-center gap-1.5 font-bold text-brand hover:underline break-all" dir="ltr">
-                        <Mail className="w-3.5 h-3.5" />{emailAddr}
+                      <a href={`mailto:${emailAddr}`} className="inline-flex items-center gap-1.5 min-h-[40px] font-bold text-brand hover:underline break-all">
+                        <Mail className="w-3.5 h-3.5" /><bdi dir="ltr">{emailAddr}</bdi>
                       </a>
                     </div>
                   </div>
@@ -542,7 +542,7 @@ export const ContactPage: React.FC = () => {
                     <div className="pt-2 border-t border-slate-200/80 space-y-3.5 text-sm text-slate-700">
                       <div className="bg-white rounded-2xl p-4 border border-slate-200/70 shadow-xs">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                          Office Address
+                          {t('con.officeAddress')}
                         </span>
                         <div className="font-bold text-charcoal text-base leading-snug">
                           {branchAddress}
@@ -551,20 +551,20 @@ export const ContactPage: React.FC = () => {
 
                       {branchDistrict && (
                         <div className="flex items-center justify-between px-1">
-                          <span className="text-slate-500 font-medium">District:</span>
+                          <span className="text-slate-500 font-medium">{t('con.district')}</span>
                           <span className="font-bold text-charcoal">{branchDistrict}</span>
                         </div>
                       )}
 
                       {branchLandmark && (
                         <div className="flex items-center justify-between px-1">
-                          <span className="text-slate-500 font-medium">Landmark:</span>
+                          <span className="text-slate-500 font-medium">{t('con.landmark')}</span>
                           <span className="font-bold text-charcoal">{branchLandmark}</span>
                         </div>
                       )}
 
                       <div className="flex items-center justify-between px-1">
-                        <span className="text-slate-500 font-medium">City & Country:</span>
+                        <span className="text-slate-500 font-medium">{t('con.city')}</span>
                         <span className="font-bold text-charcoal">{branchCity}</span>
                       </div>
                     </div>
@@ -578,7 +578,7 @@ export const ContactPage: React.FC = () => {
                       className="w-full py-3.5 px-6 rounded-2xl bg-brand hover:bg-brand-dark text-white font-bold text-sm shadow-md hover:shadow-xl transition-all flex items-center justify-center gap-2 group cursor-pointer"
                     >
                       <Navigation className="w-4 h-4 group-hover:translate-x-0.5 transition-transform text-gold" />
-                      <span>Get Directions in Google Maps</span>
+                      <span>{t('con.directions')}</span>
                     </a>
                   </div>
                 </div>
@@ -586,7 +586,7 @@ export const ContactPage: React.FC = () => {
                 {/* Google Map Embed */}
                 <div className="lg:col-span-7 rounded-3xl overflow-hidden border border-slate-200/80 shadow-xl min-h-[420px] bg-slate-100 relative group">
                   {/* Overlay for Google Map Top-Left Card */}
-                  <div className="absolute top-3.5 left-3.5 z-10 bg-white/98 backdrop-blur-md rounded-xl p-3.5 shadow-md border border-slate-200/90 max-w-[250px] text-left">
+                  <div className="absolute top-3.5 left-3.5 z-10 bg-white/98 backdrop-blur-md rounded-xl p-3.5 shadow-md border border-slate-200/90 max-w-[250px] text-start">
                     <div className="font-bold text-sm text-charcoal flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-brand" />
                       <span>Order Center</span>
@@ -595,16 +595,16 @@ export const ContactPage: React.FC = () => {
                       {branchAddress}
                     </div>
                     <div className="flex items-center gap-1 mt-1 text-[11px] text-amber-500 font-semibold">
-                      <span>★ 5.0</span>
-                      <span className="text-slate-400 font-normal">• Verified Logistics Hub</span>
+                      <bdi dir="ltr">★ 5.0</bdi>
+                      <span className="text-slate-400 font-normal">• {t('con.verified')}</span>
                     </div>
                     <a
                       href={safeUrl(branchMapUrl)}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 mt-2.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 mt-2.5 px-3 py-1.5 min-h-[40px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
                     >
-                      <span>Open in Maps</span>
+                      <span>{t('con.openMaps')}</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   </div>
@@ -652,7 +652,7 @@ export const ContactPage: React.FC = () => {
                 {txt(con.faq.title, 'Frequently Asked Questions')}
               </h2>
               <p className="text-slate-500 text-sm mt-3">
-                Quick answers regarding shipping timelines, import duties, and customer ordering.
+                {t('con.faqIntro')}
               </p>
             </FadeSection>
 
@@ -671,7 +671,7 @@ export const ContactPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setOpenFaq(isOpen ? null : faq.id)}
-                      className="w-full p-5 text-left font-bold text-slate-900 text-sm sm:text-base flex items-center justify-between gap-4 transition"
+                      className="w-full p-5 text-start font-bold text-slate-900 text-sm sm:text-base flex items-center justify-between gap-4 transition"
                     >
                       <span className="font-display font-bold text-slate-800">{txt(faq.question)}</span>
                       <div

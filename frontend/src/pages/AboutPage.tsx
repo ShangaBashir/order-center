@@ -40,7 +40,7 @@ const FadeSection: React.FC<{ children: React.ReactNode; className?: string; del
 };
 
 export const AboutPage: React.FC = () => {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const [content, setContent] = useState<WebsiteContent | null>(null);
 
   useEffect(() => {
@@ -69,7 +69,7 @@ export const AboutPage: React.FC = () => {
       case 'ShieldCheck': return <ShieldCheck className={className} />;
       case 'Star': return <Star className={className} />;
       case 'Heart': return <Heart className={className} />;
-      case 'ArrowRight': return <ArrowRight className={className} />;
+      case 'ArrowRight': return <ArrowRight className={`${className} rtl:rotate-180`} />;
       case 'Truck': return <Truck className={className} />;
       case 'Users': return <Users className={className} />;
       case 'Plane': return <Plane className={className} />;
@@ -140,14 +140,14 @@ export const AboutPage: React.FC = () => {
                   : "Based in the Kurdistan Region of Iraq, we serve customers across the region by purchasing products from leading international platforms."}
               </p>
               <Link to="/contact" className="btn-primary">
-                Get In Touch <ArrowRight className="w-4 h-4" />
+                {t('about.getInTouch')} <ArrowRight className="w-4 h-4 rtl:rotate-180" />
               </Link>
             </FadeSection>
 
             {/* Visual Panel */}
             <FadeSection delay={150}>
               <div className="relative">
-                <div className="aspect-square rounded-2xl bg-gradient-to-br from-brand/10 to-gold/10 border border-bg-dark overflow-hidden p-8 flex flex-col justify-between shadow-sm relative">
+                <div className="sm:aspect-square rounded-2xl bg-gradient-to-br from-brand/10 to-gold/10 border border-bg-dark overflow-hidden p-6 sm:p-8 flex flex-col justify-between gap-6 shadow-sm relative">
                   {/* Decorative background image if provided */}
                   {about?.whoWeAre.image && (
                     <div className="absolute inset-0 z-0 opacity-15 overflow-hidden">
@@ -182,15 +182,15 @@ export const AboutPage: React.FC = () => {
                   </div>
 
                   {/* Dynamic Stats */}
-                  <div className="relative z-10 grid grid-cols-3 gap-4 pt-6 border-t border-bg-dark">
+                  <div className="relative z-10 grid grid-cols-3 gap-2 sm:gap-4 p-3 sm:p-4 rounded-xl bg-white/85 backdrop-blur-sm border border-bg-dark shadow-sm">
                     {(about?.whoWeAre.stats || [
                       { id: '1', value: '5+', label: { en: 'Years', ku: 'ساڵ', ar: 'سنوات' } },
                       { id: '2', value: '10K+', label: { en: 'Orders', ku: 'داواکاری', ar: 'طلب' } },
                       { id: '3', value: '50+', label: { en: 'Websites', ku: 'ماڵپەڕ', ar: 'موقع' } },
                     ]).map((s) => (
                       <div key={s.id} className="text-center">
-                        <div className="font-display font-bold text-brand text-2xl">{s.value}</div>
-                        <div className="text-charcoal-lighter text-xs mt-0.5">{txt(s.label)}</div>
+                        <div className="font-display font-bold text-brand text-xl sm:text-2xl"><bdi dir="ltr">{s.value}</bdi></div>
+                        <div className="text-charcoal text-xs font-semibold mt-0.5 leading-snug break-words">{txt(s.label)}</div>
                       </div>
                     ))}
                   </div>
@@ -349,7 +349,7 @@ export const AboutPage: React.FC = () => {
                       </span>
                     </div>
                     {!isLast && (
-                      <ChevronRight className="w-5 h-5 text-gold flex-shrink-0" />
+                      <ChevronRight className="w-5 h-5 text-gold flex-shrink-0 rtl:rotate-180" />
                     )}
                   </React.Fragment>
                 );
@@ -395,7 +395,7 @@ export const AboutPage: React.FC = () => {
             </p>
             <div className="flex flex-wrap justify-center gap-4">
               <Link to="/services" className="btn-primary">
-                {about ? txt(about.cta.primaryBtn, 'Explore Services') : 'Explore Services'} <ArrowRight className="w-4 h-4" />
+                {about ? txt(about.cta.primaryBtn, 'Explore Services') : 'Explore Services'} <ArrowRight className="w-4 h-4 rtl:rotate-180" />
               </Link>
               <Link to="/contact" className="btn-outline">
                 {about ? txt(about.cta.secondaryBtn, 'Contact Us') : 'Contact Us'}

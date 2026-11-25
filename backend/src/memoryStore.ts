@@ -1301,7 +1301,7 @@ class MemoryStore {
       "hero": {
             "badge": {
                   "en": "Customer Care & Branch Network",
-                  "ku": "خزمەتگوزاری کڕیاران و تۆڕی ل высەکان",
+                  "ku": "خزمەتگوزاری کڕیاران و تۆڕی لقەکان",
                   "ar": "خدمة العملاء وشبكة الفروع"
             },
             "title": {

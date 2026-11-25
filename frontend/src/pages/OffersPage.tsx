@@ -114,22 +114,22 @@ export const OffersPage: React.FC = () => {
               <div className="flex items-center gap-2.5 bg-white/10 backdrop-blur-md px-3.5 py-2.5 rounded-xl border border-white/10">
                 <Check className="w-5 h-5 text-[#D4AF37] flex-shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-white">100% Tested</div>
-                  <div className="text-[10px] text-white/60">Verified working codes</div>
+                  <div className="text-xs font-bold text-white">{t('off.t.tested')}</div>
+                  <div className="text-[10px] text-white/60">{t('off.t.tested.sub')}</div>
                 </div>
               </div>
               <div className="flex items-center gap-2.5 bg-white/10 backdrop-blur-md px-3.5 py-2.5 rounded-xl border border-white/10">
                 <Gift className="w-5 h-5 text-[#D4AF37] flex-shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-white">Exclusive Deals</div>
-                  <div className="text-[10px] text-white/60">Global partner rates</div>
+                  <div className="text-xs font-bold text-white">{t('off.t.exclusive')}</div>
+                  <div className="text-[10px] text-white/60">{t('off.t.exclusive.sub')}</div>
                 </div>
               </div>
               <div className="flex items-center gap-2.5 bg-white/10 backdrop-blur-md px-3.5 py-2.5 rounded-xl border border-white/10 col-span-2 sm:col-span-1">
                 <Clock className="w-5 h-5 text-[#D4AF37] flex-shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-white">Updated Daily</div>
-                  <div className="text-[10px] text-white/60">Fresh coupons added</div>
+                  <div className="text-xs font-bold text-white">{t('off.t.daily')}</div>
+                  <div className="text-[10px] text-white/60">{t('off.t.daily.sub')}</div>
                 </div>
               </div>
             </div>
@@ -162,16 +162,16 @@ export const OffersPage: React.FC = () => {
           {/* Filter Chips */}
           <div className="flex flex-wrap items-center justify-center gap-2 mb-14">
             {[
-              { id: 'all', label: 'All Deals' },
-              { id: 'shipping', label: 'Shipping Discounts' },
-              { id: 'welcome', label: 'New Customer' },
-              { id: 'special', label: 'Special Promos' },
+              { id: 'all', label: t('off.cat.all') },
+              { id: 'shipping', label: t('off.cat.shipping') },
+              { id: 'welcome', label: t('off.cat.welcome') },
+              { id: 'special', label: t('off.cat.special') },
             ].map(cat => (
               <button
                 key={cat.id}
                 type="button"
                 onClick={() => setSelectedFilter(cat.id)}
-                className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all duration-200 cursor-pointer ${
+                className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-extrabold transition-all duration-200 cursor-pointer ${
                   selectedFilter === cat.id
                     ? 'bg-[#711612] text-white shadow-md shadow-[#711612]/25 scale-105'
                     : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90'
@@ -195,25 +195,25 @@ export const OffersPage: React.FC = () => {
                     {/* Top Status */}
                     <div className="flex items-center justify-between gap-2 mb-4">
                       <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#711612]/10 text-[#711612] uppercase tracking-wider">
-                        {txt(deal.badge)}
+                        <bdi>{txt(deal.badge)}</bdi>
                       </span>
                       <span className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full flex items-center gap-1.5">
                         <Clock className="w-3.5 h-3.5 text-amber-600" />
-                        <span>{txt(deal.validUntil)}</span>
+                        <span><bdi>{txt(deal.validUntil)}</bdi></span>
                       </span>
                     </div>
 
                     {/* Discount Highlight */}
                     <div className="text-3xl sm:text-4xl font-black text-[#711612] tracking-tight mb-2">
-                      {deal.discount}
+                      <bdi>{deal.discount}</bdi>
                     </div>
 
                     <h3 className="font-display font-bold text-xl text-slate-900 mb-3 group-hover:text-[#711612] transition-colors leading-snug">
-                      {txt(deal.title)}
+                      <bdi>{txt(deal.title)}</bdi>
                     </h3>
 
                     <p className="text-slate-600 text-sm leading-relaxed mb-6 font-normal">
-                      {txt(deal.description)}
+                      <bdi>{txt(deal.description)}</bdi>
                     </p>
 
                     {/* Promo Code Copy Bar */}
@@ -221,9 +221,9 @@ export const OffersPage: React.FC = () => {
                       <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-3">
                         <div>
                           <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block mb-0.5">
-                            Promo Voucher Code
+                            {t('off.code')}
                           </span>
-                          <span className="font-mono font-black text-sm text-[#711612] tracking-wider">
+                          <span dir="ltr" className="font-mono font-black text-sm text-[#711612] tracking-wider">
                             {deal.code}
                           </span>
                         </div>
@@ -231,7 +231,7 @@ export const OffersPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleCopyCode(deal.code!)}
-                          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 flex items-center gap-1.5 shadow-xs cursor-pointer ${
+                          className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 flex items-center gap-1.5 shadow-xs cursor-pointer ${
                             copiedCode === deal.code
                               ? 'bg-emerald-600 text-white scale-105'
                               : 'bg-[#711612] hover:bg-[#5A0E0B] text-white'
@@ -240,12 +240,12 @@ export const OffersPage: React.FC = () => {
                           {copiedCode === deal.code ? (
                             <>
                               <Check className="w-3.5 h-3.5" />
-                              <span>Copied!</span>
+                              <span>{t('off.copied')}</span>
                             </>
                           ) : (
                             <>
                               <Copy className="w-3.5 h-3.5" />
-                              <span>Copy Code</span>
+                              <span>{t('off.copy')}</span>
                             </>
                           )}
                         </button>
@@ -254,14 +254,14 @@ export const OffersPage: React.FC = () => {
                   </div>
 
                   {/* Card Action Link */}
-                  <div className="px-7 py-4 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between text-xs">
-                    <span className="text-slate-500 font-medium">Valid on international link orders</span>
+                  <div className="px-7 py-2 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
+                    <span className="text-slate-500 font-medium">{t('off.valid')}</span>
                     <Link
                       to="/"
-                      className="font-extrabold text-[#711612] hover:text-[#94201C] flex items-center gap-1 group-hover:translate-x-0.5 transition-transform"
+                      className="min-h-[40px] flex-shrink-0 font-extrabold text-[#711612] hover:text-[#94201C] flex items-center gap-1 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 transition-transform"
                     >
-                      <span>Redeem Deal</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <span>{t('off.redeem')}</span>
+                      <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
                     </Link>
                   </div>
                 </div>
@@ -280,7 +280,7 @@ export const OffersPage: React.FC = () => {
                   {txt(off?.storeDeals?.title, 'Verified Partner Coupons')}
                 </h3>
                 <p className="text-slate-500 text-xs sm:text-sm">
-                  Active verified discount codes for top global retailers.
+                  {t('off.store.desc')}
                 </p>
               </FadeSection>
 
@@ -290,8 +290,8 @@ export const OffersPage: React.FC = () => {
                     <div className="p-6 rounded-2xl border border-slate-200/80 bg-white shadow-md hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between h-full group">
                       <div>
                         {/* Store Header */}
-                        <div className="flex items-center justify-between mb-4">
-                          <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#711612]/15 to-[#D4AF37]/20 text-[#711612] font-black flex items-center justify-center text-sm border border-[#711612]/10 shadow-xs">
                               {store.storeName ? store.storeName.slice(0, 2).toUpperCase() : 'ST'}
                             </div>
@@ -300,31 +300,31 @@ export const OffersPage: React.FC = () => {
                                 {store.storeName}
                               </h4>
                               <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
-                                {txt(store.category, 'Global Retail')}
+                                {txt(store.category, t('off.store.cat'))}
                               </span>
                             </div>
                           </div>
 
                           <span className="px-2.5 py-1 rounded-lg text-xs font-black text-[#711612] bg-[#711612]/10 border border-[#711612]/20">
-                            {store.discount}
+                            <bdi>{store.discount}</bdi>
                           </span>
                         </div>
 
                         <p className="text-slate-600 text-xs leading-relaxed mb-4">
-                          {txt(store.description, 'Save on your purchase by applying this code.')}
+                          <bdi>{txt(store.description, t('off.store.save'))}</bdi>
                         </p>
                       </div>
 
                       {/* Code copy bar */}
                       <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                        <div className="font-mono font-bold text-xs text-slate-800 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
+                        <div dir="ltr" className="font-mono font-bold text-xs text-slate-800 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
                           {store.code}
                         </div>
 
                         <button
                           type="button"
                           onClick={() => handleCopyCode(store.code)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
+                          className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
                             copiedCode === store.code
                               ? 'bg-emerald-600 text-white'
                               : 'bg-slate-900 hover:bg-[#711612] text-white'
@@ -333,12 +333,12 @@ export const OffersPage: React.FC = () => {
                           {copiedCode === store.code ? (
                             <>
                               <Check className="w-3 h-3" />
-                              <span>Copied</span>
+                              <span>{t('off.copied')}</span>
                             </>
                           ) : (
                             <>
                               <Copy className="w-3 h-3" />
-                              <span>Copy</span>
+                              <span>{t('off.copyShort')}</span>
                             </>
                           )}
                         </button>
@@ -354,10 +354,10 @@ export const OffersPage: React.FC = () => {
           <div className="mt-20 p-8 sm:p-12 rounded-3xl bg-gradient-to-br from-white to-[#FAF8F5] border border-slate-200/90 shadow-lg">
             <div className="text-center max-w-xl mx-auto mb-10">
               <span className="text-xs font-extrabold uppercase tracking-widest text-[#711612] block mb-1">
-                How It Works
+                {t('footer.how')}
               </span>
               <h3 className="font-display font-extrabold text-2xl text-slate-900">
-                Redeem Any Promo in 3 Simple Steps
+                {t('off.how.title')}
               </h3>
             </div>
 
@@ -366,9 +366,9 @@ export const OffersPage: React.FC = () => {
                 <div className="w-10 h-10 rounded-full bg-[#711612]/10 text-[#711612] font-black text-sm flex items-center justify-center mx-auto">
                   1
                 </div>
-                <h4 className="font-bold text-sm text-slate-900">Copy Voucher Code</h4>
+                <h4 className="font-bold text-sm text-slate-900">{t('off.s1')}</h4>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  Click Copy Code on any deal above to save it to your clipboard.
+                  {t('off.s1.desc')}
                 </p>
               </div>
 
@@ -376,9 +376,9 @@ export const OffersPage: React.FC = () => {
                 <div className="w-10 h-10 rounded-full bg-[#711612]/10 text-[#711612] font-black text-sm flex items-center justify-center mx-auto">
                   2
                 </div>
-                <h4 className="font-bold text-sm text-slate-900">Paste Product Link</h4>
+                <h4 className="font-bold text-sm text-slate-900">{t('off.s2')}</h4>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  Go to our home page and paste your item URL in the order box.
+                  {t('off.s2.desc')}
                 </p>
               </div>
 
@@ -386,9 +386,9 @@ export const OffersPage: React.FC = () => {
                 <div className="w-10 h-10 rounded-full bg-[#711612]/10 text-[#711612] font-black text-sm flex items-center justify-center mx-auto">
                   3
                 </div>
-                <h4 className="font-bold text-sm text-slate-900">Discount Applied</h4>
+                <h4 className="font-bold text-sm text-slate-900">{t('off.s3')}</h4>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  Our team automatically validates and applies your savings to your final invoice.
+                  {t('off.s3.desc')}
                 </p>
               </div>
             </div>
@@ -403,27 +403,27 @@ export const OffersPage: React.FC = () => {
           <FadeSection>
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 text-xs font-bold text-white mb-4 border border-white/20 backdrop-blur-md">
               <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>Have a Link with a Discount?</span>
+              <span>{t('off.cta.badge')}</span>
             </div>
             <h2 className="font-display font-extrabold text-3xl sm:text-4xl text-white tracking-tight mb-4">
-              Send Your Link & Save Today
+              {t('off.cta.title')}
             </h2>
             <p className="text-white/80 text-sm sm:text-base leading-relaxed max-w-xl mx-auto mb-8">
-              We purchase directly on international platforms and ensure all current sales and discount codes are honored.
+              {t('off.cta.desc')}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-4">
               <Link
                 to="/"
                 className="px-8 py-3.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-amber-300 hover:from-amber-400 hover:to-amber-200 text-slate-950 font-extrabold text-sm shadow-xl transition-all duration-200 flex items-center gap-2"
               >
-                <span>Shop with Link Now</span>
-                <ArrowRight className="w-4 h-4" />
+                <span>{t('pub.shopLink')}</span>
+                <ArrowRight className="w-4 h-4 rtl:rotate-180" />
               </Link>
               <Link
                 to="/contact"
                 className="px-8 py-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-extrabold text-sm border border-white/20 backdrop-blur-md transition-all"
               >
-                <span>Inquire About Deals</span>
+                <span>{t('off.cta.inquire')}</span>
               </Link>
             </div>
           </FadeSection>

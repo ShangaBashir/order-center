@@ -36,11 +36,18 @@ const WHY_US = [
 ];
 
 const STATS = [
-  { value: '10,000+', label: 'Orders Delivered', icon: 'Package' },
-  { value: '50+', label: 'Global Websites', icon: 'Globe' },
-  { value: '98%', label: 'Customer Satisfaction', icon: 'Star' },
-  { value: '24/7', label: 'Customer Support', icon: 'Headphones' },
+  { value: '10,000+', labelKey: 'home.stat.orders', icon: 'Package' },
+  { value: '50+', labelKey: 'home.stat.websites', icon: 'Globe' },
+  { value: '98%', labelKey: 'home.stat.sat', icon: 'Star' },
+  { value: '24/7', labelKey: 'home.stat.support', icon: 'Headphones' },
 ];
+
+// Puts an isolated LTR value (number, percent) into a translated sentence at {token}, so RTL
+// languages keep "98%" or "10,000+" in the right order.
+const withValue = (text: string, token: string, value: string): React.ReactNode => {
+  const [before, after = ''] = text.split(token);
+  return <>{before}<bdi dir="ltr">{value}</bdi>{after}</>;
+};
 
 // ── Animated counter hook ─────────────────────────────────────────────────────────────
 function useIntersectionObserver(ref: React.RefObject<HTMLElement | null>, options?: IntersectionObserverInit) {
@@ -111,6 +118,8 @@ const HomePage: React.FC = () => {
   };
 
   const home = content?.home;
+  const hiwItems: any[] = home?.howItWorks?.items && home.howItWorks.items.length > 0 ? home.howItWorks.items : HOW_IT_WORKS;
+  const featureItems: any[] = home?.features?.items && home.features.items.length > 0 ? home.features.items : WHY_US;
   const heroImages: string[] = React.useMemo(() => {
     if (home?.hero?.bannerImages && home.hero.bannerImages.length > 0) {
       return home.hero.bannerImages.filter(Boolean);
@@ -198,7 +207,7 @@ const HomePage: React.FC = () => {
               <div className="flex flex-wrap gap-4">
                 <Link to="/services" className="btn-gold text-base px-8 py-4">
                   {home ? txt(home.hero.primaryBtn, t('hero.cta1')) : t('hero.cta1')}
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                 </Link>
                 <button
                   onClick={() => document.getElementById('header-tracking-btn')?.click()}
@@ -213,10 +222,10 @@ const HomePage: React.FC = () => {
               <div className="flex flex-wrap items-center gap-6 mt-10 pt-8 border-t border-white/10">
                 {(home?.stats?.items && home.stats.items.length > 0 ? home.stats.items : STATS).slice(0, 3).map((stat: any, i: number) => {
                   const val = stat.value;
-                  const lbl = stat.label ? (typeof stat.label === 'string' ? stat.label : txt(stat.label)) : '';
+                  const lbl = stat.labelKey ? t(stat.labelKey) : stat.label ? (typeof stat.label === 'string' ? stat.label : txt(stat.label)) : '';
                   return (
                     <div key={stat.id || i} className="text-center">
-                      <div className="font-display font-bold text-gold text-2xl">{val}</div>
+                      <div className="font-display font-bold text-gold text-2xl"><bdi dir="ltr">{val}</bdi></div>
                       <div className="text-white/50 text-xs mt-0.5">{lbl}</div>
                     </div>
                   );
@@ -299,24 +308,24 @@ const HomePage: React.FC = () => {
                   </div>
 
                   {/* Floating badge 1 */}
-                  <div className="absolute -bottom-4 -left-4 z-20 bg-white/95 backdrop-blur-md p-3 rounded-xl shadow-xl border border-slate-100 flex items-center gap-2.5">
+                  <div className="absolute -bottom-4 left-2 sm:-left-4 z-20 bg-white/95 backdrop-blur-md p-3 rounded-xl shadow-xl border border-slate-100 flex items-center gap-2.5">
                     <div className="w-9 h-9 rounded-lg bg-[#711612]/10 text-[#711612] flex items-center justify-center">
                       <Package className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="text-xs font-bold text-slate-800">Global Shipping</div>
-                      <div className="text-[10px] text-slate-500 font-medium">Delivered to Kurdistan & Iraq</div>
+                      <div className="text-xs font-bold text-slate-800">{t('home.badge.ship')}</div>
+                      <div className="text-[10px] text-slate-500 font-medium">{t('home.badge.ship.sub')}</div>
                     </div>
                   </div>
 
                   {/* Floating badge 2 */}
-                  <div className="absolute -top-4 -right-4 z-20 bg-white/95 backdrop-blur-md p-3 rounded-xl shadow-xl border border-slate-100 flex items-center gap-2.5">
+                  <div className="absolute -top-4 right-2 sm:-right-4 z-20 bg-white/95 backdrop-blur-md p-3 rounded-xl shadow-xl border border-slate-100 flex items-center gap-2.5">
                     <div className="w-9 h-9 rounded-lg bg-gold/15 text-gold-dark flex items-center justify-center">
                       <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
                     </div>
                     <div>
-                      <div className="text-xs font-bold text-slate-800">98% Satisfaction</div>
-                      <div className="text-[10px] text-slate-500 font-medium">Trusted by customers</div>
+                      <div className="text-xs font-bold text-slate-800">{withValue(t('home.badge.sat'), '{p}', '98%')}</div>
+                      <div className="text-[10px] text-slate-500 font-medium">{t('home.badge.sat.sub')}</div>
                     </div>
                   </div>
                 </div>
@@ -343,11 +352,8 @@ const HomePage: React.FC = () => {
             <p className="section-subtitle mx-auto">{home ? txt(home.howItWorks.subtitle, t('hiw.subtitle')) : t('hiw.subtitle')}</p>
           </FadeSection>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
-            {(home?.howItWorks?.items && home.howItWorks.items.length > 0
-              ? home.howItWorks.items
-              : HOW_IT_WORKS
-            ).map((step: any, i: number) => {
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${hiwItems.length % 4 === 0 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-6 lg:gap-8`}>
+            {hiwItems.map((step: any, i: number) => {
               const numStr = step.stepNumber || step.num || String(i + 1).padStart(2, '0');
               const titleStr = step.title ? txt(step.title) : t(step.key);
               const descStr = step.description ? txt(step.description) : t(step.descKey);
@@ -356,7 +362,7 @@ const HomePage: React.FC = () => {
               return (
                 <FadeSection key={step.id || step.num || i} style={{ transitionDelay: `${i * 80}ms` } as React.CSSProperties}>
                   <div className="premium-card group p-7 relative overflow-hidden h-full">
-                    <div className="absolute top-4 right-4 font-display font-bold text-7xl text-charcoal/[0.04] leading-none select-none">
+                    <div className="absolute top-4 end-4 font-display font-bold text-7xl text-charcoal/[0.04] leading-none select-none pointer-events-none" aria-hidden="true">
                       {numStr}
                     </div>
                     <div className={`w-12 h-12 rounded-sm flex items-center justify-center mb-5 transition-all duration-300 ${
@@ -364,12 +370,12 @@ const HomePage: React.FC = () => {
                         ? 'bg-gold/15 text-gold-dark group-hover:bg-gold group-hover:text-white'
                         : 'bg-brand/10 text-brand group-hover:bg-brand group-hover:text-white'
                     }`}>
-                      {renderIcon(step.icon || 'Sparkles', 'w-5 h-5')}
+                      {renderIcon(step.icon || 'Sparkles', step.icon === 'ArrowRight' ? 'w-5 h-5 rtl:rotate-180' : 'w-5 h-5')}
                     </div>
                     <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase mb-3 ${
                       isGold ? 'bg-gold/15 text-gold-dark' : 'bg-brand/10 text-brand'
                     }`}>
-                      Step {numStr}
+                      {withValue(t('home.step'), '{n}', numStr)}
                     </div>
                     <h3 className="font-display font-bold text-charcoal text-lg mb-2">{titleStr}</h3>
                     <p className="text-charcoal-lighter text-sm leading-relaxed">{descStr}</p>
@@ -420,7 +426,7 @@ const HomePage: React.FC = () => {
                       }}
                     >
                       {/* External Link Icon in top right */}
-                      <div className="absolute top-2.5 right-2.5 opacity-0 group-hover:opacity-100 transition-all duration-200 text-slate-400 group-hover:text-[#711612]">
+                      <div className="absolute top-2.5 end-2.5 opacity-0 group-hover:opacity-100 transition-all duration-200 text-slate-400 group-hover:text-[#711612]">
                         <ExternalLink className="w-3.5 h-3.5" />
                       </div>
 
@@ -435,7 +441,7 @@ const HomePage: React.FC = () => {
                         </div>
                       ) : (
                         <div
-                          className="font-display font-bold text-xl tracking-tight group-hover:scale-105 transition-transform duration-200"
+                          className="font-display font-bold text-lg sm:text-xl tracking-tight whitespace-nowrap max-w-full group-hover:scale-105 transition-transform duration-200"
                           style={{ color: partner.color || '#111827' }}
                         >
                           {partner.abbr || partner.name}
@@ -455,7 +461,7 @@ const HomePage: React.FC = () => {
           <FadeSection className="mt-8 text-center">
             <p className="text-sm text-charcoal-lighter">
               {content?.home?.globalWebsites?.bottomNote?.[language] ||
-                "And many more international websites — if it's online, we can get it for you."}
+                t('home.more')}
             </p>
           </FadeSection>
         </div>
@@ -470,7 +476,7 @@ const HomePage: React.FC = () => {
               : STATS
             ).map((stat: any, i: number) => {
               const val = stat.value;
-              const lbl = stat.label ? (typeof stat.label === 'string' ? stat.label : txt(stat.label)) : '';
+              const lbl = stat.labelKey ? t(stat.labelKey) : stat.label ? (typeof stat.label === 'string' ? stat.label : txt(stat.label)) : '';
               const iconName = stat.icon || 'Star';
               return (
                 <FadeSection key={stat.id || i} className="text-center">
@@ -478,7 +484,7 @@ const HomePage: React.FC = () => {
                     {renderIcon(iconName, 'w-5 h-5 text-gold')}
                   </div>
                   <div className="font-display font-bold text-white text-3xl lg:text-4xl mb-1">
-                    {val}
+                    <bdi dir="ltr">{val}</bdi>
                   </div>
                   <div className="text-white/50 text-sm">{lbl}</div>
                 </FadeSection>
@@ -498,11 +504,8 @@ const HomePage: React.FC = () => {
             <p className="section-subtitle mx-auto">{home ? txt(home.features.subtitle, t('why.subtitle')) : t('why.subtitle')}</p>
           </FadeSection>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {(home?.features?.items && home.features.items.length > 0
-              ? home.features.items
-              : WHY_US
-            ).map((item: any, i: number) => {
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${featureItems.length % 4 === 0 ? 'lg:grid-cols-2 xl:grid-cols-4' : 'lg:grid-cols-3'} gap-6`}>
+            {featureItems.map((item: any, i: number) => {
               const titleStr = item.title ? txt(item.title) : t(item.key);
               const descStr = item.description ? txt(item.description) : t(item.descKey);
               const iconName = item.icon || 'Zap';
@@ -539,7 +542,7 @@ const HomePage: React.FC = () => {
             <div className="flex flex-wrap justify-center gap-4">
               <Link to="/services" className="btn-primary text-base px-9 py-4">
                 {home ? txt(home.cta.primaryBtn, t('cta.btn1')) : t('cta.btn1')}
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4 rtl:rotate-180" />
               </Link>
               <Link to="/contact" className="btn-outline text-base px-9 py-4">
                 {t('cta.btn2')}
@@ -549,10 +552,10 @@ const HomePage: React.FC = () => {
             {/* Trust indicators */}
             <div className="mt-12 flex flex-wrap justify-center gap-8 pt-8 border-t border-bg-dark">
               {[
-                { icon: ShieldCheck, label: 'Secure Payments' },
-                { icon: Truck, label: 'Fast Delivery' },
-                { icon: Users, label: '10,000+ Customers' },
-                { icon: Award, label: 'Quality Guaranteed' },
+                { icon: ShieldCheck, label: t('home.trust.secure') },
+                { icon: Truck, label: t('home.trust.fast') },
+                { icon: Users, label: withValue(t('home.trust.customers'), '{n}', '10,000+') },
+                { icon: Award, label: t('home.trust.quality') },
               ].map(({ icon: Icon, label }, i) => (
                 <div key={i} className="flex items-center gap-2 text-charcoal-lighter text-sm">
                   <Icon className="w-4 h-4 text-gold" />

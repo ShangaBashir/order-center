@@ -37,7 +37,8 @@ const FadeSection: React.FC<{ children: React.ReactNode; className?: string; del
 };
 
 export const ServicesPage: React.FC = () => {
-  const { language, t } = useLanguage();
+  const { language, t, direction } = useLanguage();
+  const isRtl = direction === 'rtl';
   const [content, setContent] = useState<WebsiteContent | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [calcCountry, setCalcCountry] = useState<string>('usa');
@@ -65,12 +66,12 @@ export const ServicesPage: React.FC = () => {
 
   // Rate calculator estimations
   const countryRates: Record<string, { name: string; flag: string; ratePerKg: number; baseFee: number; days: string }> = {
-    usa: { name: 'USA', flag: '🇺🇸', ratePerKg: 12, baseFee: 5, days: '5–8 Days' },
-    uk: { name: 'UK', flag: '🇬🇧', ratePerKg: 11, baseFee: 5, days: '4–7 Days' },
-    turkey: { name: 'Turkey', flag: '🇹🇷', ratePerKg: 7, baseFee: 4, days: '2–4 Days' },
-    china: { name: 'China', flag: '🇨🇳', ratePerKg: 9, baseFee: 5, days: '6–10 Days' },
-    uae: { name: 'UAE', flag: '🇦🇪', ratePerKg: 8, baseFee: 4, days: '3–5 Days' },
-    europe: { name: 'Europe', flag: '🇪🇺', ratePerKg: 11, baseFee: 5, days: '5–8 Days' },
+    usa: { name: t('svc.c.usa'), flag: '🇺🇸', ratePerKg: 12, baseFee: 5, days: '5–8' },
+    uk: { name: t('svc.c.uk'), flag: '🇬🇧', ratePerKg: 11, baseFee: 5, days: '4–7' },
+    turkey: { name: t('svc.c.turkey'), flag: '🇹🇷', ratePerKg: 7, baseFee: 4, days: '2–4' },
+    china: { name: t('svc.c.china'), flag: '🇨🇳', ratePerKg: 9, baseFee: 5, days: '6–10' },
+    uae: { name: t('svc.c.uae'), flag: '🇦🇪', ratePerKg: 8, baseFee: 4, days: '3–5' },
+    europe: { name: t('svc.c.europe'), flag: '🇪🇺', ratePerKg: 11, baseFee: 5, days: '5–8' },
   };
 
   const currentCountry = countryRates[calcCountry] || countryRates.usa;
@@ -120,22 +121,22 @@ export const ServicesPage: React.FC = () => {
               <div className="flex items-center gap-2.5 bg-white/10 backdrop-blur-md px-3.5 py-2.5 rounded-xl border border-white/10">
                 <ShieldCheck className="w-5 h-5 text-[#D4AF37] flex-shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-white">100% Insured</div>
-                  <div className="text-[10px] text-white/60">Full damage guarantee</div>
+                  <div className="text-xs font-bold text-white">{t('svc.b.insured')}</div>
+                  <div className="text-[10px] text-white/60">{t('svc.b.insured.sub')}</div>
                 </div>
               </div>
               <div className="flex items-center gap-2.5 bg-white/10 backdrop-blur-md px-3.5 py-2.5 rounded-xl border border-white/10">
                 <Truck className="w-5 h-5 text-[#D4AF37] flex-shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-white">Doorstep Transit</div>
-                  <div className="text-[10px] text-white/60">All Iraqi governorates</div>
+                  <div className="text-xs font-bold text-white">{t('svc.b.door')}</div>
+                  <div className="text-[10px] text-white/60">{t('svc.b.door.sub')}</div>
                 </div>
               </div>
               <div className="flex items-center gap-2.5 bg-white/10 backdrop-blur-md px-3.5 py-2.5 rounded-xl border border-white/10 col-span-2 sm:col-span-1">
                 <Zap className="w-5 h-5 text-[#D4AF37] flex-shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-white">Direct Flights</div>
-                  <div className="text-[10px] text-white/60">Fast regular routes</div>
+                  <div className="text-xs font-bold text-white">{t('svc.b.flights')}</div>
+                  <div className="text-[10px] text-white/60">{t('svc.b.flights.sub')}</div>
                 </div>
               </div>
             </div>
@@ -168,17 +169,17 @@ export const ServicesPage: React.FC = () => {
           {/* Service Category Filter Chips */}
           <div className="flex flex-wrap items-center justify-center gap-2 mb-14">
             {[
-              { id: 'all', label: 'All Services' },
-              { id: 'express', label: 'Express Shipping' },
-              { id: 'shopper', label: 'Personal Shopper' },
-              { id: 'customs', label: 'Customs & Clearance' },
-              { id: 'door', label: 'Door Delivery' },
+              { id: 'all', label: t('svc.cat.all') },
+              { id: 'express', label: t('svc.cat.express') },
+              { id: 'shopper', label: t('svc.cat.shopper') },
+              { id: 'customs', label: t('svc.cat.customs') },
+              { id: 'door', label: t('svc.cat.door') },
             ].map(cat => (
               <button
                 key={cat.id}
                 type="button"
                 onClick={() => setSelectedCategory(cat.id)}
-                className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all duration-200 cursor-pointer ${
+                className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-extrabold transition-all duration-200 cursor-pointer ${
                   selectedCategory === cat.id
                     ? 'bg-[#711612] text-white shadow-md shadow-[#711612]/25 scale-105'
                     : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/90'
@@ -209,7 +210,7 @@ export const ServicesPage: React.FC = () => {
                       {item.featured && (
                         <span className="px-3 py-1 rounded-full text-[10px] font-black tracking-widest uppercase bg-gradient-to-r from-[#D4AF37] to-amber-400 text-slate-950 shadow-xs flex items-center gap-1">
                           <Sparkles className="w-3 h-3 fill-current" />
-                          <span>Featured</span>
+                          <span>{t('svc.featured')}</span>
                         </span>
                       )}
                     </div>
@@ -243,13 +244,13 @@ export const ServicesPage: React.FC = () => {
                     <div className="pt-2 flex items-center justify-between">
                       <Link
                         to="/"
-                        className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#711612] group-hover:text-[#94201C] transition-colors"
+                        className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-extrabold text-[#711612] group-hover:text-[#94201C] transition-colors"
                       >
-                        <span>Request Service</span>
-                        <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform duration-200" />
+                        <span>{t('svc.request')}</span>
+                        <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180 group-hover:translate-x-1 rtl:group-hover:-translate-x-1 transition-transform duration-200" />
                       </Link>
                       <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                        Active 24/7
+                        {t('svc.active')}
                       </span>
                     </div>
                   </div>
@@ -273,20 +274,20 @@ export const ServicesPage: React.FC = () => {
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#711612] uppercase tracking-wider mb-2">
                     <Calculator className="w-4 h-4" />
-                    <span>Instant Rate Estimator</span>
+                    <span>{t('svc.calc.label')}</span>
                   </div>
                   <h3 className="font-display font-extrabold text-2xl sm:text-3xl text-slate-900">
-                    Estimate Shipping to Iraq
+                    {t('svc.calc.title')}
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                    Calculate estimated air freight charges and transit timelines from international origins.
+                    {t('svc.calc.desc')}
                   </p>
                 </div>
 
                 {/* Country Selector */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                    1. Select Origin Country
+                    {t('svc.calc.country')}
                   </label>
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                     {Object.entries(countryRates).map(([k, c]) => (
@@ -311,9 +312,9 @@ export const ServicesPage: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                      2. Package Weight (Kg)
+                      {t('svc.calc.weight')}
                     </label>
-                    <span className="text-xs font-black text-[#711612]">{calcWeight} Kilograms</span>
+                    <span className="text-xs font-black text-[#711612]">{t('svc.calc.kilos').replace('{n}', String(calcWeight))}</span>
                   </div>
                   <input
                     type="range"
@@ -322,13 +323,13 @@ export const ServicesPage: React.FC = () => {
                     step="0.5"
                     value={calcWeight}
                     onChange={(e) => setCalcWeight(parseFloat(e.target.value))}
-                    className="w-full accent-[#711612] cursor-pointer"
+                    className="w-full h-10 accent-[#711612] cursor-pointer"
                   />
                   <div className="flex justify-between text-[10px] text-slate-400 font-bold mt-1">
-                    <span>0.5 kg (Small Parcel)</span>
-                    <span>5 kg</span>
-                    <span>10 kg</span>
-                    <span>20 kg (Bulk Freight)</span>
+                    <span><bdi>0.5 {t('svc.calc.kg')}</bdi> {t('svc.calc.small')}</span>
+                    <span><bdi>5 {t('svc.calc.kg')}</bdi></span>
+                    <span><bdi>10 {t('svc.calc.kg')}</bdi></span>
+                    <span><bdi>20 {t('svc.calc.kg')}</bdi> {t('svc.calc.bulk')}</span>
                   </div>
                 </div>
               </div>
@@ -337,31 +338,31 @@ export const ServicesPage: React.FC = () => {
               <div className="lg:col-span-5 bg-gradient-to-br from-[#711612] to-[#400B09] rounded-2xl p-6 sm:p-7 text-white shadow-xl relative overflow-hidden flex flex-col justify-between h-full">
                 <div className="space-y-4">
                   <div className="flex items-center justify-between border-b border-white/15 pb-3">
-                    <span className="text-xs font-bold text-white/70 uppercase tracking-wider">Origin → Destination</span>
+                    <span className="text-xs font-bold text-white/70 uppercase tracking-wider">{t('svc.calc.route')}</span>
                     <span className="text-xs font-extrabold text-[#D4AF37] flex items-center gap-1">
                       <span>{currentCountry.flag}</span>
-                      <span>{currentCountry.name} → Iraq 🇮🇶</span>
+                      <span>{currentCountry.name} {isRtl ? '←' : '→'} {t('svc.c.iraq')} 🇮🇶</span>
                     </span>
                   </div>
 
                   <div>
                     <span className="text-[11px] font-bold text-white/60 uppercase tracking-wider block mb-1">
-                      Estimated Freight Fee
+                      {t('svc.calc.fee')}
                     </span>
-                    <div className="text-3xl sm:text-4xl font-extrabold text-white flex items-baseline gap-2">
+                    <div dir="ltr" className="text-3xl sm:text-4xl font-extrabold text-white flex items-baseline gap-2 rtl:justify-end">
                       <span>${estimatedUsd}</span>
                       <span className="text-xs text-[#D4AF37] font-bold">USD</span>
                     </div>
-                    <div className="text-xs text-white/70 mt-1 font-mono">
-                      ≈ {estimatedIqd} IQD (all inclusive)
+                    <div className="text-xs text-white/70 mt-1">
+                      <bdi dir="ltr" className="font-mono">≈ {estimatedIqd} IQD</bdi> {t('svc.calc.inclusive')}
                     </div>
                   </div>
 
                   <div className="p-3 bg-white/10 rounded-xl backdrop-blur-xs flex items-center gap-2.5">
                     <Clock className="w-4 h-4 text-[#D4AF37] flex-shrink-0" />
                     <div>
-                      <div className="text-xs font-bold text-white">Estimated Transit: {currentCountry.days}</div>
-                      <div className="text-[10px] text-white/70">Fast regular flight schedule</div>
+                      <div className="text-xs font-bold text-white">{t('svc.calc.transit')} <bdi dir="ltr">{currentCountry.days}</bdi> {t('svc.calc.days')}</div>
+                      <div className="text-[10px] text-white/70">{t('svc.calc.schedule')}</div>
                     </div>
                   </div>
                 </div>
@@ -371,8 +372,8 @@ export const ServicesPage: React.FC = () => {
                     to="/"
                     className="w-full py-3 rounded-xl bg-gradient-to-r from-[#D4AF37] to-amber-300 hover:from-amber-400 hover:to-amber-200 text-slate-950 font-extrabold text-xs shadow-md transition-all flex items-center justify-center gap-2"
                   >
-                    <span>Place Order for This Shipment</span>
-                    <ArrowRight className="w-4 h-4" />
+                    <span>{t('svc.calc.order')}</span>
+                    <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                   </Link>
                 </div>
               </div>
@@ -412,7 +413,7 @@ export const ServicesPage: React.FC = () => {
 
                     <div className="pt-4 mt-4 border-t border-slate-200/60 flex items-center gap-1.5 text-[11px] font-bold text-slate-400">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Guaranteed Standard</span>
+                      <span>{t('svc.guaranteed')}</span>
                     </div>
                   </div>
                 </FadeSection>
@@ -429,27 +430,27 @@ export const ServicesPage: React.FC = () => {
           <FadeSection>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-xs font-bold text-white mb-4 border border-white/20">
               <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>Ready to Order from Any Global Site?</span>
+              <span>{t('svc.cta.badge')}</span>
             </div>
             <h2 className="font-display font-extrabold text-3xl sm:text-4xl text-white tracking-tight mb-4">
-              Get Your Exact Quote in Minutes
+              {t('svc.cta.title')}
             </h2>
             <p className="text-white/80 text-sm sm:text-base leading-relaxed max-w-xl mx-auto mb-8">
-              Paste your product link from Amazon, SHEIN, Trendyol, eBay or AliExpress and let our team handle everything.
+              {t('svc.cta.desc')}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-4">
               <Link
                 to="/"
                 className="px-8 py-3.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-amber-300 hover:from-amber-400 hover:to-amber-200 text-slate-950 font-extrabold text-sm shadow-xl transition-all duration-200 flex items-center gap-2"
               >
-                <span>Shop with Link Now</span>
-                <ArrowRight className="w-4 h-4" />
+                <span>{t('pub.shopLink')}</span>
+                <ArrowRight className="w-4 h-4 rtl:rotate-180" />
               </Link>
               <Link
                 to="/contact"
                 className="px-8 py-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-extrabold text-sm border border-white/20 backdrop-blur-md transition-all"
               >
-                <span>Talk to Support</span>
+                <span>{t('svc.cta.support')}</span>
               </Link>
             </div>
           </FadeSection>

@@ -84,7 +84,7 @@ const Footer: React.FC = () => {
               <div>
                 <div className="font-display font-bold text-white text-lg leading-none">Order Center</div>
                 <div className="text-[10px] text-white/40 font-medium tracking-[0.15em] uppercase mt-0.5">
-                  Global Shopping & Shipping
+                  {t('pub.brandTag')}
                 </div>
               </div>
             </Link>
@@ -100,12 +100,12 @@ const Footer: React.FC = () => {
             <h4 className="font-display font-bold text-white text-base mb-5 pb-3 border-b border-white/10">
               {t('footer.company')}
             </h4>
-            <ul className="flex flex-col gap-2.5">
+            <ul className="flex flex-col">
               {companyLinks.map(link => (
                 <li key={link.path}>
                   <Link
                     to={link.path}
-                    className="text-sm text-white/50 hover:text-gold transition-colors duration-200 flex items-center gap-2 group"
+                    className="min-h-[40px] text-sm text-white/50 hover:text-gold transition-colors duration-200 flex items-center gap-2 group"
                   >
                     <span className="w-3 h-0.5 bg-white/20 group-hover:bg-gold group-hover:w-4 transition-all duration-200" />
                     {link.label}
@@ -120,13 +120,13 @@ const Footer: React.FC = () => {
             <h4 className="font-display font-bold text-white text-base mb-5 pb-3 border-b border-white/10">
               {t('footer.customer')}
             </h4>
-            <ul className="flex flex-col gap-2.5">
+            <ul className="flex flex-col">
               {customerLinks.map((link, i) => (
                 <li key={i}>
                   {link.onClick ? (
                     <button
                       onClick={link.onClick}
-                      className="text-sm text-white/50 hover:text-gold transition-colors duration-200 flex items-center gap-2 group"
+                      className="min-h-[40px] text-sm text-white/50 hover:text-gold transition-colors duration-200 flex items-center gap-2 group"
                     >
                       <span className="w-3 h-0.5 bg-white/20 group-hover:bg-gold group-hover:w-4 transition-all duration-200" />
                       {link.label}
@@ -134,7 +134,7 @@ const Footer: React.FC = () => {
                   ) : (
                     <Link
                       to={link.path}
-                      className="text-sm text-white/50 hover:text-gold transition-colors duration-200 flex items-center gap-2 group"
+                      className="min-h-[40px] text-sm text-white/50 hover:text-gold transition-colors duration-200 flex items-center gap-2 group"
                     >
                       <span className="w-3 h-0.5 bg-white/20 group-hover:bg-gold group-hover:w-4 transition-all duration-200" />
                       {link.label}
@@ -157,22 +157,22 @@ const Footer: React.FC = () => {
                     <Phone className="w-3.5 h-3.5 text-white/50" />
                   </div>
                   <div>
-                    <div className="text-[10px] text-white/30 uppercase tracking-wider mb-0.5">Phone</div>
-                    <a href={`tel:${phone1.replace(/\s+/g, '')}`} className="block text-sm text-white/60 hover:text-white transition-colors">{phone1}</a>
+                    <div className="text-[10px] text-white/30 uppercase tracking-wider mb-0.5">{t('pub.footer.phone')}</div>
+                    <a href={`tel:${phone1.replace(/\s+/g, '')}`} className="flex items-center min-h-[40px] text-sm text-white/60 hover:text-white transition-colors"><bdi dir="ltr">{phone1}</bdi></a>
                     {phone2 && (
-                      <a href={`tel:${phone2.replace(/\s+/g, '')}`} className="block text-sm text-white/60 hover:text-white transition-colors">{phone2}</a>
+                      <a href={`tel:${phone2.replace(/\s+/g, '')}`} className="flex items-center min-h-[40px] text-sm text-white/60 hover:text-white transition-colors"><bdi dir="ltr">{phone2}</bdi></a>
                     )}
                   </div>
                 </div>
               </li>
               <li>
-                <a href={`mailto:${emailAddr}`} className="flex items-start gap-3 group">
+                <a href={`mailto:${emailAddr}`} className="flex items-start gap-3 group min-h-[40px]">
                   <div className="w-8 h-8 rounded-sm bg-white/8 flex items-center justify-center flex-shrink-0 group-hover:bg-brand transition-colors">
                     <Mail className="w-3.5 h-3.5 text-white/50 group-hover:text-white" />
                   </div>
-                  <div>
-                    <div className="text-[10px] text-white/30 uppercase tracking-wider mb-0.5">Email</div>
-                    <div className="text-sm text-white/60 group-hover:text-white transition-colors">{emailAddr}</div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] text-white/30 uppercase tracking-wider mb-0.5">{t('pub.footer.email')}</div>
+                    <div className="text-sm text-white/60 group-hover:text-white transition-colors break-all"><bdi dir="ltr">{emailAddr}</bdi></div>
                   </div>
                 </a>
               </li>
@@ -182,19 +182,19 @@ const Footer: React.FC = () => {
                   href={safeUrl(mapTargetUrl)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-start gap-3 group"
-                  title="Open exact location in Google Maps"
+                  className="flex items-start gap-3 group min-h-[40px]"
+                  title={t('pub.footer.mapTitle')}
                 >
                   <div className="w-8 h-8 rounded-sm bg-white/8 flex items-center justify-center flex-shrink-0 group-hover:bg-gold transition-colors">
                     <MapPin className="w-3.5 h-3.5 text-white/50 group-hover:text-charcoal" />
                   </div>
                   <div>
                     <div className="text-[10px] text-white/30 uppercase tracking-wider mb-0.5 group-hover:text-gold transition-colors flex items-center gap-1.5">
-                      <span>Location</span>
-                      <span className="text-[9px] text-gold font-normal">↗ View Map</span>
+                      <span>{t('pub.footer.location')}</span>
+                      <span className="text-[9px] text-gold font-normal"><span className="inline-block rtl:-scale-x-100">↗</span> {t('pub.footer.viewMap')}</span>
                     </div>
                     <div className="text-sm text-white/60 group-hover:text-white transition-colors leading-snug">
-                      {locationText}
+                      <bdi>{locationText}</bdi>
                     </div>
                   </div>
                 </a>
@@ -210,7 +210,7 @@ const Footer: React.FC = () => {
       {/* Bottom Bar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-white/40">
-          <p className="text-center sm:text-left">
+          <p className="text-center sm:text-start">
             © {currentYear} OrderCenter. {t('footer.rights')}
           </p>
           
