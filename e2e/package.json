@@ -1,0 +1,13 @@
+{
+  "name": "order-center-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "description": "End-to-end tests for the Order Center website (admin, customer and security flows)",
+  "scripts": {
+    "test": "bash ./run.sh"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "mongodb-memory-server": "10.3.0"
+  }
+}
