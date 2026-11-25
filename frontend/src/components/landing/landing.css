@@ -748,3 +748,104 @@ html.lenis body {
     mask-image: linear-gradient(to right, #000 72%, transparent);
   }
 }
+
+/* ── Skeletons: same shapes as the final content, brand-dark shimmer ─────────────── */
+.ln-skel {
+  position: relative;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+}
+.ln-skel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, rgba(212, 175, 55, 0.1) 45%, rgba(255, 255, 255, 0.08) 50%, transparent 75%);
+  transform: translateX(-100%);
+  animation: ln-skel-sweep 1.6s ease-in-out infinite;
+}
+.ln-root[dir='rtl'] .ln-skel::after {
+  animation-name: ln-skel-sweep-rtl;
+}
+.ln-skel-light {
+  background: rgba(10, 17, 34, 0.06);
+}
+.ln-skel-light::after {
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.75) 50%, transparent 80%);
+}
+div.ln-skel:not(.ln-skel-light) {
+  background: radial-gradient(70% 60% at 55% 55%, rgba(30, 40, 70, 0.6), rgba(10, 14, 26, 0.9));
+}
+@keyframes ln-skel-sweep {
+  to { transform: translateX(100%); }
+}
+@keyframes ln-skel-sweep-rtl {
+  from { transform: translateX(100%); }
+  to { transform: translateX(-100%); }
+}
+
+/* Hero poster while the road scene loads: no layout shift, a faint truck-shaped area pulsing */
+.ln-hero-skel {
+  background: radial-gradient(60% 45% at 68% 62%, rgba(120, 50, 20, 0.28), transparent 70%),
+    linear-gradient(180deg, #04050a 0%, #0b0a12 55%, #1a0d0b 64%, #07070a 100%);
+}
+.ln-hero-skel-truck {
+  position: absolute;
+  left: 42%;
+  right: 8%;
+  top: 38%;
+  bottom: 26%;
+  animation: ln-skel-pulse 1.8s ease-in-out infinite;
+}
+.ln-root[dir='rtl'] .ln-hero-skel-truck {
+  left: 8%;
+  right: 42%;
+  transform: scaleX(-1);
+}
+.ln-hero-skel-truck > span {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+.ln-hero-skel-cab {
+  left: 0;
+  width: 22%;
+  top: 18%;
+  bottom: 12%;
+  border-radius: 6px 6px 2px 2px;
+}
+.ln-hero-skel-box {
+  left: 24%;
+  right: 0;
+  top: 0;
+  bottom: 18%;
+}
+.ln-hero-skel-road {
+  left: -40%;
+  right: -20%;
+  bottom: -6%;
+  height: 2px;
+  border: 0 !important;
+  background: linear-gradient(90deg, transparent, rgba(212, 175, 55, 0.25), transparent) !important;
+}
+@keyframes ln-skel-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+@media (max-width: 767px) {
+  .ln-hero-skel-truck,
+  .ln-root[dir='rtl'] .ln-hero-skel-truck {
+    left: 6%;
+    right: 6%;
+    top: 62%;
+    bottom: 14%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ln-skel::after,
+  .ln-hero-skel-truck {
+    animation: none !important;
+  }
+  .ln-skel::after {
+    display: none;
+  }
+}

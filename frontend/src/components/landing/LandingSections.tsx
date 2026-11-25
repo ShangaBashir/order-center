@@ -4,6 +4,7 @@ import { ArrowRight, ArrowUpRight, ChevronDown, DoorOpen, Link as LinkIcon, Mess
 import type { LucideIcon } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import type { LandingContent } from './useLandingContent';
+import { SkelBar, SkelBox } from './Skeleton';
 import { ClipReveal, CountUp, Eyebrow, Magnetic, Object3D, RevealHeading, objectAvailable, useObjectAvailable, type ObjectName } from './kit';
 import { range, scrollVelocity, useCompact, useReducedMotion, useRefreshOn, useScrollProgress, scrollToY } from './motion';
 
@@ -183,8 +184,22 @@ export function StoreMarquee({ data }: { data: LandingContent }) {
     };
   }, [reduced, data.stores.length, direction]);
 
-  if (data.stores.length === 0) return null;
+  if (data.loaded && data.stores.length === 0) return null;
   const names = data.stores;
+  if (!data.loaded) {
+    return (
+      <section className="relative overflow-hidden border-y border-white/10 bg-[#05070d] py-10 sm:py-14" aria-hidden>
+        <div className="mx-auto mb-6 max-w-[1400px] px-5 sm:px-8 lg:px-12">
+          <SkelBar className="h-3 w-36" />
+        </div>
+        <div className="flex gap-10 overflow-hidden px-5 sm:px-8 lg:px-12">
+          {[18, 14, 22, 12, 16].map((w, i) => (
+            <SkelBar key={i} className="h-[clamp(2.2rem,6vw,5.5rem)] shrink-0" style={{ width: `${w}rem` }} />
+          ))}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="relative overflow-hidden border-y border-white/10 bg-[#05070d] py-10 sm:py-14" aria-label={t('landing.journey.stores')}>
       <div className="mx-auto mb-6 max-w-[1400px] px-5 sm:px-8 lg:px-12">
@@ -232,7 +247,8 @@ export function StatsSection({ data }: { data: LandingContent }) {
     },
     { start: 'top 75%', end: 'bottom 55%', enabled: !reduced, deps: [data.stats.length] }
   );
-  if (data.stats.length === 0) return null;
+  if (data.loaded && data.stats.length === 0) return null;
+  const loading = !data.loaded;
   return (
     <section data-parallax-root data-bg="#0a1122" className="ln-after-hero relative overflow-hidden pb-24 pt-20 sm:pb-32 sm:pt-28">
       {/* background layers at different speeds (the rows themselves never move) */}
@@ -252,6 +268,16 @@ export function StatsSection({ data }: { data: LandingContent }) {
           <dl ref={list} className="relative ps-9 sm:ps-12 lg:col-span-8">
             <span className="absolute bottom-10 start-[7px] top-10 w-px bg-white/10" aria-hidden />
             <span ref={fill} className="ln-progress-bar-v absolute bottom-10 start-[6px] top-10 w-[3px]" style={{ transform: reduced ? 'none' : 'scaleY(0)' }} aria-hidden />
+            {loading &&
+              [0, 1, 2].map((i) => (
+                <div key={`sk${i}`} className="relative border-t border-white/15 py-7 first:border-t-0 sm:py-9" aria-hidden>
+                  <span className="absolute -start-9 top-1/2 h-[15px] w-[15px] -translate-y-1/2 rotate-45 border border-[#d4af37]/40 bg-[#0a1122] sm:-start-12" />
+                  <div className="flex flex-col items-start gap-y-3 sm:flex-row sm:items-end sm:justify-between">
+                    <SkelBar className="h-[clamp(3rem,8.5vw,7.6rem)] w-[min(62%,26rem)]" />
+                    <SkelBar className="mb-2 h-5 w-40" />
+                  </div>
+                </div>
+              ))}
             {data.stats.map((s, i) => (
               <div key={s.id} className="relative border-t border-white/15 py-7 first:border-t-0 sm:py-9">
                 <span className="absolute -start-9 top-1/2 h-[15px] w-[15px] -translate-y-1/2 rotate-45 border border-[#d4af37] bg-[#0a1122] sm:-start-12" aria-hidden>
@@ -640,6 +666,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
           className="absolute inset-0"
           extra={extra}
           onFail={markFailed}
+          tone="light"
         />
 
         {/* Title: a clean band with a soft light veil, so the 3D never sits under the words.
@@ -820,6 +847,7 @@ export function CtaFinale({ data }: { data: LandingContent }) {
   const section = useRef<HTMLElement>(null);
   const ring = useRef<HTMLDivElement>(null);
   const badge = useRef<HTMLDivElement>(null);
+  const [logoReady, setLogoReady] = useState(false);
   // The logo itself never rotates: only the thin gold ring around it turns with scroll
   useScrollProgress(
     section,
@@ -868,7 +896,20 @@ export function CtaFinale({ data }: { data: LandingContent }) {
               </svg>
             </div>
             <div ref={badge} className="ln-logo-badge relative will-change-transform">
-              <img src="/logo.png" alt="Order Center" width={798} height={817} loading="lazy" className="h-full w-full object-contain" />
+              {!logoReady && <SkelBox round />}
+              <img
+                src="/logo.png"
+                alt="Order Center"
+                width={798}
+                height={817}
+                loading="lazy"
+                onLoad={() => setLogoReady(true)}
+                ref={(el) => {
+                  if (el?.complete && el.naturalWidth) setLogoReady(true);
+                }}
+                className="relative h-full w-full object-contain transition-opacity duration-500"
+                style={{ opacity: logoReady ? 1 : 0 }}
+              />
             </div>
           </div>
         </div>

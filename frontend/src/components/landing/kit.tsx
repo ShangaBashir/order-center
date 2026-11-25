@@ -1,4 +1,5 @@
 import React, { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { SkelBox } from './Skeleton';
 import { gsap, useFinePointer, useMagnetic, useNearViewport, useReducedMotion } from './motion';
 
 // Small building blocks shared by the landing sections.
@@ -269,6 +270,7 @@ export function Object3D({
   labels,
   extra,
   onFail,
+  tone = 'dark',
 }: {
   name: ObjectName;
   progressRef?: React.MutableRefObject<number>;
@@ -279,13 +281,15 @@ export function Object3D({
   /** Further props for that object (e.g. zone and callbacks for LogisticsWorld3D). */
   extra?: Partial<ObjectProps>;
   onFail?: () => void;
+  /** skeleton colours while loading: the night sections or the daylight world */
+  tone?: 'dark' | 'light';
 }) {
   const box = useRef<HTMLDivElement>(null);
   const near = useNearViewport(box, '300px');
   const Comp = objectAvailable(name) ? lazyObject(name) : null;
   const [failed, setFailed] = useState(false);
   if (!Comp || failed) return null;
-  const shimmer = <div className="ln-shimmer absolute inset-0" />;
+  const shimmer = <SkelBox tone={tone} />;
   return (
     // "relative absolute" would let Tailwind's order pick relative and collapse the box to 0 px high
     <div ref={box} className={`${/\b(absolute|fixed)\b/.test(className) ? '' : 'relative '}${className}`} aria-hidden>
