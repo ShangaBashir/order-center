@@ -1,4 +1,5 @@
-import { useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import CargoPlaneGLB, { type EngineSpot } from './CargoPlaneGLB';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -274,7 +275,8 @@ function Flight() {
   const clock = useIdleClock();
   const plane = useRef<THREE.Group>(null);
   const trailGeo = useRef<THREE.BufferGeometry>(null);
-  const engines = useMemo(engineSpots, []);
+  const [engines, setEngines] = useState<EngineSpot[]>(engineSpots);
+  const onEngines = useCallback((e: EngineSpot[]) => setEngines(e), []);
 
   const SAMPLES = quality === 'high' ? 120 : 60;
   const trail = useMemo(() => {
@@ -335,9 +337,9 @@ function Flight() {
   return (
     <>
       <group ref={plane} scale={0.88}>
-        <Aircraft />
+        <CargoPlaneGLB quality={quality} fallback={<Aircraft />} onEngines={onEngines} />
       </group>
-      <points frustumCulled={false} material={trailMat}>
+      <points key={engines.length} frustumCulled={false} material={trailMat}>
         <bufferGeometry ref={trailGeo}>
           <bufferAttribute attach="attributes-position" args={[trail.pos, 3]} />
           <bufferAttribute attach="attributes-aAlpha" args={[trail.alpha, 1]} />
