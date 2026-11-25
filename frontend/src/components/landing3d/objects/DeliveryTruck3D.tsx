@@ -110,7 +110,7 @@ export default function DeliveryTruck3D(props: ObjectProps) {
       {/* fill on the logo side */}
       <directionalLight position={[2, 3, 8]} intensity={1.2} color="#ffe2b8" />
       {/* rim: cool, from behind, outlines the roof and the trailer */}
-      <directionalLight position={[-6, 4, -6]} intensity={2.2} color="#6f8bff" />
+      <directionalLight position={[-6, 4, -6]} intensity={1.1} color="#8ea2e8" />
       <pointLight position={[3, 0.5, 3]} intensity={5} distance={10} color={BRAND.gold} />
       {/* FitGroup keeps the whole rig (plus a margin) inside narrow frames */}
       <FitGroup baseAspect={1.35} strength={1}>
