@@ -187,6 +187,8 @@ export type LogoTextures = {
   tail: THREE.CanvasTexture;
   /** White wordmark on charcoal, 5.26:1 (the truck model's trailer_side panels). */
   trailer: THREE.CanvasTexture;
+  /** Same, mirrored in U, for the panel whose UVs run the other way. */
+  trailerMirrored: THREE.CanvasTexture;
   /** width / height of the cropped wordmark. */
   aspect: { value: number };
   dispose: () => void;
@@ -211,10 +213,16 @@ export function makeLogoTextures(src = '/logo.png'): LogoTextures {
   }
   const tail = new THREE.CanvasTexture(tailC);
   const trailer = new THREE.CanvasTexture(trailerC);
+  // the truck model's trailer panels have U running back-to-front on one side: that
+  // side gets a horizontally mirrored copy so the wordmark always reads correctly
+  const trailerM = new THREE.CanvasTexture(trailerC);
+  trailerM.wrapS = THREE.RepeatWrapping;
+  trailerM.repeat.x = -1;
+  trailerM.offset.x = 1;
   const original = new THREE.CanvasTexture(orig);
   const gold = new THREE.CanvasTexture(goldC);
   const white = new THREE.CanvasTexture(whiteC);
-  for (const t of [original, gold, white, tail, trailer]) {
+  for (const t of [original, gold, white, tail, trailer, trailerM]) {
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 8;
   }
@@ -299,6 +307,7 @@ export function makeLogoTextures(src = '/logo.png'): LogoTextures {
     white.needsUpdate = true;
     tail.needsUpdate = true;
     trailer.needsUpdate = true;
+    trailerM.needsUpdate = true;
   };
   img.src = src;
   return {
@@ -307,6 +316,7 @@ export function makeLogoTextures(src = '/logo.png'): LogoTextures {
     white,
     tail,
     trailer,
+    trailerMirrored: trailerM,
     aspect,
     dispose: () => {
       original.dispose();
@@ -314,6 +324,7 @@ export function makeLogoTextures(src = '/logo.png'): LogoTextures {
       white.dispose();
       tail.dispose();
       trailer.dispose();
+      trailerM.dispose();
     },
   };
 }
@@ -379,6 +390,43 @@ export function litWindowTexture() {
   g.lineWidth = 6;
   g.strokeStyle = '#3a2a1e';
   g.strokeRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** A lit corner-shop window: warm light, shelves with goods, a couple of silhouettes. */
+export function shopWindowTexture() {
+  const c = canvas(512, 170);
+  const g = c.getContext('2d')!;
+  const gr = g.createLinearGradient(0, 0, 0, 170);
+  gr.addColorStop(0, '#ffe6b8');
+  gr.addColorStop(1, '#e39a4c');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 512, 170);
+  let seed = 4;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let row = 0; row < 3; row++) {
+    const y = 30 + row * 45;
+    g.fillStyle = 'rgba(80,45,20,0.8)';
+    g.fillRect(0, y + 22, 512, 5);
+    for (let x = 6; x < 506; x += 10 + rnd() * 10) {
+      const h = 8 + rnd() * 16;
+      const hue = Math.floor(rnd() * 360);
+      g.fillStyle = `hsla(${hue},55%,${40 + rnd() * 20}%,0.9)`;
+      g.fillRect(x, y + 22 - h, 6 + rnd() * 6, h);
+    }
+  }
+  g.fillStyle = 'rgba(40,24,14,0.75)';
+  g.beginPath();
+  g.ellipse(150, 120, 22, 50, 0, 0, Math.PI * 2);
+  g.fill();
+  g.beginPath();
+  g.arc(150, 62, 16, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#3a2416';
+  for (let x = 0; x < 512; x += 128) g.fillRect(x, 0, 6, 170);
+  g.fillRect(0, 0, 512, 6);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;

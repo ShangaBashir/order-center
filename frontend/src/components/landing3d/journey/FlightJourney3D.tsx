@@ -6,7 +6,8 @@ import { Component, lazy, Suspense, useEffect, useRef, useState, type MutableRef
  *
  * - Fills its parent (absolute inset-0); the parent must be position: relative.
  * - Driven only by progress 0..1 (progressRef for per-frame updates without React
- *   renders, or the progress prop); progress is damped inside.
+ *   renders, or the progress prop); progress is damped inside. Progress is the
+ *   page's: six equal stages, stage = floor(progress * 6), matching the captions.
  * - Stages (onStage): 0 airport, 1 takeoff, 2 above the clouds, 3 over the world,
  *   4 night landing in Sulaymaniyah, 5 delivery.
  * - labels: optional texts drawn in 3D, e.g. { destination: 'سلێمانی' } on the globe.
