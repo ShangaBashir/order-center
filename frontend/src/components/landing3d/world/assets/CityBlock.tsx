@@ -53,9 +53,19 @@ function Building({ lot, side, q }: { lot: Lot; side: 1 | -1; q: Quality }) {
       ) : (
         <>
           <B p={[0, H + 0.25, zc]} s={[lot.w + 0.2, 0.5, D + 0.2]} c={C.offWhite} />
+          <B p={[0, H + 0.52, zc]} s={[lot.w - 0.6, 0.06, D - 0.6]} c={C.grey} cast={false} />
           {q === 'high' && <B p={[lot.w / 4, H + 0.9, zc + side * 1.5]} s={[2, 0.9, 1.6]} c={C.light} />}
         </>
       )}
+      {/* rear facade: windows (the back is what an isometric camera often sees) */}
+      <group position={[0, 0, zc + side * (D / 2 + 0.02)]} rotation={[0, side > 0 ? 0 : Math.PI, 0]}>
+        {Array.from({ length: lot.floors }, (_, f) =>
+          [-lot.w / 3.2, 0, lot.w / 3.2].map((x, k) => (
+            <B key={`${f}${k}`} p={[x, 1.7 + f * 3.2, 0.02]} s={[1.3, 1.4, 0.05]} m={(f + k + lot.w) % 3 === 0 ? mat('#ffe7c2', { emissive: C.warm, ei: 0.3 }) : glassMat()} cast={false} />
+          )),
+        )}
+        {q === 'high' && <B p={[0, 0.5, 0.6]} s={[lot.w * 0.5, 1, 0.06]} c={C.light} />}
+      </group>
       {/* street facade (built facing +Z, rotated for the south row; never mirrored) */}
       <group position={[0, 0, front]} rotation={[0, ry, 0]}>
         {lot.kind === 'shop' ? (
@@ -227,6 +237,9 @@ function CityBlockInner({ quality = 'high', ...props }: AssetProps) {
         <B p={[-1, 1.15, 8.47]} s={[1.2, 2.3, 0.06]} c={C.red} cast={false} />
         <B p={[2.4, 1.6, 8.47]} s={[1.6, 1.4, 0.06]} m={glassMat()} cast={false} />
         <B p={[-1, 0.1, 7.5]} s={[1.6, 0.2, 1.4]} c={C.light} cast={false} />
+        {[-2.8, 0, 2.8].map((x) =>
+          [1.7, 4.9].map((y) => <B key={`${x}${y}`} p={[x, y, 17.52]} s={[1.3, 1.4, 0.05]} m={y > 3 && x === 0 ? mat('#ffe7c2', { emissive: C.warm, ei: 0.3 }) : glassMat()} cast={false} />),
+        )}
       </group>
       {lots.north.map((l, i) => (
         <Building key={`n${i}`} lot={l} side={-1} q={q} />

@@ -185,14 +185,14 @@ function Forklift({ q }: { q: Quality }) {
   const ref = useRef<THREE.Group>(null);
   const forks = useRef<THREE.Group>(null);
   const yawRef = useRef(0);
-  const aisleZ = (RACK_ROWS[1] + RACK_ROWS[2]) / 2;
+  const aisleZ = -2.2; // front cross-aisle, between the racks and the conveyor
   useFrame(({ clock }, dt) => {
     const g = ref.current;
     if (!g) return;
     const t = clock.elapsedTime * 0.22;
     // drive along the aisle with pauses at the ends
     const s = Math.sin(t);
-    const x = -10 + Math.sign(s) * Math.pow(Math.abs(s), 0.6) * 15;
+    const x = 2 + Math.sign(s) * Math.pow(Math.abs(s), 0.6) * 20;
     const vx = Math.cos(t);
     g.position.set(x, 0, aisleZ);
     const target = vx >= 0 ? 0 : Math.PI;
@@ -340,6 +340,27 @@ function Docks({ q }: { q: Quality }) {
 }
 const T_OUT = 0.6;
 
+/** Pallets of parcels waiting near the docks. */
+function Staging({ q }: { q: Quality }) {
+  const items = useMemo(() => {
+    const r = rand(99);
+    const out: Inst[] = [];
+    for (let i = 0; i < (q === 'high' ? 4 : 2); i++) {
+      for (let j = 0; j < 3; j++) {
+        const x = 21 + j * 3.2;
+        const z = 4 + i * 4.2;
+        out.push({ p: [x, 0.28, z], s: [2.4, 0.16, 2.4], c: '#c7b299' });
+        const layers = 1 + Math.floor(r() * 3);
+        for (let l = 0; l < layers; l++)
+          for (const [dx, dz] of [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]])
+            if (r() > 0.15) out.push({ p: [x + dx, 0.36 + 0.45 + l * 0.9, z + dz], s: [1.05, 0.88, 1.05], c: CARD[Math.floor(r() * 4)] });
+      }
+    }
+    return out;
+  }, [q]);
+  return <Instanced items={items} material={mat('#ffffff', { rough: 0.85 })} />;
+}
+
 function WarehouseInner({ quality = 'high', ...props }: AssetProps) {
   const q = quality;
   return (
@@ -348,6 +369,7 @@ function WarehouseInner({ quality = 'high', ...props }: AssetProps) {
       <Racks q={q} />
       <Conveyor q={q} />
       <Forklift q={q} />
+      <Staging q={q} />
       <Docks q={q} />
       {/* small office pod in the back-right corner */}
       <group position={[29, 0, -19]}>

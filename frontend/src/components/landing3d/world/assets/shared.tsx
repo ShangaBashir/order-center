@@ -213,13 +213,15 @@ export function Label({ text, width = 4, height = 1, position, rotation, bg, fg,
 }
 
 /** A small post-mounted sign (signpost), e.g. Received / Checked / Shipped. */
-export function SignPost({ text, position, rotation, color = C.red, height = 2.2 }: { text: string; position?: V3; rotation?: V3; color?: string; height?: number }) {
+export function SignPost({ text, position, rotation, color = C.red, height = 3, width = 3.6 }: { text: string; position?: V3; rotation?: V3; color?: string; height?: number; width?: number }) {
+  const h = width * 0.28;
   return (
     <group position={position} rotation={rotation}>
-      <Cyl p={[0, height / 2, 0]} r={0.06} h={height} c={C.mid} seg={8} />
-      <B p={[0, height + 0.25, -0.03]} s={[2.1, 0.62, 0.05]} c={color} />
-      <Label text={text} width={2} height={0.52} position={[0, height + 0.25, 0.005]} bg={C.white} fg={color} />
-      <Label text={text} width={2} height={0.52} position={[0, height + 0.25, -0.065]} rotation={[0, Math.PI, 0]} bg={C.white} fg={color} />
+      <Cyl p={[0, height / 2, 0]} r={0.08} h={height} c={C.mid} seg={8} />
+      <B p={[0, 0.05, 0]} s={[0.6, 0.1, 0.6]} c={C.grey} />
+      <B p={[0, height + h / 2, -0.04]} s={[width + 0.16, h + 0.16, 0.06]} c={color} />
+      <Label text={text} width={width} height={h} position={[0, height + h / 2, 0.005]} bg={color} fg={C.white} emissive={0.3} />
+      <Label text={text} width={width} height={h} position={[0, height + h / 2, -0.085]} rotation={[0, Math.PI, 0]} bg={color} fg={C.white} emissive={0.3} />
     </group>
   );
 }

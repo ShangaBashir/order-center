@@ -102,6 +102,13 @@ function Terminal({ q }: { q: Quality }) {
       <B p={[0, H + 0.6, -1.5]} s={[W + 6, 1.2, D + 7]} c={C.white} r={0.5} q={q} />
       <B p={[0, H + 0.6, -D / 2 - 5.05]} s={[W + 5, 0.6, 0.1]} c={C.red} />
       <B p={[0, H + 0.15, -D / 2 - 5.05]} s={[W + 5, 0.12, 0.1]} m={mat(C.gold, { rough: 0.35, metal: 0.6 })} />
+      {/* skylights + landside fascia + logo */}
+      {[-6, 2].map((z) => (
+        <B key={z} p={[0, H + 1.22, z]} s={[W - 6, 0.06, 1.6]} m={glassMat()} cast={false} />
+      ))}
+      <B p={[0, H + 0.6, D / 2 + 2.05]} s={[W + 5, 0.6, 0.1]} c={C.red} />
+      <Logo size={5} position={[W / 2 - 3, H / 2 + 1, D / 2 + 0.02]} />
+      <B p={[-W / 2 + 3, H / 2 + 1, D / 2 + 0.02]} s={[4, 1.2, 0.04]} c={C.red} cast={false} />
       {/* roof columns */}
       {[-36, -18, 0, 18, 36].map((x) => (
         <Cyl key={x} p={[x, H / 2, -D / 2 - 4]} r={0.35} h={H} c={C.white} seg={10} />
