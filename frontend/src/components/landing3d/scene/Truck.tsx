@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { RoundedBox, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
-import { makeBeamPoolTexture, makeFlareStreakTexture, makeGlowTexture, makeLogoBadgeTexture, makeLogoGoldTexture, makeShadowTexture } from './textures';
+import { makeRedStreakTexture, makeTreadTexture, makeBeamPoolTexture, makeFlareStreakTexture, makeGlowTexture, makeLogoBadgeTexture, makeLogoGoldTexture, makeShadowTexture } from './textures';
 import { liftFor, story } from './story';
 
 export const LOGO_URL = `${import.meta.env.BASE_URL}logo.png`;
@@ -23,6 +23,7 @@ const CONT_H = 2.7;
 /** top of the container and its centre along the truck (used by the crane) */
 export const CONT_TOP = CONT_BOTTOM + CONT_H;
 export const CONT_CZ = CONT_FRONT - CONT_LEN / 2;
+const REAR_Z = CONT_FRONT - CONT_LEN;
 
 type Props = {
   quality: 'high' | 'low';
@@ -48,7 +49,7 @@ function useMaterials() {
     const gold = new THREE.MeshStandardMaterial({ color: '#d4af37', metalness: 1, roughness: 0.22 });
     const black = new THREE.MeshStandardMaterial({ color: '#0d0d10', metalness: 0.3, roughness: 0.6 });
     const rubber = new THREE.MeshStandardMaterial({ color: '#111113', metalness: 0, roughness: 0.85 });
-    const rim = new THREE.MeshStandardMaterial({ color: '#b9b9c0', metalness: 1, roughness: 0.25 });
+    const rim = new THREE.MeshStandardMaterial({ color: '#c4c4cc', metalness: 1, roughness: 0.22, side: THREE.DoubleSide });
     const glass = new THREE.MeshPhysicalMaterial({
       color: '#141b26',
       metalness: 0.85,
@@ -63,8 +64,71 @@ function useMaterials() {
   }, []);
 }
 
+/** Shared wheel parts: a lathed tyre (rounded sidewalls + tread) and a dished steel rim. Axis = X. */
+const wheelParts = (() => {
+  let cache: null | { tyre: THREE.BufferGeometry; tyreDual: THREE.BufferGeometry; rim: THREE.BufferGeometry; rimDual: THREE.BufferGeometry; tread: THREE.Texture } = null;
+  return () => {
+    if (cache) return cache;
+    const tyreProfile = (w: number) => {
+      const R = WHEEL_R;
+      const r0 = WHEEL_R * 0.6; // bead seat
+      const h = w / 2;
+      const pts: THREE.Vector2[] = [];
+      // inner bead -> sidewall bulge -> tread -> other sidewall (x = radius, y = axial)
+      pts.push(new THREE.Vector2(r0, -h * 0.9));
+      for (let i = 0; i <= 8; i++) {
+        const a = (i / 8) * (Math.PI / 2);
+        pts.push(new THREE.Vector2(r0 + (R - 0.06 - r0) * Math.sin(a), -h - 0.02 * Math.sin(a * 2)));
+      }
+      for (let i = 0; i <= 6; i++) {
+        const a = -Math.PI / 2 + (i / 6) * Math.PI;
+        pts.push(new THREE.Vector2(R - 0.06 + 0.06 * Math.cos(a), (h - 0.03) * Math.sin(a)));
+      }
+      for (let i = 8; i >= 0; i--) {
+        const a = (i / 8) * (Math.PI / 2);
+        pts.push(new THREE.Vector2(r0 + (R - 0.06 - r0) * Math.sin(a), h + 0.02 * Math.sin(a * 2)));
+      }
+      pts.push(new THREE.Vector2(r0, h * 0.9));
+      const g = new THREE.LatheGeometry(pts, 40);
+      g.rotateZ(Math.PI / 2);
+      return g;
+    };
+    const rimProfile = (w: number) => {
+      const r0 = WHEEL_R * 0.6;
+      const h = w / 2;
+      const pts = [
+        new THREE.Vector2(0.001, h * 0.55),
+        new THREE.Vector2(0.13, h * 0.55),
+        new THREE.Vector2(0.15, h * 0.62),
+        new THREE.Vector2(0.2, h * 0.62),
+        new THREE.Vector2(r0 * 0.9, h * 0.35),
+        new THREE.Vector2(r0 - 0.01, h * 0.7),
+        new THREE.Vector2(r0 + 0.012, h * 0.82),
+        new THREE.Vector2(r0 - 0.005, h * 0.9),
+      ];
+      const g = new THREE.LatheGeometry(pts, 36);
+      g.rotateZ(-Math.PI / 2);
+      return g;
+    };
+    cache = { tyre: tyreProfile(0.3), tyreDual: tyreProfile(0.3), rim: rimProfile(0.3), rimDual: rimProfile(0.3), tread: makeTreadTexture() };
+    return cache;
+  };
+})();
+
+function OneTyre({ x, m, outward }: { x: number; m: ReturnType<typeof useMaterials>; outward: number }) {
+  const parts = wheelParts();
+  const tyreMat = useMemo(() => new THREE.MeshStandardMaterial({ map: parts.tread, roughness: 0.82, metalness: 0, color: '#9a9aa0', side: THREE.DoubleSide }), [parts]);
+  return (
+    <group position={[x, 0, 0]} scale={[outward, 1, 1]}>
+      <mesh geometry={parts.tyre} material={tyreMat} />
+      <mesh geometry={parts.rim} material={m.rim} />
+    </group>
+  );
+}
+
 function Wheel({ z, x, dual, m, wheelsRef }: { z: number; x: number; dual?: boolean; m: ReturnType<typeof useMaterials>; wheelsRef: React.MutableRefObject<THREE.Object3D[]> }) {
-  const side = Math.sign(x);
+  const side = Math.sign(x) || 1;
+  const outerX = dual ? side * 0.16 : 0;
   return (
     <group position={[x, WHEEL_R, z]}>
       <group
@@ -72,25 +136,28 @@ function Wheel({ z, x, dual, m, wheelsRef }: { z: number; x: number; dual?: bool
           if (o && !wheelsRef.current.includes(o)) wheelsRef.current.push(o);
         }}
       >
-        <mesh rotation={[0, 0, Math.PI / 2]} material={m.rubber}>
-          <cylinderGeometry args={[WHEEL_R, WHEEL_R, dual ? 0.62 : 0.32, 28]} />
+        {dual && <OneTyre x={-side * 0.16} m={m} outward={-side} />}
+        <OneTyre x={outerX} m={m} outward={side} />
+        {/* hub, lug nuts and hand holes on the outer face (rotation reads clearly) */}
+        <mesh rotation={[0, 0, Math.PI / 2]} position={[outerX + side * 0.1, 0, 0]} material={m.chrome}>
+          <cylinderGeometry args={[0.07, 0.11, 0.08, 14]} />
         </mesh>
-        <mesh rotation={[0, 0, Math.PI / 2]} position={[side * (dual ? 0.315 : 0.165), 0, 0]} material={m.rim}>
-          <cylinderGeometry args={[WHEEL_R * 0.58, WHEEL_R * 0.58, 0.02, 20]} />
-        </mesh>
-        <mesh rotation={[0, 0, Math.PI / 2]} position={[side * (dual ? 0.33 : 0.18), 0, 0]} material={m.chrome}>
-          <cylinderGeometry args={[0.12, 0.16, 0.06, 12]} />
-        </mesh>
-        {/* lug pattern so rotation is visible */}
-        {[0, 1, 2, 3, 4, 5].map((i) => (
-          <mesh
-            key={i}
-            position={[side * (dual ? 0.325 : 0.175), Math.cos((i / 6) * Math.PI * 2) * 0.21, Math.sin((i / 6) * Math.PI * 2) * 0.21]}
-            material={m.black}
-          >
-            <boxGeometry args={[0.02, 0.05, 0.05]} />
-          </mesh>
-        ))}
+        {Array.from({ length: 10 }, (_, i) => {
+          const a = (i / 10) * Math.PI * 2;
+          return (
+            <mesh key={i} rotation={[0, 0, Math.PI / 2]} position={[outerX + side * 0.085, Math.cos(a) * 0.15, Math.sin(a) * 0.15]} material={m.chrome}>
+              <cylinderGeometry args={[0.016, 0.016, 0.04, 6]} />
+            </mesh>
+          );
+        })}
+        {Array.from({ length: 5 }, (_, i) => {
+          const a = (i / 5) * Math.PI * 2 + 0.3;
+          return (
+            <mesh key={`h${i}`} rotation={[0, 0, Math.PI / 2]} position={[outerX + side * 0.06, Math.cos(a) * 0.235, Math.sin(a) * 0.235]} material={m.black}>
+              <cylinderGeometry args={[0.035, 0.035, 0.02, 10]} />
+            </mesh>
+          );
+        })}
       </group>
     </group>
   );
@@ -141,7 +208,7 @@ function Beam({ position }: { position: [number, number, number] }) {
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
-        uniforms: { uColor: { value: new THREE.Color('#ffe6c0') } },
+        uniforms: { uColor: { value: new THREE.Color('#ffe6c0') }, uTime: { value: 0 } },
         vertexShader: /* glsl */ `
           varying float vY; varying vec3 vN; varying vec3 vV;
           void main(){
@@ -152,19 +219,25 @@ function Beam({ position }: { position: [number, number, number] }) {
             gl_Position = projectionMatrix * mv;
           }`,
         fragmentShader: /* glsl */ `
-          uniform vec3 uColor; varying float vY; varying vec3 vN; varying vec3 vV;
+          uniform vec3 uColor; uniform float uTime; varying float vY; varying vec3 vN; varying vec3 vV;
           void main(){
             float along = pow(vY, 2.2);
             float rim = pow(abs(dot(vN, vV)), 1.5);
-            gl_FragColor = vec4(uColor * along * rim * 0.16, 1.0);
+            float edge = smoothstep(0.0, 0.35, vY);
+            // soft breathing so the cone reads as light in rain, not a solid mesh
+            float n = 0.85 + 0.15 * sin(vY * 40.0 + uTime * 6.0) * sin(vY * 13.0 - uTime * 3.0);
+            gl_FragColor = vec4(uColor * along * rim * edge * n * 0.3, 1.0);
           }`,
       }),
     [],
   );
+  useFrame((state) => {
+    mat.uniforms.uTime.value = state.clock.elapsedTime;
+  });
   // cone: tip at the lamp, opening forward (+Z) and slightly down
   return (
     <mesh position={position} rotation={[-Math.PI / 2 + 0.06, 0, 0]} material={mat}>
-      <coneGeometry args={[1.9, 11, 24, 1, true]} />
+      <coneGeometry args={[2.3, 14, 32, 1, true]} />
     </mesh>
   );
 }
@@ -183,6 +256,8 @@ export default function Truck({ quality, speed, animate, mirror = false, tractor
       logoBadge: makeLogoBadgeTexture(logo.image as HTMLImageElement),
       logoGold: makeLogoGoldTexture(logo.image as HTMLImageElement),
       flare: makeFlareStreakTexture(),
+      redGlow: makeGlowTexture('rgba(255,90,70,1)', 'rgba(255,20,10,0.45)'),
+      redStreak: makeRedStreakTexture(),
       glow: makeGlowTexture('rgba(255,250,240,1)', 'rgba(255,220,170,0.45)'),
       amberGlow: makeGlowTexture('rgba(255,200,120,1)', 'rgba(255,150,40,0.4)'),
       shadow: makeShadowTexture(),
@@ -242,7 +317,7 @@ export default function Truck({ quality, speed, animate, mirror = false, tractor
       {!mirror && (
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, (CAB_FRONT + CONT_FRONT - CONT_LEN) / 2]}>
         <planeGeometry args={[3.6, CONT_LEN + 4.5]} />
-        <meshBasicMaterial map={tex.shadow} transparent depthWrite={false} opacity={0.95} />
+        <meshBasicMaterial map={tex.shadow} transparent depthWrite={false} opacity={0.6} />
       </mesh>
       )}
       {/* headlight pool on the road */}
@@ -279,6 +354,31 @@ export default function Truck({ quality, speed, animate, mirror = false, tractor
         ))}
           </>
         )}
+        {/* trailer rear: bumper, tail lights (stay with the trailer when the container is lifted) */}
+        <mesh position={[0, 0.72, REAR_Z + 0.1]} material={m.black}>
+          <boxGeometry args={[CONT_W - 0.2, 0.16, 0.14]} />
+        </mesh>
+        {[-1, 1].map((s) => (
+          <group key={s} position={[s * 0.95, 0.98, REAR_Z - 0.02]}>
+            <mesh material={m.red}>
+              <boxGeometry args={[0.34, 0.12, 0.04]} />
+            </mesh>
+            <mesh position={[-s * 0.26, 0, 0]} material={m.amber}>
+              <boxGeometry args={[0.12, 0.1, 0.04]} />
+            </mesh>
+            <sprite position={[0, 0, -0.15]} scale={[1.6, 1.6, 1]}>
+              <spriteMaterial map={tex.redGlow} transparent depthWrite={false} blending={THREE.AdditiveBlending} opacity={0.85} />
+            </sprite>
+          </group>
+        ))}
+        {/* red tail-light reflections streaking back on the wet road */}
+        {!mirror &&
+          [-1, 1].map((s) => (
+            <mesh key={`st${s}`} rotation={[-Math.PI / 2, 0, 0]} position={[s * 0.95, 0.02, REAR_Z - 4.5]}>
+              <planeGeometry args={[0.55, 9]} />
+              <meshBasicMaterial map={tex.redStreak} transparent depthWrite={false} blending={THREE.AdditiveBlending} opacity={0.7} />
+            </mesh>
+          ))}
         {/* trailer under-frame + side guards */}
         <mesh position={[0, CONT_BOTTOM - 0.12, CONT_FRONT - CONT_LEN / 2]} material={m.black}>
           <boxGeometry args={[CONT_W - 0.1, 0.24, CONT_LEN - 0.1]} />
@@ -470,7 +570,7 @@ export default function Truck({ quality, speed, animate, mirror = false, tractor
 
       {/* headlight beams + real lights */}
       {!mirror && [-1, 1].map((s) => (
-        <Beam key={s} position={[s * 0.93, cabBottom + 0.38 - 0.25, front + 5.5]} />
+        <Beam key={s} position={[s * 0.93, cabBottom + 0.38 - 0.3, front + 7]} />
       ))}
       <primitive object={headTarget} />
       {!mirror && quality === 'high' &&
