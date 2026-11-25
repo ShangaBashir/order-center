@@ -47,6 +47,9 @@ export default function Hero3DFallback({ className = '', dir = 'ltr' }: { classN
             <rect width="14" height="10" fill="url(#oc-box)" />
             <rect width="4" height="10" fill="#000" opacity="0.22" />
           </pattern>
+          <clipPath id="oc-logo-clip">
+            <circle cx="-120" cy="128" r="78" />
+          </clipPath>
         </defs>
         <rect width="1600" height="900" fill="url(#oc-sky)" />
         {/* skyline */}
@@ -77,9 +80,11 @@ export default function Hero3DFallback({ className = '', dir = 'ltr' }: { classN
         {/* truck silhouette (container + cab-over) */}
         <g transform="translate(980 420)">
           <polygon points="-360,40 120,10 120,250 -360,215" fill="url(#oc-ribs)" />
-          <text x="-260" y="140" fill="#d4af37" fontFamily="Inter, Arial, sans-serif" fontWeight="900" fontSize="44" transform="skewY(-3.5)">
-            ORDER CENTER
-          </text>
+          {/* company logo (round badge); counter-flipped in RTL so the text never mirrors */}
+          <g transform={flip ? 'matrix(-1 0 0 1 -240 0)' : undefined}>
+            <circle cx="-120" cy="128" r="86" fill="#d4af37" opacity="0.9" />
+            <image href={`${import.meta.env.BASE_URL}logo.png`} x="-202" y="46" width="164" height="164" clipPath="url(#oc-logo-clip)" />
+          </g>
           <polygon points="120,10 300,40 300,300 120,280" fill="url(#oc-cab)" />
           <polygon points="140,40 290,62 290,150 140,135" fill="#07080c" />
           <rect x="170" y="190" width="100" height="60" fill="#0d0d10" />

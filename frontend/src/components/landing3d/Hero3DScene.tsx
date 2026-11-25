@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import Hero3DFallback from './Hero3DFallback';
 
 /**
@@ -10,12 +10,31 @@ import Hero3DFallback from './Hero3DFallback';
  * - Pauses rendering when scrolled off-screen or when the tab is hidden.
  * - prefers-reduced-motion: renders one still frame, no animation.
  * - quality: 'high' (reflections, rain, more lights, DPR up to 1.5) or 'low'
- *   (no reflector, fewer lights, DPR 1). Default: auto (low on small/touch screens).
+ *   (no reflector, fewer lights, DPR <= 1.25). Default: auto (low on small/touch screens).
+ * - Scroll story: pass `progressRef` (preferred, read every frame, no re-renders) or
+ *   `progress` (0..1 through a pinned hero). 0-0.15 intro view, 0.15-0.65 full 360 orbit,
+ *   0.65-0.85 gantry crane lifts the container, 0.85-1 it flies away and the view fades
+ *   to `fadeColor`. With neither prop it stays on the intro view (idle drift).
  */
 
 const NightRoadScene = lazy(() => import('./scene/NightRoadScene'));
 
-export type Hero3DSceneProps = { className?: string; quality?: 'high' | 'low'; dir?: 'ltr' | 'rtl' };
+export type Hero3DSceneProps = {
+  className?: string;
+  quality?: 'high' | 'low';
+  dir?: 'ltr' | 'rtl';
+  /** scroll progress 0..1 through the pinned hero */
+  progress?: number;
+  /** preferred over `progress`: a ref the page updates on scroll (no React re-renders) */
+  progressRef?: MutableRefObject<number>;
+  /** colour faded to at the very end of the story (the next section's background) */
+  fadeColor?: string;
+};
+
+const fadeOf = (p: number) => {
+  const x = Math.min(1, Math.max(0, (p - 0.9) / 0.1));
+  return x * x * (3 - 2 * x);
+};
 
 function hasWebGL(): boolean {
   try {
@@ -72,7 +91,12 @@ class SceneBoundary extends Component<{ onError: () => void; children: ReactNode
   }
 }
 
-export default function Hero3DScene({ className = '', quality, dir = 'ltr' }: Hero3DSceneProps) {
+export default function Hero3DScene({ className = '', quality, dir = 'ltr', progress, progressRef, fadeColor = '#05070d' }: Hero3DSceneProps) {
+  // one ref the scene reads every frame: the page's ref, or one fed from the `progress` prop
+  const ownProgress = useRef(progress ?? 0);
+  ownProgress.current = progress ?? 0;
+  const pRef = progressRef ?? ownProgress;
+  const fade = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [webgl] = useState(() => (typeof window === 'undefined' ? false : hasWebGL()));
   const [q] = useState<'high' | 'low'>(() => quality ?? (typeof window === 'undefined' ? 'low' : autoQuality()));
@@ -94,6 +118,23 @@ export default function Hero3DScene({ className = '', quality, dir = 'ltr' }: He
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
   }, []);
+
+  // navy fade at the end of the story (cheap rAF loop, only while visible)
+  useEffect(() => {
+    if (!onScreen || !tabVisible) return;
+    let id = 0;
+    let last = -1;
+    const tick = () => {
+      const f = fadeOf(pRef.current || 0);
+      if (fade.current && Math.abs(f - last) > 0.002) {
+        fade.current.style.opacity = String(f);
+        last = f;
+      }
+      id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [onScreen, tabVisible, pRef]);
 
   const show3D = webgl && !failed;
   const quality2 = quality ?? q;
@@ -117,6 +158,7 @@ export default function Hero3DScene({ className = '', quality, dir = 'ltr' }: He
                 dir={dir}
                 running={onScreen && tabVisible}
                 animate={!reduced}
+                progressRef={pRef}
                 onReady={() => setReady(true)}
                 onFail={() => setFailed(true)}
               />
@@ -124,6 +166,7 @@ export default function Hero3DScene({ className = '', quality, dir = 'ltr' }: He
           </Suspense>
         </SceneBoundary>
       )}
+      <div ref={fade} className="pointer-events-none absolute inset-0" style={{ background: fadeColor, opacity: 0 }} />
     </div>
   );
 }
