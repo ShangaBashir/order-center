@@ -76,6 +76,17 @@ export function useLandingContent() {
       ? con.directChannels.whatsapp
       : gen?.whatsapp || '0770 156 6233';
 
+  // Location and map link: the first office of the contact page, else the general location (same
+  // choice as the site footer)
+  const firstOffice = con?.officeLocations?.items?.[0];
+  const location =
+    txt(firstOffice?.address) || txt(gen?.location) || 'Bakhtyari, near Falafelo Fast Food, Sulaimaniyah, Iraq';
+  const mapUrl =
+    firstOffice?.googleMapsUrl ||
+    (firstOffice?.mapCoordinates
+      ? `https://www.google.com/maps/search/?api=1&query=${firstOffice.mapCoordinates}`
+      : gen?.googleMapsUrl || 'https://www.google.com/maps/search/?api=1&query=35.5712825,45.3985297');
+
   const whatsappHref = `https://wa.me/${waNumber(whatsapp)}?text=${encodeURIComponent(t('landing.whatsappMessage'))}`;
   const telHref = (n: string) => `tel:${n.replace(/\s+/g, '')}`;
 
@@ -86,7 +97,8 @@ export function useLandingContent() {
     phone,
     secondaryPhone,
     email,
-    location: txt(gen?.location),
+    location,
+    mapUrl,
     footerText: txt(gen?.footerDescription, t('landing.footer.about')),
     whatsappHref,
     telHref,
