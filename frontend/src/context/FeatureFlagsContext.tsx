@@ -63,6 +63,16 @@ export const FEATURE_FLAGS: FeatureFlagInfo[] = [
       ar: 'يخفي خطوات تقدم الطلب للعملاء؛ تظهر حالة الطلب فقط.',
     },
   },
+  {
+    name: 'newLandingPage',
+    defaultOn: false,
+    label: { en: 'New 3D landing page', ku: 'پەڕەی سەرەتای نوێی سێ ڕەهەندی', ar: 'صفحة الهبوط الجديدة ثلاثية الأبعاد' },
+    hides: {
+      en: 'Shows the new 3D landing page at /new. When off, visitors see "not available" (admins can still preview it).',
+      ku: 'پەڕەی سەرەتای نوێی سێ ڕەهەندی لە /new پیشان دەدات. کە کوژاوەیە، سەردانکەر "بەردەست نییە" دەبینێت (بەڕێوەبەر هێشتا دەتوانێت پێشبینینی بکات).',
+      ar: 'يعرض صفحة الهبوط الجديدة ثلاثية الأبعاد على /new. عند الإيقاف يرى الزوار "غير متاح" (ويمكن للمسؤول معاينتها).',
+    },
+  },
 ];
 
 const DEFAULT_FLAGS: Record<string, boolean> = Object.fromEntries(FEATURE_FLAGS.map(f => [f.name, f.defaultOn]));

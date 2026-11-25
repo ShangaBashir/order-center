@@ -11,6 +11,7 @@ export const FEATURE_FLAG_DEFAULTS: Record<string, boolean> = {
   customerProfileEdit: true,    // Edit name/phone in My Account (PUT /api/auth/profile)
   websiteContentHistory: true,  // Version history tab in the website CMS
   orderProgressStepper: true,   // Customer order progress stepper (off: status badge only)
+  newLandingPage: false,        // New 3D landing page at /new (OFF until the owner switches it on; admins can preview)
 };
 
 export const DEFAULT_USD_TO_IQD = 1500;
@@ -131,5 +132,6 @@ export const FLAGS = {
   addOrderByOrderId: 'addOrderByOrderId',
   customerProfileEdit: 'customerProfileEdit',
   websiteContentHistory: 'websiteContentHistory',
-  orderProgressStepper: 'orderProgressStepper'
+  orderProgressStepper: 'orderProgressStepper',
+  newLandingPage: 'newLandingPage'
 } as const;

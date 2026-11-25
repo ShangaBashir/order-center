@@ -30,6 +30,8 @@ import { PublicTrackingPage } from './pages/PublicTrackingPage';
 
 import { CustomerAuthPage } from './pages/CustomerAuthPage';
 import { UserAccountPage } from './pages/UserAccountPage';
+// New 3D landing page at /new (behind the newLandingPage switch; the page itself is lazy-loaded)
+import { NewLandingRoute } from './pages/NewLandingRoute';
 
 // Scroll to top on route change
 function ScrollToTop() {
@@ -45,6 +47,18 @@ function MainLayout() {
   const isAdminOrTrackRoute =
     location.pathname.startsWith('/admin') ||
     location.pathname.startsWith('/track');
+
+  // The new landing page is full screen: it brings its own header and footer
+  if (location.pathname.replace(/\/+$/, '') === '/new') {
+    return (
+      <div className="min-h-screen w-full">
+        <ScrollToTop />
+        <Routes>
+          <Route path="/new" element={<NewLandingRoute />} />
+        </Routes>
+      </div>
+    );
+  }
 
   if (isAdminOrTrackRoute) {
     return (
