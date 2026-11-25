@@ -29,7 +29,8 @@ export function ProceduralTruck({ q = 'high' }: { q?: Quality }) {
       {/* trailer */}
       <B p={[-2, 2.55, 0]} s={[12.4, 3, 2.5]} m={white} r={0.12} q={q} />
       <B p={[-2, 1.0, 0]} s={[12.4, 0.14, 2.3]} m={red} />
-      <B p={[-2, 4.08, 0]} s={[12.42, 0.08, 2.52]} m={red} cast={false} />
+      <B p={[-2, 3.85, 1.26]} s={[12.3, 0.1, 0.03]} m={mat(C.gold, { rough: 0.35, metal: 0.6 })} cast={false} />
+      <B p={[-2, 3.85, -1.26]} s={[12.3, 0.1, 0.03]} m={mat(C.gold, { rough: 0.35, metal: 0.6 })} cast={false} />
       <B p={[-2, 0.82, 0]} s={[11, 0.3, 1.6]} c={C.dark} />
       <Logo size={2.3} position={[-0.5, 2.55, 1.27]} />
       <Logo size={2.3} position={[-0.5, 2.55, -1.27]} rotation={[0, Math.PI, 0]} />
@@ -88,21 +89,24 @@ function collectWheels(root: THREE.Object3D): WheelInfo[] {
 }
 
 export type TruckProps = AssetProps & {
-  /** Points the truck drives through (local space). Closed loop if first and last points (nearly) meet. */
+  /** Points the truck drives through (local space). Treated as a closed loop (a repeated last point is fine). */
   path: THREE.Vector3[];
+  /** Set false for an open path (the truck restarts from the first point). Default true. */
+  closed?: boolean;
   /** Speed in m/s (default 12). */
   speed?: number;
   /** Start offset along the path, 0..1 (lets several trucks share one path). */
   offset?: number;
 };
 
-function TruckInner({ quality = 'high', path, speed = 12, offset = 0, ...props }: TruckProps) {
+function TruckInner({ quality = 'high', path, speed = 12, offset = 0, closed: closedProp = true, ...props }: TruckProps) {
   const curve = useMemo(() => {
     if (!path || path.length < 2) return null;
-    const closed = path.length > 2 && path[0].distanceTo(path[path.length - 1]) < 1;
-    const pts = closed ? path.slice(0, -1) : path;
+    const closed = closedProp && path.length > 2;
+    const pts = closed && path[0].distanceTo(path[path.length - 1]) < 1 ? path.slice(0, -1) : path;
+    if (pts.length < 2) return null;
     return { c: new THREE.CatmullRomCurve3(pts, closed, 'centripetal', 0.5), closed };
-  }, [path]);
+  }, [path, closedProp]);
   const length = useMemo(() => (curve ? curve.c.getLength() : 1), [curve]);
   const body = useRef<THREE.Group>(null);
   const inner = useRef<THREE.Group>(null);

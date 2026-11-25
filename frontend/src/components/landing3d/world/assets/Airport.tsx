@@ -3,13 +3,20 @@ import * as THREE from 'three';
 import { B, C, Cyl, Flat, glassMat, Instanced, lightMat, Logo, mat, safe, type AssetProps, type Inst, type Quality } from './shared';
 import { PlaneParked } from './PlaneParked';
 
-/** Footprint 160 (X) x 120 (Z). Runway along X at the north edge (-Z); terminal at the south (+Z). */
+/**
+ * Footprint 160 (X) x 120 (Z). Runway along local X at the -Z edge; the terminal stands on the
+ * -X side, airside facing +X (apron), landside facing -X. Parked 757s at the jet bridges, nose -X.
+ */
 export const AIRPORT_SIZE = [160, 120] as const;
 
 const RW_Z = -40;
 const RW_LEN = 150;
 const RW_W = 22;
 const TW_Z = -17;
+/** Stand positions (z) of the planes at the jet bridges; plane centre x = STAND_X. */
+const STANDS = [2, 42];
+const STAND_X = -27;
+const TERM = { x: -62, z: 25, w: 66 };
 
 function Markings({ q }: { q: Quality }) {
   const items = useMemo(() => {
@@ -35,7 +42,9 @@ function Markings({ q }: { q: Quality }) {
     const out: Inst[] = [];
     // taxiway centre line + lead-in lines to stands
     out.push({ p: [0, 0.055, TW_Z], s: [RW_LEN - 10, 0.02, 0.3] });
-    for (const x of [-55, -15, 25]) out.push({ p: [x, 0.055, 6], s: [0.3, 0.02, 40] });
+    for (const z of STANDS) out.push({ p: [-12, 0.055, z], s: [64, 0.02, 0.3] });
+    out.push({ p: [20, 0.055, (STANDS[0] + TW_Z) / 2], s: [0.3, 0.02, STANDS[0] - TW_Z] });
+    out.push({ p: [20, 0.055, (STANDS[0] + STANDS[1]) / 2], s: [0.3, 0.02, STANDS[1] - STANDS[0]] });
     out.push({ p: [-50, 0.055, -29], s: [0.3, 0.02, 15] });
     out.push({ p: [50, 0.055, -29], s: [0.3, 0.02, 15] });
     return out;
@@ -79,7 +88,7 @@ function Markings({ q }: { q: Quality }) {
 }
 
 function Terminal({ q }: { q: Quality }) {
-  const W = 84;
+  const W = TERM.w;
   const D = 16;
   const H = 12;
   const mullions = useMemo(() => {
@@ -89,7 +98,8 @@ function Terminal({ q }: { q: Quality }) {
     return out;
   }, [q]);
   return (
-    <group position={[-12, 0, 44]}>
+    // built along local X with airside on local -Z, then turned so airside faces +X
+    <group position={[TERM.x, 0, TERM.z]} rotation={[0, -Math.PI / 2, 0]}>
       {/* plinth */}
       <B p={[0, 0.4, 0]} s={[W + 2, 0.8, D + 2]} c={C.offWhite} />
       {/* glass hall */}
@@ -110,12 +120,12 @@ function Terminal({ q }: { q: Quality }) {
       <Logo size={5} position={[W / 2 - 3, H / 2 + 1, D / 2 + 0.02]} />
       <B p={[-W / 2 + 3, H / 2 + 1, D / 2 + 0.02]} s={[4, 1.2, 0.04]} c={C.red} cast={false} />
       {/* roof columns */}
-      {[-36, -18, 0, 18, 36].map((x) => (
+      {[-30, -15, 0, 15, 30].map((x) => (
         <Cyl key={x} p={[x, H / 2, -D / 2 - 4]} r={0.35} h={H} c={C.white} seg={10} />
       ))}
       {/* rooftop units */}
       {q === 'high' &&
-        [-25, -5, 15].map((x) => (
+        [-20, 0, 20].map((x) => (
           <group key={x} position={[x, H + 1.2, 2]}>
             <B p={[0, 0.8, 0]} s={[6, 1.6, 4]} c={C.light} r={0.2} q={q} />
             <Cyl p={[-1.5, 1.7, 0]} r={0.8} h={0.2} c={C.grey} />
@@ -125,8 +135,8 @@ function Terminal({ q }: { q: Quality }) {
       {/* logo on the end core facing the apron */}
       <Logo size={5} position={[W / 2 - 3, H / 2 + 1, -D / 2 - 0.02]} rotation={[0, Math.PI, 0]} />
       {/* jet bridges */}
-      {[-55, -15, 25].map((x) => (
-        <group key={x} position={[x + 12 - 4.2, 4.5, -D / 2]}>
+      {STANDS.map((zs) => (
+        <group key={zs} position={[zs - TERM.z + 3.6, 4.5, -D / 2]}>
           <B p={[0, 0, -4.5]} s={[2.6, 2.6, 9]} c={C.offWhite} r={0.3} q={q} />
           <B p={[0, 0, -9.5]} s={[3.4, 3, 2]} c={C.white} r={0.3} q={q} />
           <B p={[0, 1.31, -4.5]} s={[2.6, 0.04, 9]} c={C.red} cast={false} />
@@ -140,7 +150,7 @@ function Terminal({ q }: { q: Quality }) {
 function Tower({ q }: { q: Quality }) {
   const seg = q === 'high' ? 24 : 12;
   return (
-    <group position={[60, 0, 40]}>
+    <group position={[68, 0, 46]}>
       <B p={[0, 2, 0]} s={[12, 4, 10]} c={C.white} r={0.4} q={q} />
       <B p={[0, 2, -5.02]} s={[11, 1.6, 0.05]} m={glassMat()} cast={false} />
       <Cyl p={[0, 13, 0]} r={2.2} rTop={1.8} h={22} c={C.white} seg={seg} />
@@ -161,7 +171,7 @@ function Tower({ q }: { q: Quality }) {
   );
 }
 
-function AirportInner({ quality = 'high', ...props }: AssetProps) {
+function AirportInner({ quality = 'high', planes = 2, ...props }: AssetProps & { planes?: number }) {
   const q = quality;
   const grassStripes = useMemo(() => new THREE.Color(C.grass), []);
   return (
@@ -176,18 +186,20 @@ function AirportInner({ quality = 'high', ...props }: AssetProps) {
       <Flat p={[-50, 0.035, -29]} s={[10, 16]} c={C.asphaltLight} />
       <Flat p={[50, 0.035, -29]} s={[10, 16]} c={C.asphaltLight} />
       {/* apron */}
-      <Flat p={[-12, 0.03, 12]} s={[124, 48]} c={'#c9c8c4'} />
+      <Flat p={[2, 0.03, 22]} s={[112, 64]} c={'#c9c8c4'} />
+      {/* landside forecourt + kerb road */}
+      <Flat p={[-76, 0.03, TERM.z]} s={[8, TERM.w + 4]} c={C.asphaltLight} />
       <Markings q={q} />
       <Terminal q={q} />
       <Tower q={q} />
       {/* parked freighters, nose to the terminal */}
-      <PlaneParked quality={q} position={[-55, 0, 10]} rotation={[0, -Math.PI / 2, 0]} />
-      <PlaneParked quality={q} position={[-15, 0, 10]} rotation={[0, -Math.PI / 2, 0]} />
-      {q === 'high' && <PlaneParked quality={q} position={[25, 0, 10]} rotation={[0, -Math.PI / 2, 0]} />}
+      {planes >= 1 && <PlaneParked quality={q} position={[STAND_X, 0, STANDS[0]]} rotation={[0, Math.PI, 0]} />}
+      {planes >= 2 && <PlaneParked quality={q} position={[STAND_X, 0, STANDS[1]]} rotation={[0, Math.PI, 0]} />}
+      {planes >= 3 && q === 'high' && <PlaneParked quality={q} position={[34, 0, 24]} rotation={[0, Math.PI, 0]} />}
       {/* ground service: a few baggage carts + a tug */}
       {q === 'high' &&
-        [-40, 0].map((x) => (
-          <group key={x} position={[x, 0, 22]}>
+        STANDS.slice(0, planes).map((z) => (
+          <group key={z} position={[-4, 0, z + 12]}>
             <B p={[0, 0.8, 0]} s={[3, 1.2, 1.8]} c={C.red} r={0.2} q={q} />
             {[0, 1, 2].map((i) => (
               <B key={i} p={[-3.5 - i * 3, 0.9, 0]} s={[2.6, 1.4, 1.6]} c={C.white} r={0.15} q={q} />
@@ -205,5 +217,5 @@ function AirportInner({ quality = 'high', ...props }: AssetProps) {
   );
 }
 
-/** Airport: runway, taxiway, apron, glass terminal, control tower, parked 757 freighters. 160 x 120 m. */
+/** Airport: runway, taxiway, apron, glass terminal, control tower, `planes` (0-3, default 2) parked 757 freighters. 160 x 120 m. */
 export const Airport = safe(AirportInner, 'Airport');

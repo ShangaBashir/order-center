@@ -4,8 +4,9 @@ import { useFrame } from '@react-three/fiber';
 import { B, Beam, C, Cyl, glassMat, Instanced, lightMat, Logo, mat, safe, type AssetProps, type Inst, type Quality } from './shared';
 
 /**
- * Footprint 140 (X) x 100 (Z). Land (quay + yard) on +Z (z 0..50, deck at y=0),
- * water on -Z (z -50..0; the water surface itself is the layout's). Quay edge runs along X at z=0.
+ * Footprint 140 (X) x 100 (Z). Water and the ship on local -X (x < -20; the water surface itself
+ * is the layout's), quay edge along Z at x = -20, land (deck y = 0) from x = -20 to +70.
+ * Internally built with the quay along X (water on -Z) and turned a quarter.
  */
 export const SEAPORT_SIZE = [140, 100] as const;
 
@@ -106,14 +107,14 @@ function hullGeometry(L: number, Bm: number, H: number) {
 
 function Ship({ q }: { q: Quality }) {
   const ref = useRef<THREE.Group>(null);
-  const L = 116;
+  const L = 92;
   const BM = 20;
   const hull = useMemo(() => hullGeometry(L, BM, 9), []);
   const band = useMemo(() => hullGeometry(L + 0.4, BM + 0.4, 1.6), []);
   const containers = useMemo(() => {
     const r = rand(7);
     const out: Inst[] = [];
-    const bays = 7;
+    const bays = 5;
     const rows = 7;
     for (let b = 0; b < bays; b++) {
       for (let w = 0; w < rows; w++) {
@@ -122,7 +123,7 @@ function Ship({ q }: { q: Quality }) {
         const tiers = Math.max(1, Math.round(tiersMax - (edge ? 1 : 0) - r() * 1.4));
         for (let t = 0; t < tiers; t++) {
           out.push({
-            p: [-30 + b * 13.2, 4.6 + 1.3 + t * 2.62, -BM / 2 + 2.1 + w * 2.62],
+            p: [-24 + b * 13.2, 4.6 + 1.3 + t * 2.62, -BM / 2 + 2.1 + w * 2.62],
             s: [12.1, 2.55, 2.5],
             c: CONTAINER_COLORS[Math.floor(r() * CONTAINER_COLORS.length)],
           });
@@ -175,20 +176,20 @@ function SeaportInner({ quality = 'high', ...props }: AssetProps) {
   const q = quality;
   const bollards = useMemo(() => {
     const out: Inst[] = [];
-    for (let x = -66; x <= 66; x += q === 'high' ? 8 : 16) out.push({ p: [x, 0.45, 1.2], s: [1, 1, 1] });
+    for (let x = -48; x <= 48; x += q === 'high' ? 8 : 16) out.push({ p: [x, 0.45, 1.2], s: [1, 1, 1] });
     return out;
   }, [q]);
   const fenders = useMemo(() => {
     const out: Inst[] = [];
-    for (let x = -64; x <= 64; x += 12) out.push({ p: [x, -0.9, -0.25], s: [1.6, 1.6, 0.5] });
+    for (let x = -46; x <= 46; x += 12) out.push({ p: [x, -0.9, -0.25], s: [1.6, 1.6, 0.5] });
     return out;
   }, []);
   const yard = useMemo(() => {
     const r = rand(42);
     const out: Inst[] = [];
-    const rowsZ = q === 'high' ? [30, 33, 36, 42, 45, 48] : [33, 45];
+    const rowsZ = q === 'high' ? [30, 33, 36, 45, 48, 51, 60, 63, 66] : [33, 48, 63];
     for (const z of rowsZ) {
-      for (let x = -60; x <= 50; x += 13) {
+      for (let x = -42; x <= 42; x += 13) {
         if (x > -8 && x < 6) continue; // gate road
         const tiers = 1 + Math.floor(r() * (q === 'high' ? 4 : 2));
         for (let t = 0; t < tiers; t++) out.push({ p: [x, 1.3 + t * 2.62, z], s: [12.1, 2.55, 2.5], c: CONTAINER_COLORS[Math.floor(r() * CONTAINER_COLORS.length)] });
@@ -198,37 +199,41 @@ function SeaportInner({ quality = 'high', ...props }: AssetProps) {
   }, [q]);
   const lane = useMemo(() => {
     const out: Inst[] = [];
-    for (let x = -66; x <= 66; x += 6) out.push({ p: [x, 0.02, 24.5], s: [3, 0.02, 0.25] });
-    out.push({ p: [0, 0.02, 1.9], s: [136, 0.02, 0.3] });
+    for (let x = -48; x <= 48; x += 6) out.push({ p: [x, 0.02, 24.5], s: [3, 0.02, 0.25] });
+    out.push({ p: [0, 0.02, 1.9], s: [98, 0.02, 0.3] });
+    for (let z = 28; z <= 86; z += 6) out.push({ p: [-1, 0.02, z], s: [0.25, 0.02, 3] });
     return out;
   }, []);
   const bollardGeo = useMemo(() => new THREE.CylinderGeometry(0.28, 0.36, 0.9, 10), []);
   return (
     <group {...props}>
+     <group position={[-20, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
       {/* quay deck + wall */}
-      <B p={[0, -1.5, 25]} s={[140, 3, 50]} c={C.concrete} cast={false} />
-      <B p={[0, -3, -0.3]} s={[140, 5, 0.6]} c={C.grey} cast={false} />
-      <mesh position={[0, 0.02, 25]} rotation={[-Math.PI / 2, 0, 0]} material={mat('#cfcdc8')} receiveShadow>
-        <planeGeometry args={[140, 50]} />
+      <B p={[0, -1.5, 45]} s={[100, 3, 90]} c={C.concrete} cast={false} />
+      <B p={[0, -3, -0.3]} s={[100, 5, 0.6]} c={C.grey} cast={false} />
+      <mesh position={[0, 0.02, 45]} rotation={[-Math.PI / 2, 0, 0]} material={mat('#cfcdc8')} receiveShadow>
+        <planeGeometry args={[100, 90]} />
       </mesh>
       {/* crane rails */}
-      {[3, 19].map((z) => <B key={z} p={[0, 0.06, z]} s={[140, 0.12, 0.4]} c={C.mid} cast={false} />)}
+      {[3, 19].map((z) => <B key={z} p={[0, 0.06, z]} s={[100, 0.12, 0.4]} c={C.mid} cast={false} />)}
       <Instanced items={lane} material={mat(C.gold, { rough: 0.6 })} />
       <Instanced items={bollards} geometry={bollardGeo} material={mat(C.dark, { rough: 0.5 })} />
       <Instanced items={fenders} material={mat(C.black)} />
       {/* edge safety railing posts at the yard side */}
       <Instanced items={yard} material={mat('#ffffff', { rough: 0.75 })} />
-      {[-38, 0, 38].map((x) => (
+      {[-32, 0, 32].map((x) => (
         <Crane key={x} x={x} q={q} />
       ))}
       <Ship q={q} />
       {/* port office with logo */}
-      <group position={[0, 0, 40]}>
+      <group position={[0, 0, 78]}>
         <B p={[0, 3, 0]} s={[12, 6, 7]} c={C.white} r={0.3} q={q} />
         <B p={[0, 3.6, -3.52]} s={[10, 1.4, 0.05]} m={glassMat()} cast={false} />
         <B p={[0, 6.2, 0]} s={[12.4, 0.4, 7.4]} c={C.red} />
         <Logo size={2.4} position={[4.3, 3.6, -3.55]} rotation={[0, Math.PI, 0]} />
+        <Logo size={2.4} position={[-4.3, 3.6, 3.55]} />
       </group>
+     </group>
     </group>
   );
 }

@@ -5,7 +5,8 @@ import { B, C, Cyl, Flat, Instanced, lightMat, Logo, mat, safe, SignPost, type A
 
 /**
  * Footprint 80 (X) x 60 (Z). CUTAWAY: no roof, the front (+Z) wall is cut low so the
- * inside reads from an isometric camera at +X/+Z. Loading docks + logo on the +X facade.
+ * inside reads from an isometric camera at +X/+Z. Loading docks (red doors) on the -Z facade;
+ * logo on the +X and -Z facades and inside the back wall.
  */
 export const WAREHOUSE_SIZE = [80, 60] as const;
 
@@ -248,7 +249,7 @@ function Shell({ q }: { q: Quality }) {
     out.push({ p: [-4, 0.06, -13.5], s: [46, 0.02, 0.18] });
     out.push({ p: [-4, 0.06, -2.5], s: [52, 0.02, 0.18] });
     out.push({ p: [-4, 0.06, 20.5], s: [52, 0.02, 0.18] });
-    out.push({ p: [25, 0.06, 0], s: [0.18, 0.02, 44] });
+    out.push({ p: [21.5, 0.06, -10], s: [0.18, 0.02, 26] });
     return out;
   }, []);
   const pilasters = useMemo(() => {
@@ -284,6 +285,7 @@ function Shell({ q }: { q: Quality }) {
       {/* logo on the +X facade and inside the back wall */}
       <Logo size={6.5} position={[WX + T + 0.04, 6.4, -14]} rotation={[0, Math.PI / 2, 0]} />
       <Logo size={6} position={[-24, 6.2, -WZ + 0.02]} />
+      <Logo size={6.5} position={[-14, 6.2, -WZ - T - 0.3]} rotation={[0, Math.PI, 0]} />
       {/* sloped cut-roof hint: a few bare roof trusses */}
       {q === 'high' &&
         [-28, -14, 0, 14, 28].map((x) => (
@@ -299,42 +301,38 @@ function Shell({ q }: { q: Quality }) {
   );
 }
 
+const DOORS = [10.5, 17.5, 24.5, 31.5];
+
 function Docks({ q }: { q: Quality }) {
-  const doors = [-20, -12, -4, 4];
+  const cx = 21;
+  const zf = -WZ - T_OUT; // outer face of the back wall
   return (
     <group>
       {/* dock apron + canopy */}
-      <Flat p={[WX + 2.6, 0.03, -8]} s={[4.6, 36]} c={C.asphalt} />
-      <B p={[WX + 2.2, 5.2, -8]} s={[4, 0.3, 34]} c={C.white} r={0.1} q={q} />
-      <B p={[WX + 4.15, 5.2, -8]} s={[0.1, 0.32, 34]} c={C.red} />
-      {doors.map((z) => (
-        <group key={z} position={[WX + T_OUT, 0, z]}>
-          <B p={[0.02, 2.4, 0]} s={[0.06, 3.6, 3.4]} c={C.red} r={0.03} q={q} />
-          {/* panel lines */}
-          {q === 'high' && [1.2, 1.9, 2.6, 3.3].map((y) => <B key={y} p={[0.06, y, 0]} s={[0.02, 0.04, 3.3]} c={C.redBright} cast={false} />)}
-          <B p={[0.04, 4.4, 0]} s={[0.12, 0.3, 3.8]} c={C.dark} />
-          <B p={[0.6, 0.6, 0]} s={[1.2, 1.2, 3.4]} c={C.light} />
-          {[-1.4, 1.4].map((dz) => (
-            <B key={dz} p={[0.2, 1.3, dz]} s={[0.35, 0.5, 0.3]} c={C.black} />
-          ))}
-          <mesh position={[0.3, 4.75, 0]} material={lightMat('#7cff9a', 1.2)}>
-            <sphereGeometry args={[0.1, 8, 8]} />
-          </mesh>
+      <Flat p={[cx, 0.03, zf - 2.6]} s={[28, 4.6]} c={C.asphalt} />
+      <B p={[cx, 5.2, zf - 2.2]} s={[28, 0.3, 4]} c={C.white} r={0.1} q={q} />
+      <B p={[cx, 5.2, zf - 4.15]} s={[28, 0.32, 0.1]} c={C.red} />
+      <B p={[cx, 0.08, zf - 5]} s={[28, 0.16, 0.25]} c={C.gold} cast={false} />
+      {DOORS.map((x) => (
+        <group key={x}>
+          {/* outside (built facing +X, turned to face -Z) */}
+          <group position={[x, 0, zf]} rotation={[0, Math.PI / 2, 0]}>
+            <B p={[0.02, 2.4, 0]} s={[0.06, 3.6, 3.4]} c={C.red} r={0.03} q={q} />
+            {q === 'high' && [1.2, 1.9, 2.6, 3.3].map((y) => <B key={y} p={[0.06, y, 0]} s={[0.02, 0.04, 3.3]} c={C.redBright} cast={false} />)}
+            <B p={[0.04, 4.4, 0]} s={[0.12, 0.3, 3.8]} c={C.dark} />
+            <B p={[0.6, 0.6, 0]} s={[1.2, 1.2, 3.4]} c={C.light} />
+            {[-1.4, 1.4].map((dz) => (
+              <B key={dz} p={[0.2, 1.3, dz]} s={[0.35, 0.5, 0.3]} c={C.black} />
+            ))}
+            <mesh position={[0.3, 4.75, 0]} material={lightMat('#7cff9a', 1.2)}>
+              <sphereGeometry args={[0.1, 8, 8]} />
+            </mesh>
+          </group>
+          {/* inside face of the same door */}
+          <B p={[x, 2.4, -WZ + 0.03]} s={[3.4, 3.6, 0.06]} c={C.red} cast={false} />
+          <B p={[x, 0.25, -WZ + 1.2]} s={[3.2, 0.06, 2]} c={C.gold} cast={false} />
         </group>
       ))}
-      {/* a parked trailer at one dock */}
-      {q === 'high' && (
-        <group position={[WX + 9.5, 0, 4]}>
-          <B p={[0, 2.5, 0]} s={[13, 3, 2.5]} c={C.white} r={0.12} q={q} />
-          <B p={[0, 1.05, 0]} s={[12.6, 0.12, 2.3]} c={C.red} />
-          <Logo size={2.2} position={[0, 2.5, 1.27]} />
-          {[-4.5, -3.3].map((x) =>
-            [-1, 1].map((s) => <Cyl key={`${x}${s}`} p={[x, 0.5, s * 0.95]} r={0.5} h={0.4} c={C.black} rot={[Math.PI / 2, 0, 0]} seg={14} />),
-          )}
-        </group>
-      )}
-      {/* bollards + gold kerb */}
-      <B p={[WX + 5, 0.08, -8]} s={[0.25, 0.16, 36]} c={C.gold} cast={false} />
     </group>
   );
 }
@@ -347,8 +345,8 @@ function Staging({ q }: { q: Quality }) {
     const out: Inst[] = [];
     for (let i = 0; i < (q === 'high' ? 4 : 2); i++) {
       for (let j = 0; j < 3; j++) {
-        const x = 21 + j * 3.2;
-        const z = 4 + i * 4.2;
+        const x = 15 + j * 3.4;
+        const z = -19.5 + i * 4.2;
         out.push({ p: [x, 0.28, z], s: [2.4, 0.16, 2.4], c: '#c7b299' });
         const layers = 1 + Math.floor(r() * 3);
         for (let l = 0; l < layers; l++)
@@ -371,8 +369,8 @@ function WarehouseInner({ quality = 'high', ...props }: AssetProps) {
       <Forklift q={q} />
       <Staging q={q} />
       <Docks q={q} />
-      {/* small office pod in the back-right corner */}
-      <group position={[29, 0, -19]}>
+      {/* small office pod in the front-right corner */}
+      <group position={[29, 0, 15]}>
         <B p={[0, 1.6, 0]} s={[10, 3.2, 9]} c={C.offWhite} r={0.2} q={q} />
         <B p={[0, 1.8, 4.52]} s={[8, 1.6, 0.05]} m={mat(C.glass, { rough: 0.2, metal: 0.3 })} cast={false} />
         <B p={[0, 3.3, 0]} s={[10.2, 0.2, 9.2]} c={C.red} />
@@ -381,5 +379,5 @@ function WarehouseInner({ quality = 'high', ...props }: AssetProps) {
   );
 }
 
-/** Cutaway warehouse: racks of parcels, a moving conveyor loop with Received/Checked/Shipped signs, a forklift, red loading docks. 80 x 60 m. */
+/** Cutaway warehouse: racks of parcels, a moving conveyor loop with Received/Checked/Shipped signs, a forklift, red loading docks on -Z. 80 x 60 m. */
 export const Warehouse = safe(WarehouseInner, 'Warehouse');

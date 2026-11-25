@@ -14,7 +14,7 @@ export function CustomsSign({ text = 'CUSTOMS', width = 18, height = 3.4, ...pro
   return (
     <group {...props}>
       <B p={[0, 0, -0.15]} s={[width + 0.6, height + 0.6, 0.3]} c={C.red} />
-      <Label text={text} width={width - height - 0.4} height={height - 0.6} position={[height / 2 + 0.1, 0, 0.02]} bg={C.red} fg={C.white} emissive={0.35} />
+      <Label text={text} width={width - height - 0.4} height={height - 0.6} position={[height / 2 + 0.1, 0, 0.02]} bg={C.red} fg={C.white} emissive={0.12} />
       <mesh position={[-width / 2 + height / 2 + 0.2, 0, 0.01]}>
         <circleGeometry args={[height / 2 - 0.1, 32]} />
         <meshStandardMaterial color={C.offWhite} roughness={0.7} />

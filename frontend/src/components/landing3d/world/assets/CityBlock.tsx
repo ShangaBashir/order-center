@@ -4,7 +4,10 @@ import { useFrame } from '@react-three/fiber';
 import { B, C, Cyl, Flat, glassMat, Instanced, Label, lightMat, Logo, mat, safe, type AssetProps, type Inst, type Quality } from './shared';
 import { Trees } from './Nature';
 
-/** Footprint 100 (X) x 80 (Z). A street runs along X through the middle (z = 0). */
+/**
+ * Footprint 100 (X) x 80 (Z). The main street runs along X near the +Z edge (z = STREET_Z) with the
+ * delivery door on its north side, facing +Z. A quieter back lane runs at z = -30.
+ */
 export const CITY_BLOCK_SIZE = [100, 80] as const;
 
 function rand(seed: number) {
@@ -97,6 +100,8 @@ function Building({ lot, side, q }: { lot: Lot; side: 1 | -1; q: Quality }) {
 }
 
 const STOP_X = 8; // the van stops in front of this door
+export const STREET_Z = 28;
+const LANE_Z = -30;
 
 function Van({ q }: { q: Quality }) {
   const ref = useRef<THREE.Group>(null);
@@ -124,13 +129,13 @@ function Van({ q }: { q: Quality }) {
     g.visible = x < 52 && x > -52;
     if (box.current) {
       box.current.visible = t >= 7;
-      box.current.position.set(STOP_X - 1 + 0, 0.3, 4.2 + parcel * 2.6);
+      box.current.position.set(STOP_X - 1, 0.3, -4.2 - parcel * 2.6);
     }
     if (wheels.current) for (const w of wheels.current.children) w.rotation.z = -x / 0.38;
   });
   return (
     <>
-      <group ref={ref} position={[-55, 0, 2.2]}>
+      <group ref={ref} position={[-55, 0, -2.2]}>
         <B p={[-0.4, 1.45, 0]} s={[4.2, 2.1, 2]} c={C.white} r={0.2} q={q} />
         <B p={[2.0, 1.05, 0]} s={[1.2, 1.3, 1.95]} c={C.white} r={0.25} q={q} />
         <B p={[2.35, 1.55, 0]} s={[0.6, 0.6, 1.8]} m={mat(C.glassDark, { rough: 0.1, metal: 0.4 })} cast={false} />
@@ -154,7 +159,7 @@ function Van({ q }: { q: Quality }) {
         </group>
       </group>
       {/* the parcel being delivered to the door */}
-      <mesh ref={box} position={[STOP_X, 0.3, 4.2]} material={mat(C.cardboard)} castShadow visible={false}>
+      <mesh ref={box} position={[STOP_X, 0.3, -4.2]} material={mat(C.cardboard)} castShadow visible={false}>
         <boxGeometry args={[0.6, 0.5, 0.5]} />
       </mesh>
     </>
@@ -189,9 +194,9 @@ function CityBlockInner({ quality = 'high', ...props }: AssetProps) {
       }
       return out;
     };
-    // make sure a door sits at STOP_X on the south row
-    const south = make(1).filter((l) => Math.abs(l.x - STOP_X) > l.w / 2 + 1);
-    const north = make(0);
+    // keep the lot at STOP_X free for the delivery house (north side of the main street)
+    const north = make(0).filter((l) => Math.abs(l.x - STOP_X) > l.w / 2 + 5);
+    const south = make(1);
     return { north, south };
   }, []);
   const markings = useMemo(() => {
@@ -216,36 +221,45 @@ function CityBlockInner({ quality = 'high', ...props }: AssetProps) {
       pts.push([x, 0, -6.3]);
       pts.push([x - 8, 0, 6.3]);
     }
-    for (let x = -42; x <= 42; x += 12) {
+    // gardens between the two rows (street frame: z = -STREET_Z .. )
+    for (let x = -42; x <= 42; x += 10.5) {
       pts.push([x + 3, 0, -33]);
-      pts.push([x, 0, 34]);
+      if (x % 21 === 0) pts.push([x - 2, 0, -27]);
     }
     return pts;
   }, []);
   return (
     <group {...props}>
       <Flat p={[0, 0.01, 0]} s={[100, 80]} c={C.grass} />
+      {/* back lane frame: row of houses facing the lane (-Z) */}
+      <group position={[0, 0, LANE_Z]}>
+        <Flat p={[0, 0.03, 0]} s={[100, 6]} c={C.asphaltLight} />
+        <B p={[0, 0.1, 4.5]} s={[100, 0.2, 3]} c={C.concrete} cast={false} />
+        {lots.south.map((l, i) => (
+          <Building key={`s${i}`} lot={l} side={1} q={q} />
+        ))}
+      </group>
+      {/* main street frame */}
+      <group position={[0, 0, STREET_Z]}>
       <Flat p={[0, 0.03, 0]} s={[100, 9]} c={C.asphalt} />
       {[-6, 6].map((z) => (
         <B key={z} p={[0, 0.1, z]} s={[100, 0.2, 3]} c={C.concrete} cast={false} />
       ))}
       <Instanced items={markings} material={mat('#ffffff', { rough: 0.6 })} />
-      {/* home lot at the van stop: a house with the parcel door (south row) */}
+      {/* home lot at the van stop: a house with the parcel door (north side, door faces +Z) */}
       <group position={[STOP_X, 0, 0]}>
-        <B p={[0, 3.2, 13]} s={[9, 6.4, 9]} c={C.white} r={0.15} q={q} />
-        <mesh geometry={roofGeo(9, 3.2, 9)} position={[0, 6.4, 13]} material={mat(C.red)} castShadow />
-        <B p={[-1, 1.15, 8.47]} s={[1.2, 2.3, 0.06]} c={C.red} cast={false} />
-        <B p={[2.4, 1.6, 8.47]} s={[1.6, 1.4, 0.06]} m={glassMat()} cast={false} />
-        <B p={[-1, 0.1, 7.5]} s={[1.6, 0.2, 1.4]} c={C.light} cast={false} />
+        <B p={[0, 3.2, -13]} s={[9, 6.4, 9]} c={C.white} r={0.15} q={q} />
+        <mesh geometry={roofGeo(9, 3.2, 9)} position={[0, 6.4, -13]} material={mat(C.red)} castShadow />
+        <B p={[-1, 1.15, -8.47]} s={[1.2, 2.3, 0.06]} c={C.red} cast={false} />
+        <B p={[2.4, 1.6, -8.47]} s={[1.6, 1.4, 0.06]} m={glassMat()} cast={false} />
+        <B p={[-1, 2.5, -8.1]} s={[2, 0.12, 0.8]} c={C.white} />
+        <B p={[-1, 0.1, -7.5]} s={[1.6, 0.2, 1.4]} c={C.light} cast={false} />
         {[-2.8, 0, 2.8].map((x) =>
-          [1.7, 4.9].map((y) => <B key={`${x}${y}`} p={[x, y, 17.52]} s={[1.3, 1.4, 0.05]} m={y > 3 && x === 0 ? mat('#ffe7c2', { emissive: C.warm, ei: 0.3 }) : glassMat()} cast={false} />),
+          [1.7, 4.9].map((y) => <B key={`${x}${y}`} p={[x, y, -17.52]} s={[1.3, 1.4, 0.05]} m={y > 3 && x === 0 ? mat('#ffe7c2', { emissive: C.warm, ei: 0.3 }) : glassMat()} cast={false} />),
         )}
       </group>
       {lots.north.map((l, i) => (
         <Building key={`n${i}`} lot={l} side={-1} q={q} />
-      ))}
-      {lots.south.map((l, i) => (
-        <Building key={`s${i}`} lot={l} side={1} q={q} />
       ))}
       {q === 'high' && (
         <>
@@ -255,9 +269,10 @@ function CityBlockInner({ quality = 'high', ...props }: AssetProps) {
       )}
       <Trees quality={q} positions={streetTrees} height={6} seed={4} />
       <Van q={q} />
+      </group>
     </group>
   );
 }
 
-/** City block: houses + shops along a street, a delivery van stopping at a door. 100 x 80 m. */
+/** City block: houses + shops along a street at the +Z edge, a delivery van stopping at a door. 100 x 80 m. */
 export const CityBlock = safe(CityBlockInner, 'CityBlock');
