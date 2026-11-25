@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFrame } from '@react-three/fiber';
 import { Html, Line } from '@react-three/drei';
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { HOTSPOTS, type ZoneId } from './layout';
 
 /**
@@ -61,6 +62,26 @@ function useFade(active: boolean, ms = 600) {
   return { mounted, shown };
 }
 
+/** True while a 3D point projects into the section headline area (top-left, top-right in RTL, top band on phones). */
+function useInTextArea(pos: [number, number, number]) {
+  const [inside, setInside] = useState(false);
+  const v = useMemo(() => new THREE.Vector3(), []);
+  const last = useRef(false);
+  useFrame(({ camera, size, gl }) => {
+    v.set(pos[0], pos[1], pos[2]).project(camera);
+    const rtl = gl.domElement.closest('[dir]')?.getAttribute('dir') === 'rtl';
+    const portrait = size.width / size.height < 0.9;
+    const x = (v.x + 1) / 2; // 0..1 from the left
+    const y = (1 - v.y) / 2; // 0..1 from the top
+    const hit = portrait ? y < 0.3 : y < 0.42 && (rtl ? x > 0.5 : x < 0.5);
+    if (hit !== last.current) {
+      last.current = hit;
+      setInside(hit);
+    }
+  });
+  return inside;
+}
+
 function Hotspot({
   id,
   pos,
@@ -74,7 +95,9 @@ function Hotspot({
   active: boolean;
   onHotspot?: (id: string) => void;
 }) {
-  const { mounted, shown } = useFade(active);
+  const { mounted, shown: fadeShown } = useFade(active);
+  const inText = useInTextArea(pos);
+  const shown = fadeShown && !inText;
   if (!mounted) return null;
   return (
     <Html position={pos} zIndexRange={[20, 0]} style={{ pointerEvents: shown ? 'auto' : 'none' }}>

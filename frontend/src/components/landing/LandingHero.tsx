@@ -74,7 +74,13 @@ export default function LandingHero({ data }: { data: LandingContent }) {
 
   useScrollProgress(
     section,
-    (p) => {
+    (raw) => {
+      // raw runs until the hero has fully left the screen. The story (0..0.9) plays while the hero
+      // is pinned; its last part (container flying off, fade 0.9..1) plays while the hero slides out,
+      // so the journey slides in under a moving scene instead of a plain navy block.
+      const el = section.current;
+      const pinShare = el ? Math.max(0.3, Math.min(0.95, (el.offsetHeight - window.innerHeight) / el.offsetHeight)) : 0.67;
+      const p = raw <= pinShare ? (raw / pinShare) * 0.9 : 0.9 + ((raw - pinShare) / (1 - pinShare)) * 0.1;
       progressRef.current = p;
       // the text leaves fast and clean (no half-transparent double exposure over the truck)
       const out = range(p, 0.02, 0.18);
@@ -95,7 +101,7 @@ export default function LandingHero({ data }: { data: LandingContent }) {
       // the scene sinks a little and darkens at the very end, flowing into the next section
       if (sceneLayer.current) sceneLayer.current.style.transform = `scale(${1 + range(p, 0.85, 1) * 0.06})`;
     },
-    { enabled: !reduced, start: 'top top', end: 'bottom bottom', deps: [compact] }
+    { enabled: !reduced, start: 'top top', end: 'bottom top', deps: [compact] }
   );
 
   const height = reduced ? '100svh' : compact ? '210svh' : '300svh';

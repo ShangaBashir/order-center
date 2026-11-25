@@ -269,7 +269,7 @@ function World({
       <Ground palette={palette} animate={animate} />
       {ready('hills') && (
         <Suspense fallback={null}>
-          <Hills quality={quality} />
+          <Hills quality={quality} height={4} area={[560, 440]} />
         </Suspense>
       )}
       <group ref={buildingsRef}>

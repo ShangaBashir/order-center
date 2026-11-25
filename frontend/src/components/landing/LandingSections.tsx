@@ -630,10 +630,15 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
           onFail={markFailed}
         />
 
-        {/* Title */}
+        {/* Title: a clean band with a soft light veil, so the 3D never sits under the words.
+            Phones: a solid band above the scene (the camera pushes the world below it). */}
+        <div
+          className="ln-world-veil pointer-events-none absolute inset-x-0 top-0 h-[44%] sm:h-[52%] lg:inset-x-auto lg:start-0 lg:h-[60%] lg:w-[58%]"
+          aria-hidden
+        />
         <div className="pointer-events-none relative mx-auto max-w-[1400px] px-5 pt-24 sm:px-8 lg:px-12 lg:pt-28">
           <Eyebrow>{t('landing.world.label')}</Eyebrow>
-          <h2 className="ln-display mt-3 max-w-3xl text-[clamp(2rem,5.4vw,4.8rem)] rtl:text-[clamp(1.6rem,3.8vw,3.4rem)] text-[#0a1122]">{t('landing.world.title')}</h2>
+          <h2 className="ln-display mt-3 max-w-[34rem] text-[clamp(2.2rem,4.6vw,4.4rem)] rtl:text-[clamp(1.7rem,3.4vw,3.2rem)] text-[#0a1122]">{t('landing.world.title')}</h2>
         </div>
 
         {/* Info card + zone nav */}

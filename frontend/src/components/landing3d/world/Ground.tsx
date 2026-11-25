@@ -289,6 +289,11 @@ function Roads({ color }: { color: string }) {
   );
 }
 
+/** Mix a colour toward another (softer, paler hills). */
+function soften(a: string, b: string, k: number) {
+  return '#' + new THREE.Color(a).lerp(new THREE.Color(b), k).getHexString();
+}
+
 /** Gentle green hills around the map edge (flattened spheres, instanced). */
 function EdgeHills({ grass, grassDark }: { grass: string; grassDark: string }) {
   const hills = useMemo(() => {
@@ -309,41 +314,26 @@ function EdgeHills({ grass, grassDark }: { grass: string; grassDark: string }) {
       let z: number;
       if (side < 0.4) {
         x = -230 + r() * 480;
-        z = -MAP.depth / 2 - 45 - r() * 120; // north
+        z = -MAP.depth / 2 - 85 - r() * 110; // north (further out)
       } else if (side < 0.75) {
-        x = MAP.width / 2 + 45 + r() * 120; // east
+        x = MAP.width / 2 + 85 + r() * 110; // east
         z = -200 + r() * 420;
       } else {
         x = -20 + r() * 270;
-        z = MAP.depth / 2 + 45 + r() * 110; // south (east of the sea)
+        z = MAP.depth / 2 + 85 + r() * 100; // south (east of the sea)
       }
       if (inWater(x, z) || x < -150) continue;
-      const rx = 26 + r() * 34;
+      const rx = 14 + r() * 16; // smaller and much flatter (design review)
       out.push({
         x,
         z,
         rx,
         rz: rx * (0.6 + r() * 0.5),
-        h: 4 + r() * 9,
+        h: 1.2 + r() * 2.4,
         dark: r() < 0.45,
       });
     }
-    // a few low grassy patches inside the map edges
-    const inner: [number, number, number][] = [
-      [175, 0, 100],
-      [150, 0, 140],
-      [-20, 0, 140],
-    ];
-    inner.forEach(([x, , z]) =>
-      out.push({
-        x,
-        z,
-        rx: 22 + r() * 14,
-        rz: 16 + r() * 10,
-        h: 3 + r() * 4,
-        dark: false,
-      }),
-    );
+    // (no grassy blobs inside the map edges: they looked clumsy near the camera)
     return out;
   }, []);
 
@@ -418,7 +408,7 @@ export default function Ground({ palette = 'warm', animate = true }: { palette?:
       <Land color={p.land} edge={p.landEdge} />
       <Water color={p.water} deep={p.waterDeep} animate={animate} />
       <Roads color={p.road} />
-      <EdgeHills grass={p.grass} grassDark={p.grassDark} />
+      <EdgeHills grass={soften(p.grass, p.land, 0.45)} grassDark={soften(p.grassDark, p.land, 0.45)} />
     </group>
   );
 }

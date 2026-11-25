@@ -706,3 +706,17 @@ html.lenis body {
 }
 @keyframes ln-shimmer { to { background-position: -250% 0, 0 0; } }
 @media (prefers-reduced-motion: reduce) { .ln-object-shimmer { animation: none; } }
+
+/* World section: soft light veil behind the headline (white to transparent) */
+.ln-world-veil {
+  z-index: 0;
+  background: linear-gradient(180deg, #eef0f3 0%, #eef0f3 62%, rgba(238, 240, 243, 0) 100%);
+}
+@media (min-width: 1024px) {
+  .ln-world-veil {
+    background: radial-gradient(120% 100% at 0% 0%, rgba(246, 247, 249, 0.96) 0%, rgba(246, 247, 249, 0.85) 38%, rgba(246, 247, 249, 0) 72%);
+  }
+  .ln-root[dir='rtl'] .ln-world-veil {
+    background: radial-gradient(120% 100% at 100% 0%, rgba(246, 247, 249, 0.96) 0%, rgba(246, 247, 249, 0.85) 38%, rgba(246, 247, 249, 0) 72%);
+  }
+}

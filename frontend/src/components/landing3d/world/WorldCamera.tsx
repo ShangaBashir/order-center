@@ -160,6 +160,18 @@ export default function WorldCamera({ progressRef, progress, zone, dir, animate,
     tmp.current.set(Math.cos(pitch) * Math.sin(yaw) * d, Math.sin(pitch) * d, Math.cos(pitch) * Math.cos(yaw) * d).add(c.target);
     camera.position.copy(tmp.current);
     camera.lookAt(c.target);
+
+    // Leave room for the section headline: desktop pushes the scene into the right two-thirds
+    // (left in RTL, where the headline sits on the right); portrait pushes it below the headline.
+    const persp = camera as THREE.PerspectiveCamera;
+    if (persp.isPerspectiveCamera) {
+      const W = size.width;
+      const H = size.height;
+      const ox = portrait ? 0 : Math.round((dir === 'rtl' ? 1 : -1) * W * 0.17);
+      const oy = portrait ? Math.round(-H * 0.12) : 0;
+      const v = persp.view;
+      if (!v || !v.enabled || v.offsetX !== ox || v.offsetY !== oy || v.fullWidth !== W || v.fullHeight !== H) persp.setViewOffset(W, H, ox, oy, W, H);
+    }
   });
 
   return null;
