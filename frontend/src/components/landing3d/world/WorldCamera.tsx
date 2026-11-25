@@ -122,7 +122,8 @@ export default function WorldCamera({ progressRef, progress, zone, dir, animate,
         pitch: a.pitch + (b.pitch - a.pitch) * t + Math.sin(Math.PI * t) * 0.08,
         dist: (a.dist + (b.dist - a.dist) * t) * (1 + Math.sin(Math.PI * t) * 0.45),
       };
-      active = zoneAtProgress(pp);
+      // the card and nav follow the camera: switch zone at the middle of each flight, not its start
+      active = f - i < 0.5 ? ZONE_ORDER[i] : ZONE_ORDER[i + 1];
     }
     if (active !== reported.current) {
       reported.current = active;

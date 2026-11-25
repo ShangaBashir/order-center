@@ -1,5 +1,5 @@
-import { Suspense, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import { useGLTF, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
 import { BRAND, FitGroup, ObjectCanvas, StudioEnv, useScene, type ObjectProps } from './shared';
@@ -74,31 +74,49 @@ function Truck({ low }: { low: boolean }) {
   useFrame((state, dt) => {
     const p = progress.current;
     const t = animate ? state.clock.elapsedTime : 0;
-    if (spin.current) spin.current.rotation.y = -0.6 + p * Math.PI * 1.1 + Math.sin(t * 0.3) * 0.04;
+    // a gentle turn that keeps the 3/4 front view (red cab and the logo side toward us)
+    if (spin.current) spin.current.rotation.y = -0.3 + p * 0.6 + Math.sin(t * 0.3) * 0.03;
     if (animate) for (const w of wheels) w.rotation.z -= Math.min(dt, 0.05) * 3;
   });
 
   return (
-    <group ref={spin} scale={0.42}>
+    <group ref={spin} scale={0.3}>
       <primitive object={root} />
     </group>
   );
 }
 
+/** Points the camera at the truck (R3F cameras look down -Z by default). */
+function Aim({ target }: { target: [number, number, number] }) {
+  const camera = useThree((st) => st.camera);
+  useEffect(() => {
+    camera.lookAt(...target);
+    camera.updateProjectionMatrix();
+  }, [camera, target]);
+  return null;
+}
+
+const AIM: [number, number, number] = [0, -0.55, 0];
+
 export default function DeliveryTruck3D(props: ObjectProps) {
   const low = props.quality === 'low';
   return (
-    <ObjectCanvas {...props} camera={{ position: [0, 3.2, 11.5], fov: 34 }}>
-      <StudioEnv intensity={0.45} />
-      <hemisphereLight args={['#c9d6ff', '#120a18', 0.55]} />
-      <directionalLight position={[4, 7, 6]} intensity={2.2} color="#fff1dc" />
-      <directionalLight position={[-6, 3, -4]} intensity={1.4} color="#5b7bd6" />
-      <pointLight position={[0, 1.5, 5]} intensity={8} distance={14} color={BRAND.gold} />
-      <FitGroup baseAspect={1.5} strength={0.55}>
+    <ObjectCanvas {...props} camera={{ position: [5.5, 2.4, 6.5], fov: 34 }}>
+      <Aim target={AIM} />
+      <StudioEnv intensity={0.55} />
+      <hemisphereLight args={['#c9d6ff', '#120a18', 0.5]} />
+      {/* key: warm, from the front-left above the cab */}
+      <directionalLight position={[7, 6, 3]} intensity={2.6} color="#fff1dc" />
+      {/* fill on the logo side */}
+      <directionalLight position={[2, 3, 8]} intensity={1.2} color="#ffe2b8" />
+      {/* rim: cool, from behind, outlines the roof and the trailer */}
+      <directionalLight position={[-6, 4, -6]} intensity={2.2} color="#6f8bff" />
+      <pointLight position={[3, 0.5, 3]} intensity={5} distance={10} color={BRAND.gold} />
+      {/* FitGroup keeps the whole rig (plus a margin) inside narrow frames */}
+      <FitGroup baseAspect={1.35} strength={1}>
         <group position={[0, -1.2, 0]}>
-          {/* small soft stage under the truck, inside the frame */}
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>
-            <circleGeometry args={[4.4, 64]} />
+            <circleGeometry args={[3.6, 64]} />
             <meshBasicMaterial color="#1a2238" transparent opacity={0.55} />
           </mesh>
           <Suspense fallback={null}>

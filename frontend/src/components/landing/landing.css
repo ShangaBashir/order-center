@@ -243,6 +243,12 @@ html.lenis body {
   z-index: 5;
 }
 
+/* When the flight journey follows the hero, it slides in under the hero's last 30svh instead */
+.ln-hero + #journey {
+  margin-top: -30svh;
+  z-index: 5;
+}
+
 /* Eyebrow: gold line that draws in, then the label */
 .ln-eyebrow {
   display: flex;
@@ -707,18 +713,3 @@ html.lenis body {
 @keyframes ln-shimmer { to { background-position: -250% 0, 0 0; } }
 @media (prefers-reduced-motion: reduce) { .ln-object-shimmer { animation: none; } }
 
-/* World section: soft light veil behind the headline (white to transparent) */
-.ln-world-veil {
-  z-index: 0;
-  background: linear-gradient(180deg, #eef0f3 0%, #eef0f3 62%, rgba(238, 240, 243, 0) 100%);
-}
-@media (min-width: 1024px) {
-  .ln-world-veil {
-    background: linear-gradient(90deg, rgba(246, 247, 249, 0.96) 0%, rgba(246, 247, 249, 0.92) 60%, rgba(246, 247, 249, 0) 100%);
-    -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 68%, transparent 100%);
-    mask-image: linear-gradient(180deg, #000 0%, #000 68%, transparent 100%);
-  }
-  .ln-root[dir='rtl'] .ln-world-veil {
-    background: linear-gradient(270deg, rgba(246, 247, 249, 0.96) 0%, rgba(246, 247, 249, 0.92) 60%, rgba(246, 247, 249, 0) 100%);
-  }
-}

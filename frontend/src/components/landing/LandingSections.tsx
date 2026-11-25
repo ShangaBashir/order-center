@@ -583,7 +583,8 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
     section,
     (p) => {
       progressRef.current = p;
-      const z = ZONES[Math.min(n - 1, Math.floor(p * n))];
+      // same rule as the world camera: zone i is centred at p = i/(n-1); switch half-way between stops
+      const z = ZONES[Math.min(n - 1, Math.max(0, Math.round(p * (n - 1))))];
       if (z !== zoneRef.current) pick(z);
       if (fill.current) fill.current.style.transform = `scaleX(${p})`;
     },
@@ -598,7 +599,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
     const top = el.getBoundingClientRect().top + window.scrollY;
     const span = el.offsetHeight - window.innerHeight;
     const i = ZONES.indexOf(z);
-    scrollToY(top + span * ((i + 0.5) / n));
+    scrollToY(top + span * (i / (n - 1)));
   };
 
   const extra = {
@@ -633,7 +634,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
         {/* Title: a clean band with a soft light veil, so the 3D never sits under the words.
             Phones: a solid band above the scene (the camera pushes the world below it). */}
         <div
-          className="ln-world-veil pointer-events-none absolute inset-x-0 top-0 h-[44%] sm:h-[52%] lg:inset-x-auto lg:start-0 lg:h-[56%] lg:w-[62%]"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[34%] bg-gradient-to-b from-[#f3efe8] via-[#f3efe8]/85 to-transparent lg:inset-x-auto lg:start-0 lg:h-[42%] lg:w-[46%] lg:bg-gradient-to-br rtl:lg:bg-gradient-to-bl"
           aria-hidden
         />
         <div className="pointer-events-none relative mx-auto max-w-[1400px] px-5 pt-24 sm:px-8 lg:px-12 lg:pt-28">
