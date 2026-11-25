@@ -353,7 +353,7 @@ function Globe() {
 
 export default function RouteGlobe3D(props: ObjectProps) {
   return (
-    <ObjectCanvas {...props} camera={{ position: [0, 0, 8.2], fov: 35 }}>
+    <ObjectCanvas {...props} camera={{ position: [0, 0, 8.7], fov: 35 }}>
       <ambientLight intensity={0.5} />
       <directionalLight position={[2, 3, 5]} intensity={2} />
       <FitGroup baseAspect={1.0}>

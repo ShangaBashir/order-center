@@ -168,7 +168,7 @@ function useParcels(count: 'high' | 'low') {
       // scatter in a wide flat ellipsoid, keeping the middle a bit open
       const a = r() * Math.PI * 2;
       const rad = 0.45 + Math.sqrt(r()) * 0.55;
-      const scatter = new THREE.Vector3(Math.cos(a) * rad * 4.6, (r() - 0.5) * 3.6, Math.sin(a) * rad * 2.4 - 0.4);
+      const scatter = new THREE.Vector3(Math.cos(a) * rad * 3.7, (r() - 0.5) * 3.1, Math.sin(a) * rad * 2.4 - 0.4);
       const s = sizes[Math.floor(r() * sizes.length)].clone().multiplyScalar(0.85 + r() * 0.35);
       const q0 = new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 6.28, r() * 6.28, r() * 6.28));
       return {
@@ -237,7 +237,7 @@ function Storm() {
     // mouse parallax + slow drift of the whole group
     const g = root.current;
     if (g) {
-      g.scale.setScalar(1 + 0.4 * smoothstep(0.3, 1, p));
+      g.scale.setScalar(1 + 0.75 * smoothstep(0.3, 1, p));
       const tx = pointer.current.y * 0.18 + 0.12;
       const ty = pointer.current.x * 0.3 + Math.sin(t * 0.1) * 0.08 * (1 - p) - 0.95 * p + 0.25;
       const f = 1 - Math.exp(-Math.min(dt, 0.1) * 3);

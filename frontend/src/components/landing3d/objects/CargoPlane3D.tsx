@@ -4,7 +4,6 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   BRAND,
-  FitGroup,
   ObjectCanvas,
   StudioEnv,
   makeDotMaterial,
@@ -270,6 +269,102 @@ function pose(s: number, pos: THREE.Vector3, quat: THREE.Quaternion, idle: numbe
   pos.y += Math.sin(idle * 1.1) * 0.07 * (1 - k);
 }
 
+const PLANE_SCALE = 0.88;
+/** Bounds of the procedural jet in its own (unscaled) space. */
+const PROCEDURAL_BOUNDS = new THREE.Box3(new THREE.Vector3(-2.2, -0.48, -2.5), new THREE.Vector3(2.21, 1.36, 2.5));
+
+/** Share of the canvas width the plane spans at rest, and the safe margin it never leaves. */
+// (the 3D box is wider than the silhouette at the 3/4 rest angle: 0.72 of box width ~= 0.55 of the panel)
+const REST_WIDTH = 0.72;
+const MARGIN = 0.08;
+const VIEW_DIR = new THREE.Vector3(0, -0.2, -1).normalize();
+
+/**
+ * Bounding-box camera framing: at rest the plane spans REST_WIDTH of the canvas width
+ * (height-limited on very wide/flat boxes); during take-off the camera eases after the
+ * plane just enough that its projected box always stays inside the MARGIN.
+ */
+class Framer {
+  private corners = Array.from({ length: 8 }, () => new THREE.Vector3());
+  private restPos = new THREE.Vector3();
+  private restQ = new THREE.Quaternion();
+  private restCenter = new THREE.Vector3();
+  private center = new THREE.Vector3();
+  private target = new THREE.Vector3();
+  private right = new THREE.Vector3();
+  private up = new THREE.Vector3();
+  private v = new THREE.Vector3();
+
+  private transformCorners(b: THREE.Box3, scale: number, pos: THREE.Vector3, q: THREE.Quaternion, outCenter: THREE.Vector3) {
+    outCenter.set(0, 0, 0);
+    for (let i = 0; i < 8; i++) {
+      this.corners[i]
+        .set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z)
+        .multiplyScalar(scale)
+        .applyQuaternion(q)
+        .add(pos);
+      outCenter.add(this.corners[i]);
+    }
+    outCenter.multiplyScalar(1 / 8);
+  }
+
+  frame(
+    cam: THREE.PerspectiveCamera,
+    size: { width: number; height: number },
+    b: THREE.Box3,
+    scale: number,
+    plane: THREE.Object3D,
+    s: number,
+    t: number,
+    pointer: { x: number; y: number },
+  ) {
+    const aspect = size.width / Math.max(1, size.height);
+    const tanV = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+    const tanH = tanV * aspect;
+    this.right.crossVectors(VIEW_DIR, THREE.Object3D.DEFAULT_UP).normalize();
+    this.up.crossVectors(this.right, VIEW_DIR).normalize();
+
+    // 1. distance from the rest pose (no idle bob, so the framing does not breathe)
+    pose(0, this.restPos, this.restQ, 0);
+    this.transformCorners(b, scale, this.restPos, this.restQ, this.restCenter);
+    let ex = 0, ey = 0;
+    for (const c of this.corners) {
+      this.v.subVectors(c, this.restCenter);
+      ex = Math.max(ex, Math.abs(this.v.dot(this.right)));
+      ey = Math.max(ey, Math.abs(this.v.dot(this.up)));
+    }
+    const limit = 1 - MARGIN * 2;
+    const dist = Math.max(ex / (REST_WIDTH * tanH), ey / (limit * tanV), ex / (limit * tanH));
+
+    // 2. look target eases from the rest centre toward the flying plane
+    this.transformCorners(b, scale, plane.position, plane.quaternion, this.center);
+    let follow = smoothstep(0.04, 0.85, s) * 0.6;
+    for (let k = 0; k < 6; k++) {
+      this.target.lerpVectors(this.restCenter, this.center, follow);
+      this.place(cam, dist, pointer, t);
+      if (this.fits(cam, limit) || follow >= 1) break;
+      follow = Math.min(1, follow + 0.1);
+    }
+  }
+
+  private place(cam: THREE.PerspectiveCamera, dist: number, pointer: { x: number; y: number }, t: number) {
+    cam.position.copy(this.target).addScaledVector(VIEW_DIR, -dist);
+    // gentle parallax + drift, proportional to the distance so it feels the same at any size
+    cam.position.addScaledVector(this.right, (pointer.x * 0.035 + Math.sin(t * 0.2) * 0.01) * dist);
+    cam.position.addScaledVector(this.up, pointer.y * 0.02 * dist);
+    cam.lookAt(this.target);
+    cam.updateMatrixWorld();
+  }
+
+  private fits(cam: THREE.PerspectiveCamera, limit: number) {
+    for (const c of this.corners) {
+      this.v.copy(c).project(cam);
+      if (Math.abs(this.v.x) > limit || Math.abs(this.v.y) > limit) return false;
+    }
+    return true;
+  }
+}
+
 function Flight() {
   const { progress, quality, pointer } = useScene();
   const clock = useIdleClock();
@@ -277,6 +372,12 @@ function Flight() {
   const trailGeo = useRef<THREE.BufferGeometry>(null);
   const [engines, setEngines] = useState<EngineSpot[]>(engineSpots);
   const onEngines = useCallback((e: EngineSpot[]) => setEngines(e), []);
+  // plane-local bounds of whatever model is shown (procedural jet until the GLB reports its own)
+  const bounds = useRef(PROCEDURAL_BOUNDS.clone());
+  const onBounds = useCallback((b: THREE.Box3) => {
+    bounds.current.copy(b);
+  }, []);
+  const framer = useMemo(() => new Framer(), []);
 
   const SAMPLES = quality === 'high' ? 120 : 60;
   const trail = useMemo(() => {
@@ -303,10 +404,7 @@ function Flight() {
     const g = plane.current;
     if (g) {
       pose(s, g.position, g.quaternion, t);
-      // subtle mouse parallax on the whole scene
-      state.camera.position.x += (pointer.current.x * 0.35 - state.camera.position.x) * 0.04;
-      state.camera.position.y += (2.1 + pointer.current.y * 0.2 - state.camera.position.y) * 0.04;
-      state.camera.lookAt(0.7, -0.1, -1);
+      framer.frame(state.camera as THREE.PerspectiveCamera, state.size, bounds.current, PLANE_SCALE, g, s, t, pointer.current);
     }
     // contrails: sampled backwards along the path, widening and fading with age
     const geo = trailGeo.current;
@@ -336,8 +434,8 @@ function Flight() {
 
   return (
     <>
-      <group ref={plane} scale={0.88}>
-        <CargoPlaneGLB quality={quality} fallback={<Aircraft />} onEngines={onEngines} />
+      <group ref={plane} scale={PLANE_SCALE}>
+        <CargoPlaneGLB quality={quality} fallback={<Aircraft />} onEngines={onEngines} onBounds={onBounds} />
       </group>
       <points key={engines.length} frustumCulled={false} material={trailMat}>
         <bufferGeometry ref={trailGeo}>
@@ -399,10 +497,8 @@ export default function CargoPlane3D(props: ObjectProps) {
       <hemisphereLight args={['#dfe6ff', '#2a0d0b', 0.7]} />
       <directionalLight position={[4, 6, 5]} intensity={2.2} color="#fff6e6" />
       <directionalLight position={[-6, -1, -4]} intensity={1.1} color={BRAND.gold} />
-      <FitGroup baseAspect={1.45} strength={0.75}>
-        <Wisps />
-        <Flight />
-      </FitGroup>
+      <Wisps />
+      <Flight />
     </ObjectCanvas>
   );
 }

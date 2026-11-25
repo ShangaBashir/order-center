@@ -1,9 +1,8 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   BRAND,
-  FitGroup,
   ObjectCanvas,
   StudioEnv,
   rng,
@@ -326,7 +325,7 @@ const oceanFrag = /* glsl */ `
       smoothstep(9.0, 0.0, -vWorld.x) * smoothstep(0.45, 0.8, noise(vWorld.xz * 7.0 - vec2(uTime, 0.0)));
     col = mix(col, vec3(0.85, 0.9, 0.96), clamp(foam * 0.45 + wake * 0.35, 0.0, 1.0));
     float r = length(vWorld.xz);
-    float alpha = smoothstep(uRadius, uRadius * 0.2, r);
+    float alpha = smoothstep(uRadius, uRadius * 0.3, r);
     gl_FragColor = vec4(col, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -337,7 +336,7 @@ function Ocean() {
   const { quality } = useScene();
   const clock = useIdleClock();
   const seg = quality === 'high' ? 140 : 70;
-  const R = 16;
+  const R = 10;
   const mat = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -387,15 +386,61 @@ function Ship() {
   );
 }
 
+/** Radius of a sphere around the whole ship (hull + stacks + bridge), centred at SHIP_CENTER. */
+const SHIP_RADIUS = 3.35;
+const SHIP_CENTER = new THREE.Vector3(0, 0.75, 0);
+/** Share of the canvas width the ship lives in (the rest is left for the headline). */
+const SHIP_REGION = 0.55;
+const MARGIN = 0.06;
+
+function isRtl() {
+  try {
+    return document.documentElement.dir === 'rtl';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Orbits 180 degrees with progress. The ship is framed by its bounding sphere inside
+ * the right 55% of the canvas (left 55% in RTL pages) via a horizontal film offset, so
+ * it never sits under the section headline, at every orbit angle. On portrait canvases
+ * (phones) the ship is centred and uses the full width.
+ */
 function CameraRig() {
   const { progress, pointer } = useScene();
   const clock = useIdleClock();
+  const size = useThree((s) => s.size);
+  const [rtl] = useState(isRtl);
   useFrame((s) => {
+    const cam = s.camera as THREE.PerspectiveCamera;
     const t = clock(s.clock.elapsedTime);
-    const a = 0.55 + progress.current * Math.PI + Math.sin(t * 0.15) * 0.04 + pointer.current.x * 0.06;
-    const r = 11;
-    s.camera.position.set(Math.sin(a) * r, 3.1 + pointer.current.y * 0.25, Math.cos(a) * r);
-    s.camera.lookAt(0, 0.55, 0);
+    const aspect = size.width / Math.max(1, size.height);
+    const wide = aspect >= 1.05;
+    const region = wide ? SHIP_REGION : 1;
+    const tanV = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+    const tanH = tanV * aspect;
+    // bounding-sphere fit inside the region (width) and the full height, with a margin
+    const halfW = Math.atan(tanH * region * (1 - MARGIN * 2));
+    const halfH = Math.atan(tanV * (1 - MARGIN * 2) * 0.82);
+    const dist = SHIP_RADIUS / Math.sin(Math.min(halfW, halfH));
+
+    const a = 0.55 + progress.current * Math.PI + Math.sin(t * 0.15) * 0.04 + pointer.current.x * 0.05;
+    const elev = THREE.MathUtils.degToRad(11 + pointer.current.y * 1.5);
+    cam.position.set(
+      SHIP_CENTER.x + Math.sin(a) * Math.cos(elev) * dist,
+      SHIP_CENTER.y + Math.sin(elev) * dist,
+      SHIP_CENTER.z + Math.cos(a) * Math.cos(elev) * dist,
+    );
+    // aim a little above the ship so it sits lower in the frame, with less sky-side water
+    cam.lookAt(SHIP_CENTER.x, SHIP_CENTER.y + dist * 0.035, SHIP_CENTER.z);
+    // shift the projection so the frame centre lands in the middle of the ship's region
+    const shift = wide ? (rtl ? -1 : 1) * (1 - region) / 2 : 0;
+    const filmOffset = -shift * 2 * tanH * cam.getFilmWidth();
+    if (Math.abs(cam.filmOffset - filmOffset) > 1e-4) {
+      cam.filmOffset = filmOffset;
+      cam.updateProjectionMatrix();
+    }
   });
   return null;
 }
@@ -408,10 +453,8 @@ export default function ContainerShip3D(props: ObjectProps) {
       <directionalLight position={[-6, 4, -5]} intensity={2.0} color={BRAND.gold} />
       <directionalLight position={[5, 6, 6]} intensity={1.4} color="#e8eeff" />
       <CameraRig />
-      <FitGroup baseAspect={1.4} strength={0.62}>
-        <Ocean />
-        <Ship />
-      </FitGroup>
+      <Ocean />
+      <Ship />
     </ObjectCanvas>
   );
 }
