@@ -85,7 +85,7 @@ export function makeState(quality: 'high' | 'low', reduced: boolean, m: number):
 /* AIR set (airport -> takeoff -> clouds -> cruise), p in [0, 0.55)    */
 /* ------------------------------------------------------------------ */
 
-export const APRON = new THREE.Vector3(80, 0, 70); // parked plane centre
+export const APRON = new THREE.Vector3(-80, 0, 70); // parked plane centre
 const LIFT_P = 0.245;
 const ROLL_START = 0.165;
 const TAXI_END = 0.155;
@@ -159,7 +159,8 @@ function cityPos(p: number, out: THREE.Vector3) {
   if (p < TOUCH_P) {
     // distance to touchdown shrinks quadratic-ish -> constant approach speed
     const s = range(p, 0.75, TOUCH_P); // 0..1
-    const dist = lerp(7600, 0, s);
+    // cinematic slow-motion over the last few hundred metres
+    const dist = 7600 * (1 - s) * (0.25 + 0.75 * (1 - s));
     const z = TOUCH_Z + dist;
     let y = dist * GLIDE;
     // flare in the last 300 m
@@ -169,7 +170,7 @@ function cityPos(p: number, out: THREE.Vector3) {
     return out.set(x, Math.max(y, 0), z);
   }
   const s = range(p, TOUCH_P, 0.92);
-  const z = TOUCH_Z - 1400 * (1 - (1 - s) * (1 - s));
+  const z = TOUCH_Z - 380 * (1 - (1 - s) * (1 - s));
   // touchdown bounce
   const b = range(p, TOUCH_P, TOUCH_P + 0.012);
   const y = Math.sin(b * Math.PI) * 1.4 * (1 - b * 0.3);
@@ -233,7 +234,7 @@ export function planePose(S: JourneyState) {
 
   if (set === 'air') {
     S.gear = 1 - smooth(p, 0.265, 0.29);
-    S.noseDoor = smooth(p, 0.015, 0.035) * (1 - smooth(p, 0.09, 0.112));
+    S.noseDoor = 0; // loading through the side cargo door
     S.thrust = 0.25 + 0.75 * smooth(p, ROLL_START, 0.19) - 0.3 * smooth(p, 0.4, 0.46);
     S.contrail = smooth(p, 0.37, 0.41);
     S.landingLights = 1 - smooth(p, 0.3, 0.33);
@@ -288,9 +289,10 @@ export function airCamera(S: JourneyState, o: CamOut, portrait: boolean) {
   if (p < 0.12) {
     // establishing shot: loader pushing the container into the open nose
     const k = smooth(p, 0, 0.12);
-    o.pos.set(lerp(APRON.x + 58 * S.m, APRON.x + 26 * S.m, k), lerp(10, 5.5, k), lerp(APRON.z - 64, APRON.z - 10, k));
-    if (portrait) o.pos.add(_cam.set(16 * S.m, 4, -18));
-    o.target.set(APRON.x - 2 * S.m, lerp(4.5, 4, k), lerp(APRON.z - 22, APRON.z - 8, k));
+    // from the front-left: the loader at the side cargo door, the runway lights beyond
+    o.pos.set(lerp(APRON.x - 44, APRON.x - 25, k), lerp(8, 4.6, k), lerp(APRON.z - 60, APRON.z - 36, k));
+    if (portrait) o.pos.add(_cam.set(-14, 5, -16));
+    o.target.set(lerp(APRON.x - 2, APRON.x - 4, k), lerp(4.5, 4.2, k), lerp(APRON.z - 16, APRON.z - 12, k));
     o.fov = lerp(42, 48, k);
     o.shake = 0;
     return;
@@ -357,7 +359,7 @@ export function cityCamera(S: JourneyState, o: CamOut, portrait: boolean) {
   }
   // tripod beside the touchdown zone, panning as the jet lands and rolls past
   const a = smooth(p, 0.835, 0.85);
-  const tripod = _cam.set(-48 * S.m * zoom, 3.2, TOUCH_Z - 60 - (portrait ? 30 : 0));
+  const tripod = _cam.set(-46 * S.m * zoom, 3.0, TOUCH_Z - 175 - (portrait ? 30 : 0));
   chase(S, 34 * zoom, -2, 30 * zoom, 120, o.pos, o.target);
   o.pos.lerp(tripod, a);
   _tgt.copy(S.planePos);

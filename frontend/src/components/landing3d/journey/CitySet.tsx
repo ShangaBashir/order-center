@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { Cloud, Clouds } from '@react-three/drei';
 import * as THREE from 'three';
 import { GEAR_H, TOUCH_P, TOUCH_Z, range, smooth, type JourneyState } from './timeline';
-import { cloudSpriteDataUrl, smokeTexture } from './textures';
+import { cloudSpriteDataUrl, glowTexture, smokeTexture, windowsTexture } from './textures';
 import { fbm2, makeLightPoints, noise2, rng, updateLightPoints, type LightPoint } from './points';
 import { Runway } from './AirSet';
 
@@ -86,7 +86,7 @@ function cityLightList(quality: 'high' | 'low'): LightPoint[] {
         if (x > -380 && x < 320 && z < 1100 && z > -3300) continue; // airport
         const dens = 1.1 - Math.pow(d, 1.6) + (noise2(x / 500, z / 500) - 0.5) * 0.6;
         if (r() > dens * keep) continue;
-        L.push({ x, y: 1.5, z, color: avenue ? '#ffa13a' : warm[Math.floor(r() * warm.length)], size: avenue ? 4.2 : 2.6 + r() * 1.6 });
+        L.push({ x, y: 1.5, z, color: avenue ? '#ffa13a' : warm[Math.floor(r() * warm.length)], size: avenue ? 9 : 5 + r() * 4 });
       }
     }
   }
@@ -97,7 +97,7 @@ function cityLightList(quality: 'high' | 'low'): LightPoint[] {
     const x = CX + Math.cos(t) * RX * rr,
       z = CZ + Math.sin(t) * RZ * rr;
     if (z > 300 && Math.abs(x) < 1500) continue;
-    L.push({ x, y: terrainHeight(x, z) + 2, z, color: '#ffb35a', size: 3 });
+    L.push({ x, y: terrainHeight(x, z) + 2, z, color: '#ffb35a', size: 7 });
   }
   return L;
 }
@@ -202,6 +202,13 @@ export default function CitySet({ S }: { S: JourneyState }) {
   useEffect(() => () => lights.geometry.dispose(), [lights]);
   const size = useThree((s) => s.size);
   const dpr = useThree((s) => s.viewport.dpr);
+  const termTex = useMemo(() => {
+    const t = windowsTexture(0.7, 33);
+    t.wrapS = THREE.RepeatWrapping;
+    t.repeat.set(5, 1);
+    return t;
+  }, []);
+  const cityGlow = useMemo(() => glowTexture('rgba(255,150,60,0.55)', 'rgba(255,120,40,0.18)'), []);
   useFrame(() => {
     if (!root.current) return;
     root.current.visible = S.set === 'city';
@@ -220,10 +227,15 @@ export default function CitySet({ S }: { S: JourneyState }) {
         <planeGeometry args={[700, 4400]} />
         <meshStandardMaterial color="#14161a" roughness={1} />
       </mesh>
+      {/* warm light pollution over the valley */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[CX, 3, CZ]}>
+        <planeGeometry args={[RX * 2.4, RZ * 2.4]} />
+        <meshBasicMaterial map={cityGlow} transparent opacity={0.55} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+      </mesh>
       {/* terminal at the side of the runway */}
-      <mesh position={[170, 8, -1200]}>
+      <mesh position={[190, 8, -1200]}>
         <boxGeometry args={[40, 16, 220]} />
-        <meshStandardMaterial color="#1c1f26" emissive="#ffb766" emissiveIntensity={0.25} />
+        <meshStandardMaterial color="#1c1f26" emissive="#ffffff" emissiveMap={termTex} emissiveIntensity={0.9} />
       </mesh>
       <TyreSmoke S={S} />
       <Suspense fallback={null}>

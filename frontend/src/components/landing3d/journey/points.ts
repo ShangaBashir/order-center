@@ -73,7 +73,7 @@ export function makeLightPoints(list: LightPoint[]) {
   const m = new THREE.ShaderMaterial({
     vertexShader: vert,
     fragmentShader: frag,
-    uniforms: { uScale: { value: 500 }, uTime: { value: 0 }, uMinPx: { value: 1.6 }, uOpacity: { value: 1 } },
+    uniforms: { uScale: { value: 500 }, uTime: { value: 0 }, uMinPx: { value: 2.2 }, uOpacity: { value: 1 } },
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,

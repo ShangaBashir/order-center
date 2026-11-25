@@ -117,10 +117,10 @@ function taxiPoints(): LightPoint[] {
   }
   // apron flood masts (sodium)
   for (const [x, z] of [
-    [APRON.x + 45, APRON.z - 40],
-    [APRON.x + 45, APRON.z + 30],
-    [APRON.x - 40, APRON.z + 60],
-    [APRON.x + 110, APRON.z - 120],
+    [APRON.x - 45, APRON.z + 30],
+    [APRON.x + 40, APRON.z + 60],
+    [APRON.x - 70, APRON.z - 120],
+    [APRON.x - 110, APRON.z - 120],
   ])
     for (let k = 0; k < 4; k++) L.push({ x: x + (k - 1.5) * 1.6, y: 26, z, color: '#ffc27a', size: 3.2 });
   // far city glow on the horizon
@@ -132,6 +132,9 @@ function taxiPoints(): LightPoint[] {
   }
   return L;
 }
+
+/** main-deck side cargo door, forward on the left of the parked jet */
+const DOOR = new THREE.Vector3(APRON.x - 2.2, 0, APRON.z - 13);
 
 function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
   const pts = useMemo(() => makeLightPoints(taxiPoints()), []);
@@ -149,18 +152,18 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
   term.repeat.set(6, 1);
   term2.wrapS = term2.wrapT = THREE.RepeatWrapping;
   term2.repeat.set(3, 1);
-  const deckY = GEAR_H - 1.0;
+  const deckY = GEAR_H - 1.35;
   useFrame(() => {
     updateLightPoints(pts, size.height * dpr, S.t);
     if (loader.current) {
-      // the loader backs off the nose once the door closes
-      loader.current.position.z = APRON.z - 23 - smooth(S.p, 0.105, 0.125) * 14;
+      // the loader backs away from the side cargo door once the container is aboard
+      loader.current.position.x = DOOR.x - 6.4 - smooth(S.p, 0.1, 0.125) * 10;
       loader.current.visible = S.p < 0.2;
     }
     if (cont.current) {
       // container rides the loader into the open nose
       const k = smooth(S.p, 0.03, 0.095);
-      cont.current.position.set(APRON.x, deckY + 0.05, APRON.z - 27 + k * 14);
+      cont.current.position.set(DOOR.x - 9 + k * 9.5, deckY + 0.05, DOOR.z);
       cont.current.visible = S.p < 0.11;
     }
     if (shadow.current) {
@@ -173,18 +176,18 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
     if (truck.current) {
       // the delivery truck drives away once the container is aboard
       const k = smooth(S.p, 0.085, 0.16);
-      truck.current.position.set(APRON.x - 16 - k * 10, 0, APRON.z - 44 + k * 140);
+      truck.current.position.set(APRON.x - 30 - k * 6, 0, APRON.z + 4 + k * 150);
     }
   });
   return (
     <group>
       {/* ground, apron, taxiway */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -4000]}>
-        <planeGeometry args={[40000, 40000]} />
-        <meshStandardMaterial color="#20241e" roughness={1} />
+        <planeGeometry args={[40000, 40000, 80, 80]} />
+        <meshStandardMaterial color="#4b4740" emissive="#221d22" roughness={1} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[APRON.x + 30, 0.02, APRON.z]}>
-        <planeGeometry args={[190, 260]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[APRON.x - 40, 0.02, APRON.z]}>
+        <planeGeometry args={[230, 280]} />
         <meshStandardMaterial color="#4a4b4f" roughness={0.9} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[35, 0.025, 20]}>
@@ -198,20 +201,20 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
       <Runway approach={false} S={S} />
       <primitive object={pts} />
       {/* terminal + cargo sheds */}
-      <mesh position={[APRON.x + 150, 9, APRON.z + 20]}>
+      <mesh position={[APRON.x - 150, 9, APRON.z + 20]}>
         <boxGeometry args={[40, 18, 260]} />
         <meshStandardMaterial color="#2b2e35" emissive="#ffffff" emissiveMap={term} emissiveIntensity={1.1} map={term} roughness={0.6} />
       </mesh>
-      <mesh position={[APRON.x + 150, 18.5, APRON.z + 20]}>
+      <mesh position={[APRON.x - 150, 18.5, APRON.z + 20]}>
         <boxGeometry args={[44, 1.2, 264]} />
         <meshStandardMaterial color="#711612" roughness={0.5} />
       </mesh>
-      <mesh position={[APRON.x + 120, 12, APRON.z - 190]}>
+      <mesh position={[APRON.x - 120, 12, APRON.z - 190]}>
         <boxGeometry args={[70, 24, 90]} />
         <meshStandardMaterial color="#3a3e46" emissive="#ffffff" emissiveMap={term2} emissiveIntensity={0.7} roughness={0.7} />
       </mesh>
       {/* control tower */}
-      <group position={[APRON.x + 90, 0, APRON.z - 330]}>
+      <group position={[APRON.x - 90, 0, APRON.z - 330]}>
         <mesh position={[0, 22, 0]}>
           <cylinderGeometry args={[2.6, 3.4, 44, 16]} />
           <meshStandardMaterial color="#c9c5bc" roughness={0.6} />
@@ -227,23 +230,23 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
       </group>
       {/* mast poles */}
       {[
-        [APRON.x + 45, APRON.z - 40],
-        [APRON.x + 45, APRON.z + 30],
-        [APRON.x - 40, APRON.z + 60],
+        [APRON.x - 45, APRON.z + 30],
+        [APRON.x + 40, APRON.z + 60],
+        [APRON.x - 70, APRON.z - 120],
       ].map(([x, z]) => (
         <mesh key={x + ':' + z} position={[x, 13, z]}>
           <cylinderGeometry args={[0.3, 0.45, 26, 8]} />
           <meshStandardMaterial color="#6d7078" />
         </mesh>
       ))}
-      {S.quality === 'high' && <pointLight position={[APRON.x + 45, 24, APRON.z - 40]} color="#ffb766" intensity={2600} distance={160} decay={1.6} />}
-      <pointLight position={[APRON.x - 18, 16, APRON.z - 32]} color="#ffcf8f" intensity={260} distance={70} decay={1.6} />
+      {S.quality === 'high' && <pointLight position={[APRON.x - 45, 24, APRON.z + 30]} color="#ffb766" intensity={2600} distance={160} decay={1.6} />}
+      <pointLight position={[APRON.x - 18, 16, APRON.z - 12]} color="#ffcf8f" intensity={260} distance={70} decay={1.6} />
       {/* loader + container at the nose */}
-      <group ref={loader} position={[APRON.x, 0, APRON.z - 23]}>
+      <group ref={loader} position={[DOOR.x - 6.4, 0, DOOR.z]} rotation={[0, Math.PI / 2, 0]}>
         <Loader deckY={deckY} />
       </group>
       <group ref={cont}>
-        <group position={[0, 0, 0]}>
+        <group scale={0.82}>
           <Container logo={logo} />
         </group>
       </group>
@@ -259,6 +262,100 @@ function Airport({ S, logo }: { S: JourneyState; logo: LogoTextures }) {
 /* ------------------------------------------------------------------ */
 
 const TMP_C = new THREE.Color();
+
+/* ------------------------------------------------------------------ */
+/* Cloud sea: an endless sunlit deck under the cruising jet            */
+/* ------------------------------------------------------------------ */
+
+const seaVert = /* glsl */ `
+  varying vec3 vW;
+  void main() {
+    vec4 w = modelMatrix * vec4(position, 1.0);
+    vW = w.xyz;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
+const seaFrag = /* glsl */ `
+  uniform vec3 uSun;
+  uniform vec3 uLit;
+  uniform vec3 uShade;
+  uniform vec3 uHaze;
+  uniform float uTime;
+  uniform float uBelow;
+  uniform float uOpacity;
+  varying vec3 vW;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+  }
+  float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 6; i++) { s += a * noise(p); p = p * 2.03 + 11.7; a *= 0.5; } return s; }
+  void main() {
+    vec2 p = vW.xz / 1400.0 + vec2(uTime * 0.004, 0.0);
+    float d = fbm(p);
+    float d2 = fbm(p + vec2(0.9, 0.4) * (0.02));   // offset towards the sun -> fake self-shadow
+    float cov = smoothstep(0.36, 0.62, d);
+    float shade = clamp((d - d2) * 9.0 + 0.55, 0.0, 1.0);
+    vec3 col = mix(uShade, uLit, shade * (1.0 - uBelow) + uBelow * 0.3);
+    col += uLit * pow(1.0 - cov, 2.0) * 0.15 * (1.0 - uBelow);
+    float dist = length(vW.xz - cameraPosition.xz);
+    float haze = smoothstep(2500.0, 26000.0, dist);
+    col = mix(col, uHaze, haze);
+    // gaps: the ground far below, lost in haze
+    vec3 gap = mix(uShade * 0.55, uHaze, 0.55);
+    col = mix(gap, col, mix(cov, 1.0, haze));
+    float a = mix(mix(0.25, 0.85, 1.0 - uBelow), 1.0, max(cov, haze * 0.9)) * uOpacity;
+    if (uBelow > 0.5) a = mix(cov, 1.0, haze * 0.9) * uOpacity;
+    gl_FragColor = vec4(col, a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+function CloudSea({ S }: { S: JourneyState }) {
+  const mat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: seaVert,
+        fragmentShader: seaFrag,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uSun: { value: new THREE.Vector3() },
+          uLit: { value: new THREE.Color() },
+          uShade: { value: new THREE.Color() },
+          uHaze: { value: new THREE.Color() },
+          uTime: { value: 0 },
+          uBelow: { value: 0 },
+          uOpacity: { value: 1 },
+        },
+      }),
+    [],
+  );
+  const ref = useRef<THREE.Mesh>(null);
+  const camera = useThree((s) => s.camera);
+  useFrame(() => {
+    const m = ref.current;
+    if (!m) return;
+    m.position.set(camera.position.x, CLOUD_TOP - 25, camera.position.z);
+    const above = smooth(camera.position.y, CLOUD_TOP - 25, CLOUD_TOP + 40);
+    const u = mat.uniforms;
+    u.uTime.value = S.t;
+    u.uBelow.value = 1 - above;
+    u.uSun.value.copy(S.sunDir);
+    u.uLit.value.set('#9d8086').lerp(TMP_C.set('#fff0dc'), above);
+    u.uShade.value.set('#5d4c58').lerp(TMP_C.set('#c99c86'), above);
+    u.uHaze.value.set('#8a7280').lerp(TMP_C.set('#f2cfa8'), above);
+    // seen from the runway it is a high broken ceiling, not a lid
+    u.uOpacity.value = THREE.MathUtils.lerp(0.55, 1, above);
+  });
+  return (
+    <mesh ref={ref} rotation={[-Math.PI / 2, 0, 0]} material={mat} renderOrder={-1} frustumCulled={false}>
+      <planeGeometry args={[60000, 60000, 1, 1]} />
+    </mesh>
+  );
+}
 
 function CloudDeck({ S }: { S: JourneyState }) {
   const url = useMemo(cloudSpriteDataUrl, []);
@@ -287,8 +384,11 @@ function CloudDeck({ S }: { S: JourneyState }) {
   const segs = S.quality === 'high' ? 18 : 10;
   const ref = useRef<THREE.Group>(null);
   const mats = useRef<THREE.MeshBasicMaterial[]>([]);
+  const camera = useThree((st) => st.camera);
   useFrame(() => {
     if (!ref.current) return;
+    // the sprite clouds only matter close to the deck (climbing through it)
+    ref.current.visible = camera.position.y > 120;
     if (!mats.current.length)
       ref.current.traverse((o) => {
         const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
@@ -340,6 +440,7 @@ export default function AirSet({ S, logo }: { S: JourneyState; logo: LogoTexture
     <group ref={root}>
       <Sky ref={sky as never} distance={450000} sunPosition={[0, 0.01, -1]} turbidity={9} rayleigh={3} mieCoefficient={0.02} mieDirectionalG={0.95} />
       <Airport S={S} logo={logo} />
+      <CloudSea S={S} />
       <Suspense fallback={null}>
         <CloudDeck S={S} />
       </Suspense>
