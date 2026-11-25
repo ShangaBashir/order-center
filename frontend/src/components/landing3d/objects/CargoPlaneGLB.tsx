@@ -1,5 +1,6 @@
 import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useGLTF } from '@react-three/drei';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useLogo } from './shared';
 
@@ -58,14 +59,52 @@ class LoadBoundary extends Component<{ fallback: ReactNode; children: ReactNode 
   }
 }
 
-function Model({ url, onEngines }: { url: string; onEngines?: (e: EngineSpot[]) => void }) {
-  const gltf = useGLTF(url);
+/** 4:3 canvas (the tail_logo panels' UV aspect) with the gold wordmark centred, so it is not stretched. */
+function tailTexture(src: THREE.Texture, wordAspect: number) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 384;
+  const x = c.getContext('2d')!;
+  const w = c.width * 0.96;
+  const h = Math.min(c.height * 0.8, w / wordAspect);
+  const ww = h * wordAspect;
+  x.drawImage(src.image as CanvasImageSource, (c.width - ww) / 2, (c.height - h) / 2, ww, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  t.flipY = true; // the tail_logo panels use v = 0 at the bottom (checked in screenshots)
+  return t;
+}
+
+function Model({
+  url,
+  onEngines,
+  onBounds,
+}: {
+  url: string;
+  onEngines?: (e: EngineSpot[]) => void;
+  onBounds?: (b: THREE.Box3) => void;
+}) {
+  const gltf = useGLTF(url, false, true);
   const logo = useLogo();
 
   // one normalized clone per mount: centered, scaled to TARGET_LEN, gear hidden (in flight)
-  const { root, tailLogos } = useMemo(() => {
+  const { root, tailLogos, fans, localBox } = useMemo(() => {
     const scene = gltf.scene.clone(true);
-    const box = new THREE.Box3().setFromObject(scene);
+    const tails: THREE.Mesh[] = [];
+    const fanNodes: THREE.Object3D[] = [];
+    scene.traverse((o) => {
+      const n = o.name.toLowerCase();
+      if (n.startsWith('gear')) o.visible = false;
+      if (n.startsWith('tail_logo') && (o as THREE.Mesh).isMesh) tails.push(o as THREE.Mesh);
+      if (/^engine_[lr]_fan/.test(n)) fanNodes.push(o);
+    });
+    scene.updateMatrixWorld(true);
+    // bounds of the visible parts only (gear is retracted in flight)
+    const box = new THREE.Box3();
+    scene.traverseVisible((o) => {
+      if ((o as THREE.Mesh).isMesh) box.expandByObject(o);
+    });
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const s = TARGET_LEN / Math.max(1e-3, size.x);
@@ -73,21 +112,14 @@ function Model({ url, onEngines }: { url: string; onEngines?: (e: EngineSpot[]) 
     scene.position.sub(center);
     wrap.add(scene);
     wrap.scale.setScalar(s);
-    const tails: THREE.Mesh[] = [];
-    scene.traverse((o) => {
-      const n = o.name.toLowerCase();
-      if (n.startsWith('gear')) o.visible = false;
-      if (n.startsWith('tail_logo') && (o as THREE.Mesh).isMesh) tails.push(o as THREE.Mesh);
-    });
-    return { root: wrap, tailLogos: tails };
+    const local = new THREE.Box3(size.clone().multiplyScalar(-s / 2), size.clone().multiplyScalar(s / 2));
+    return { root: wrap, tailLogos: tails, fans: fanNodes, localBox: local };
   }, [gltf.scene]);
 
   // the real logo on the tail (gold wordmark: the fin is a dark/red surface)
   useEffect(() => {
     if (!logo) return;
-    const tex = logo.gold.clone();
-    tex.flipY = false; // glTF UV convention
-    tex.needsUpdate = true;
+    const tex = tailTexture(logo.gold, logo.wordAspect);
     const mats = tailLogos.map((m) => {
       const mat = new THREE.MeshStandardMaterial({
         map: tex,
@@ -105,6 +137,14 @@ function Model({ url, onEngines }: { url: string; onEngines?: (e: EngineSpot[]) 
       tex.dispose();
     };
   }, [logo, tailLogos]);
+
+  useLayoutEffect(() => {
+    onBounds?.(localBox);
+  }, [localBox, onBounds]);
+
+  useFrame((_, dt) => {
+    for (const f of fans) f.rotation.x += Math.min(dt, 0.1) * 9;
+  });
 
   // engine positions (plane-local, after normalization) for the contrails
   useLayoutEffect(() => {
@@ -134,10 +174,12 @@ export default function CargoPlaneGLB({
   quality,
   fallback,
   onEngines,
+  onBounds,
 }: {
   quality: 'high' | 'low';
   fallback: ReactNode;
   onEngines?: (e: EngineSpot[]) => void;
+  onBounds?: (b: THREE.Box3) => void;
 }) {
   const lowOk = useAvailable('/models/plane-low.glb');
   const highOk = useAvailable('/models/plane.glb');
@@ -151,7 +193,7 @@ export default function CargoPlaneGLB({
   return (
     <LoadBoundary fallback={fallback}>
       <Suspense fallback={fallback}>
-        <Model url={url} onEngines={onEngines} />
+        <Model url={url} onEngines={onEngines} onBounds={onBounds} />
       </Suspense>
     </LoadBoundary>
   );
