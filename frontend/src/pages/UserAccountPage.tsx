@@ -721,9 +721,9 @@ export const UserAccountPage: React.FC = () => {
 
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
                   <div className="text-[11px] text-slate-400 uppercase font-semibold">{t('account.phone')}</div>
-                  <div id="account-phone" className="text-sm font-bold text-slate-800 font-mono mt-0.5" dir="ltr">
+                  <div id="account-phone" className="text-sm font-bold text-slate-800 font-mono mt-0.5">
                     {user.phone || linkedCustomer?.phone
-                      ? formatPhoneNumber(user.phone || linkedCustomer?.phone || '')
+                      ? <bdi dir="ltr">{formatPhoneNumber(user.phone || linkedCustomer?.phone || '')}</bdi>
                       : t('account.notSpecified')}
                   </div>
                   {linkedCustomer?.phone && user.phone &&

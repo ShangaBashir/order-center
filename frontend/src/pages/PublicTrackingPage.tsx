@@ -186,7 +186,8 @@ export const PublicTrackingPage: React.FC = () => {
                   {t('track.label')}
                 </label>
                 <div className="relative">
-                  <Search className="w-5 h-5 text-slate-400 absolute start-4 top-1/2 -translate-y-1/2" />
+                  {/* The ID is typed left-to-right in every language, so the icon stays on the left */}
+                  <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     required
@@ -194,7 +195,7 @@ export const PublicTrackingPage: React.FC = () => {
                     onChange={e => setOrderIdInput(e.target.value)}
                     placeholder={t('track.placeholder')}
                     dir="ltr"
-                    className="w-full ps-12 pe-4 rtl:text-right py-3 text-base border-2 border-slate-300 rounded-lg focus:border-[#711612] font-mono font-bold tracking-wide shadow-sm text-slate-900"
+                    className="w-full pl-12 pr-4 py-3 text-base border-2 border-slate-300 rounded-lg focus:border-[#711612] font-mono font-bold tracking-wide shadow-sm text-slate-900"
                   />
                 </div>
               </div>
