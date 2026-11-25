@@ -8,6 +8,7 @@ import { LogoutModal } from '../LogoutModal';
 import { SearchOverlay } from '../SearchOverlay';
 import { TrackingModal, useTrackingPopup, openTrackingPopup } from '../TrackingModal';
 import { scrollToY } from './motion';
+import { usePhoneDesign } from './MobileSections';
 
 const LANGS: { code: Language; label: string }[] = [
   { code: 'en', label: 'EN' },
@@ -239,6 +240,30 @@ export default function LandingTopBar() {
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const closeTracking = useCallback(() => setTrackingOpen(false), [setTrackingOpen]);
   const closeMenu = useCallback(() => setOpen(false), []);
+  // phones (switch newLandingPhoneDesign): the menu is a bottom sheet that can be dragged down to close
+  const sheet = usePhoneDesign();
+  const panel = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ y: number; dy: number } | null>(null);
+  const onHandleDown = (e: React.PointerEvent) => {
+    drag.current = { y: e.clientY, dy: 0 };
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    if (panel.current) panel.current.style.transition = 'none';
+  };
+  const onHandleMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d || !panel.current) return;
+    d.dy = Math.max(0, e.clientY - d.y);
+    panel.current.style.transform = `translate3d(0, ${d.dy}px, 0)`;
+  };
+  const onHandleUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    const el = panel.current;
+    if (!el) return;
+    el.style.transition = '';
+    el.style.transform = '';
+    if (d && d.dy > 80) closeMenu();
+  };
   useEffect(() => {
     let lastY = window.scrollY;
     const onScroll = () => {
@@ -344,8 +369,20 @@ export default function LandingTopBar() {
       {open && (
         <div className="fixed inset-0 z-[60] xl:hidden" role="dialog" aria-modal="true" aria-label={t('landing.menu')} data-testid="landing-mobile-menu">
           <button type="button" aria-label={t('landing.closeMenu')} className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={closeMenu} />
-          <div data-lenis-prevent className="absolute inset-y-0 end-0 flex w-[86%] max-w-sm flex-col gap-2 overflow-y-auto border-s border-white/10 bg-[#070b16] p-5 shadow-2xl">
-            <div className="mb-2 flex items-center justify-between">
+          <div ref={panel} data-lenis-prevent className={`absolute inset-y-0 end-0 flex w-[86%] max-w-sm flex-col gap-2 overflow-y-auto border-s border-white/10 bg-[#070b16] p-5 shadow-2xl ${sheet ? 'ln-sheet' : ''}`}>
+            {sheet && (
+              <div
+                className="ln-sheet-handle"
+                onPointerDown={onHandleDown}
+                onPointerMove={onHandleMove}
+                onPointerUp={onHandleUp}
+                onPointerCancel={onHandleUp}
+                aria-hidden
+              >
+                <span />
+              </div>
+            )}
+            <div className="ln-sheet-head mb-2 flex items-center justify-between">
               <img src="/logo.png" alt="Order Center" width={798} height={817} className="ln-logo-img h-14 w-14 object-contain" />
               <button type="button" onClick={closeMenu} className={iconBtn} aria-label={t('landing.closeMenu')}>
                 <X className="h-5 w-5" />
@@ -394,7 +431,7 @@ export default function LandingTopBar() {
                 }}
               />
             </div>
-            <div className="mt-auto pt-6">
+            <div className="ln-sheet-lang mt-auto pt-6">
               <LanguageSwitch />
             </div>
           </div>

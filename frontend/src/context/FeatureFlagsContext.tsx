@@ -73,6 +73,26 @@ export const FEATURE_FLAGS: FeatureFlagInfo[] = [
       ar: 'يعرض صفحة الهبوط الجديدة ثلاثية الأبعاد على /new. عند الإيقاف يرى الزوار "غير متاح" (ويمكن للمسؤول معاينتها).',
     },
   },
+  {
+    name: 'newLandingPhoneDesign',
+    defaultOn: true,
+    label: { en: '3D landing page: phone design', ku: 'پەڕەی سەرەتای سێ ڕەهەندی: دیزاینی مۆبایل', ar: 'صفحة الهبوط ثلاثية الأبعاد: تصميم الهاتف' },
+    hides: {
+      en: 'On phones, /new shows services as swipeable cards, the journey as panels and the menu as a bottom sheet. When off, the older phone layout is used.',
+      ku: 'لە مۆبایل، /new خزمەتگوزارییەکان وەک کارتی ڕاکێشراو، گەشتەکە وەک بەش و لیستەکە لە خوارەوە پیشان دەدات. کە کوژاوەیە، دیزاینە کۆنەکەی مۆبایل بەکاردێت.',
+      ar: 'على الهاتف تعرض /new الخدمات كبطاقات قابلة للسحب والرحلة كلوحات والقائمة من الأسفل. عند الإيقاف يُستخدم تصميم الهاتف السابق.',
+    },
+  },
+  {
+    name: 'newLandingActionBar',
+    defaultOn: true,
+    label: { en: '3D landing page: phone action bar', ku: 'پەڕەی سەرەتای سێ ڕەهەندی: شریتی کردار لە مۆبایل', ar: 'صفحة الهبوط ثلاثية الأبعاد: شريط الإجراءات للهاتف' },
+    hides: {
+      en: 'Hides the sticky "Start an order / Track package" bar at the bottom of /new on phones.',
+      ku: 'شریتی جێگیری "داواکاری دەست پێبکە / بەدواداچوونی بار" لە خوارەوەی /new لە مۆبایل دەشارێتەوە.',
+      ar: 'يخفي شريط "ابدأ طلبًا / تتبع الشحنة" الثابت أسفل /new على الهاتف.',
+    },
+  },
 ];
 
 const DEFAULT_FLAGS: Record<string, boolean> = Object.fromEntries(FEATURE_FLAGS.map(f => [f.name, f.defaultOn]));

@@ -862,3 +862,305 @@ div.ln-skel:not(.ln-skel-light) {
     display: none;
   }
 }
+
+/* ── Phones (max-width 767px): MobileSections.tsx and the bottom-sheet menu ─────────── */
+/* switch newLandingPhoneDesign / newLandingActionBar; nothing here applies on desktop.
+   Phones held sideways (short landscape) use the same phone sections, see the block after this. */
+.ln-action-bar {
+  display: none;
+}
+@media (max-width: 767px), (orientation: landscape) and (max-height: 500px) {
+  .ln-m-section {
+    padding-block: 88px;
+  }
+  .ln-m-pad {
+    padding-inline: 22px;
+  }
+  .ln-root .ln-m-h2 {
+    font-size: clamp(2.2rem, 10.5vw, 2.9rem);
+  }
+  .ln-root[dir='rtl'] .ln-m-h2 {
+    font-size: clamp(1.65rem, 7.4vw, 2.15rem);
+  }
+
+  /* sticky action bar */
+  .ln-action-bar {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 45;
+    display: flex;
+    gap: 10px;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    background: rgba(5, 7, 13, 0.88);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    backdrop-filter: blur(16px) saturate(140%);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    transform: translate3d(0, 110%, 0);
+    transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .ln-action-bar.is-shown {
+    transform: none;
+  }
+  .ln-action-bar .ln-action-main {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 52px;
+    padding: 0 14px;
+    font-size: 1rem;
+  }
+  .ln-action-track {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    min-height: 52px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 14px;
+    border: 1px solid rgba(212, 175, 55, 0.55);
+    border-radius: 2px;
+    background: rgba(212, 175, 55, 0.08);
+    color: var(--ln-gold-2);
+    font-weight: 700;
+    font-size: 0.95rem;
+  }
+
+  /* services carousel */
+  .ln-carousel {
+    display: flex;
+    gap: 14px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding-inline: 22px;
+    scroll-padding-inline: 22px;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .ln-carousel::-webkit-scrollbar {
+    display: none;
+  }
+  .ln-carousel-card {
+    flex: 0 0 82%;
+    scroll-snap-align: start;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 20px;
+    background: linear-gradient(180deg, #0b1224, #070b16);
+  }
+  .ln-m-visual {
+    position: relative;
+    aspect-ratio: 1 / 1.05;
+    overflow: hidden;
+    background: radial-gradient(ellipse at 50% 40%, #111a33, #070b16 70%);
+  }
+  .ln-m-visual-fade {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    height: 30%;
+    background: linear-gradient(180deg, rgba(11, 18, 36, 0), #0b1224);
+    pointer-events: none;
+  }
+  .ln-dot-btn {
+    display: inline-flex;
+    width: 34px;
+    height: 44px;
+    align-items: center;
+    justify-content: center;
+  }
+  .ln-dot {
+    display: block;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.28);
+    transition: width 0.35s ease, background-color 0.35s ease;
+  }
+  .ln-dot.is-on {
+    width: 24px;
+    background: var(--ln-gold);
+  }
+
+  /* journey: sticky portrait 3D frame, stage panels below */
+  .ln-m-journey-stage {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    width: 100%;
+    aspect-ratio: 4 / 5;
+    max-height: 56svh;
+    overflow: hidden;
+    background: #03050b;
+  }
+  .ln-m-panel {
+    position: relative;
+    z-index: 1;
+    min-height: 38svh;
+    padding: 28px 22px 36px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    opacity: 0.4;
+    transition: opacity 0.5s ease;
+  }
+  .ln-m-panel.is-active {
+    opacity: 1;
+  }
+  .ln-m-panel:last-child {
+    min-height: 46svh;
+  }
+
+  /* how it works cards */
+  .ln-m-card {
+    padding: 24px 22px 26px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 20px;
+    background: linear-gradient(160deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015));
+  }
+
+  /* the menu as a bottom sheet */
+  .ln-sheet {
+    inset: auto 0 0 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: 90svh;
+    gap: 0 !important;
+    border-inline-start: 0 !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 24px 24px 0 0;
+    padding: 6px 22px calc(18px + env(safe-area-inset-bottom, 0px)) !important;
+    animation: ln-sheet-up 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .ln-sheet-handle {
+    display: flex;
+    justify-content: center;
+    padding: 8px 0 12px;
+    touch-action: none;
+    cursor: grab;
+  }
+  .ln-sheet-handle span {
+    width: 44px;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.28);
+  }
+  .ln-sheet .ln-sheet-head img {
+    width: 44px;
+    height: 44px;
+  }
+  .ln-sheet .ln-sheet-lang {
+    order: 0;
+    margin-top: 14px;
+    padding-top: 0;
+  }
+  .ln-sheet .ln-sheet-lang [role='group'] {
+    display: flex;
+    width: 100%;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+  .ln-sheet .ln-sheet-lang [role='group'] > span {
+    flex: 1 1 0;
+  }
+  .ln-sheet .ln-sheet-lang button {
+    width: 100%;
+    min-height: 52px;
+    font-size: 0.9rem;
+  }
+  .ln-sheet .ln-sheet-lang [role='group'] > span > span {
+    display: none;
+  }
+}
+@keyframes ln-sheet-up {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: none;
+  }
+}
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  .ln-action-bar,
+  .ln-sheet,
+  .ln-m-panel {
+    transition: none;
+    animation: none;
+  }
+}
+@media (max-width: 767px) {
+  /* ship: a portrait 4:5 frame at the bottom of the section, the headline above it on dark water */
+  .ln-phone .ln-ship-canvas {
+    top: auto !important;
+    bottom: 0;
+    height: auto !important;
+    aspect-ratio: 4 / 5;
+    max-height: 70svh;
+  }
+}
+
+/* ── Phones held sideways (e.g. 844x390): the desktop layout, but sized for a short screen ── */
+@media (orientation: landscape) and (max-height: 500px) {
+  .ln-root .ln-hero-title,
+  .ln-root[dir='rtl'] .ln-hero-title {
+    font-size: min(6.4vw, 12svh);
+  }
+  .ln-hero .ln-hero-text {
+    align-items: flex-start;
+  }
+  .ln-hero .ln-hero-inner {
+    padding-top: 84px;
+  }
+  .ln-hero .ln-hero-inner > * {
+    max-width: 62%;
+  }
+  .ln-hero .ln-hero-inner h1 {
+    margin-top: 0.5rem;
+  }
+  .ln-hero .ln-hero-inner h1 + p {
+    margin-top: 0.6rem;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .ln-hero .ln-hero-inner h1 + p + div {
+    margin-top: 0.9rem;
+    flex-direction: row;
+    align-items: center;
+    gap: 1rem;
+  }
+  .ln-hero .ln-hero-inner .ln-btn {
+    min-height: 48px;
+    padding: 0 1.2rem;
+  }
+  .ln-hero .ln-hero-cue {
+    display: none;
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .ln-m-section {
+    padding-block: 64px;
+  }
+  .ln-m-pad {
+    padding-inline: max(22px, env(safe-area-inset-left, 0px));
+  }
+  .ln-carousel-card {
+    flex-basis: 46%;
+  }
+  .ln-m-visual {
+    aspect-ratio: 16 / 9;
+  }
+  .ln-m-journey-stage {
+    aspect-ratio: auto;
+    height: 58svh;
+    max-height: none;
+  }
+  .ln-m-panel {
+    min-height: 34svh;
+    padding-bottom: 24px;
+  }
+  .ln-m-panel:last-child {
+    min-height: 40svh;
+  }
+  #how.ln-m-section ol {
+    grid-template-columns: 1fr 1fr;
+  }
+}

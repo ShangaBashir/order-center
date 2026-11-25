@@ -12,6 +12,8 @@ export const FEATURE_FLAG_DEFAULTS: Record<string, boolean> = {
   websiteContentHistory: true,  // Version history tab in the website CMS
   orderProgressStepper: true,   // Customer order progress stepper (off: status badge only)
   newLandingPage: false,        // New 3D landing page at /new (OFF until the owner switches it on; admins can preview)
+  newLandingPhoneDesign: true,  // /new on phones: services carousel, journey panels, step cards, bottom-sheet menu (off: the older phone layout)
+  newLandingActionBar: true,    // /new on phones: sticky "Start an order / Track" bar at the bottom (off: no bar)
 };
 
 export const DEFAULT_USD_TO_IQD = 1500;
