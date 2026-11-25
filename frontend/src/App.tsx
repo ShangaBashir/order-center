@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { Routes, Route, useLocation } from 'react-router-dom';
 import Header from './components/Header';
 import Footer from './components/Footer';
@@ -14,24 +14,34 @@ import { SettingsProvider } from './context/SettingsContext';
 import { FeatureFlagsProvider } from './context/FeatureFlagsContext';
 import { NavigationGuardProvider } from './context/NavigationGuardContext';
 
-// Admin & Tracking pages
-import { AdminLogin } from './pages/AdminLogin';
-import { AdminDashboard } from './pages/AdminDashboard';
-import { AdminOrders } from './pages/AdminOrders';
-import { AdminAddOrder } from './pages/AdminAddOrder';
-import { AdminTracking } from './pages/AdminTracking';
-import { AdminCustomers } from './pages/AdminCustomers';
-import { AdminLinkRequests } from './pages/AdminLinkRequests';
-import { AddCustomerPage } from './pages/AddCustomerPage';
-import { AdminSettings } from './pages/AdminSettings';
+// Admin, tracking and account pages are their own chunks: visitors of the public pages and of
+// /new do not download or run the admin code.
+const AdminLogin = lazy(() => import('./pages/AdminLogin').then((m) => ({ default: m.AdminLogin })));
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
+const AdminOrders = lazy(() => import('./pages/AdminOrders').then((m) => ({ default: m.AdminOrders })));
+const AdminAddOrder = lazy(() => import('./pages/AdminAddOrder').then((m) => ({ default: m.AdminAddOrder })));
+const AdminTracking = lazy(() => import('./pages/AdminTracking').then((m) => ({ default: m.AdminTracking })));
+const AdminCustomers = lazy(() => import('./pages/AdminCustomers').then((m) => ({ default: m.AdminCustomers })));
+const AdminLinkRequests = lazy(() => import('./pages/AdminLinkRequests').then((m) => ({ default: m.AdminLinkRequests })));
+const AddCustomerPage = lazy(() => import('./pages/AddCustomerPage').then((m) => ({ default: m.AddCustomerPage })));
+const AdminSettings = lazy(() => import('./pages/AdminSettings').then((m) => ({ default: m.AdminSettings })));
 import { RequireAdmin } from './components/AdminLayout';
-import { AdminWebsiteContent } from './pages/AdminWebsiteContent';
-import { PublicTrackingPage } from './pages/PublicTrackingPage';
+const AdminWebsiteContent = lazy(() => import('./pages/AdminWebsiteContent').then((m) => ({ default: m.AdminWebsiteContent })));
+const PublicTrackingPage = lazy(() => import('./pages/PublicTrackingPage').then((m) => ({ default: m.PublicTrackingPage })));
 
-import { CustomerAuthPage } from './pages/CustomerAuthPage';
-import { UserAccountPage } from './pages/UserAccountPage';
+const CustomerAuthPage = lazy(() => import('./pages/CustomerAuthPage').then((m) => ({ default: m.CustomerAuthPage })));
+const UserAccountPage = lazy(() => import('./pages/UserAccountPage').then((m) => ({ default: m.UserAccountPage })));
 // New 3D landing page at /new (behind the newLandingPage switch; the page itself is lazy-loaded)
 import { NewLandingRoute } from './pages/NewLandingRoute';
+
+// Shown for the moment a lazy page chunk is loading (keeps the page height, no layout jump)
+function PageLoader() {
+  return (
+    <div role="status" aria-label="Loading" className="flex min-h-[60vh] w-full items-center justify-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-black/10 border-t-[#711612]" />
+    </div>
+  );
+}
 
 // Scroll to top on route change
 function ScrollToTop() {
@@ -64,6 +74,7 @@ function MainLayout() {
     return (
       <div className="min-h-screen w-full">
         <ScrollToTop />
+        <Suspense fallback={<PageLoader />}>
         <Routes>
           {/* Admin Dashboard Routes */}
           <Route path="/admin/login" element={<AdminLogin />} />
@@ -82,6 +93,7 @@ function MainLayout() {
           <Route path="/track" element={<PublicTrackingPage />} />
           <Route path="/tracking" element={<PublicTrackingPage />} />
         </Routes>
+        </Suspense>
       </div>
     );
   }
@@ -92,6 +104,7 @@ function MainLayout() {
       <Header />
 
       <main className="flex-grow">
+        <Suspense fallback={<PageLoader />}>
         <Routes>
           {/* Public Website Routes */}
           <Route path="/" element={<HomePage />} />
@@ -111,6 +124,7 @@ function MainLayout() {
           {/* Catch-all fallback */}
           <Route path="*" element={<HomePage />} />
         </Routes>
+        </Suspense>
       </main>
 
       <Footer />

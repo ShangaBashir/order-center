@@ -1,6 +1,7 @@
 import React, { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { SkelBox } from './Skeleton';
-import { gsap, useFinePointer, useMagnetic, useNearViewport, useReducedMotion } from './motion';
+import { hasWebGL } from '../landing3d/webglSupport';
+import { gsap, useFinePointer, useMagnetic, useReducedMotion } from './motion';
 
 // Small building blocks shared by the landing sections.
 
@@ -235,17 +236,6 @@ class Boundary extends Component<{ onFail: () => void; children: ReactNode }, { 
   }
 }
 
-let webglCache: boolean | null = null;
-function hasWebGL(): boolean {
-  if (webglCache !== null) return webglCache;
-  try {
-    const c = document.createElement('canvas');
-    webglCache = !!(c.getContext('webgl2') || c.getContext('webgl'));
-  } catch {
-    webglCache = false;
-  }
-  return webglCache;
-}
 
 /** True when this 3D object exists in the build and the browser has WebGL. Sections whose
  *  3D is not available do not render at all (no empty boxes, no drawn stand-ins). */
@@ -257,6 +247,31 @@ export function objectAvailable(name: ObjectName): boolean {
 export function useObjectAvailable(name: ObjectName): [boolean, () => void] {
   const [failed, setFailed] = useState(false);
   return [!failed && objectAvailable(name), () => setFailed(true)];
+}
+
+/** Mount window for 3D canvases, with hysteresis: true once the box comes within one screen
+ *  of the viewport (so the scene is built before it is seen), false again when it is more than
+ *  two screens away, which unmounts the canvas and releases its WebGL context and GPU memory.
+ *  Keeps the page at a few live contexts instead of one per section scrolled past. */
+function useMountedNear(ref: RefObject<HTMLElement>): boolean {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setNear(true);
+      return;
+    }
+    const enter = new IntersectionObserver(([e]) => e.isIntersecting && setNear(true), { rootMargin: '100% 0px' });
+    const leave = new IntersectionObserver(([e]) => !e.isIntersecting && setNear(false), { rootMargin: '200% 0px' });
+    enter.observe(el);
+    leave.observe(el);
+    return () => {
+      enter.disconnect();
+      leave.disconnect();
+    };
+  }, [ref]);
+  return near;
 }
 
 /** Renders a 3D object only when it is near the viewport, with a subtle shimmer while it loads.
@@ -285,7 +300,7 @@ export function Object3D({
   tone?: 'dark' | 'light';
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const near = useNearViewport(box, '300px');
+  const near = useMountedNear(box);
   const Comp = objectAvailable(name) ? lazyObject(name) : null;
   const [failed, setFailed] = useState(false);
   if (!Comp || failed) return null;

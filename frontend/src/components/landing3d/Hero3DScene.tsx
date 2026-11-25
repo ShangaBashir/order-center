@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import Hero3DFallback from './Hero3DFallback';
+import { hasWebGL } from './webglSupport';
 
 /**
  * Real-time 3D night-road hero (Order Center semi-truck).
@@ -17,7 +18,33 @@ import Hero3DFallback from './Hero3DFallback';
  *   to `fadeColor`. With neither prop it stays on the intro view (idle drift).
  */
 
-const NightRoadScene = lazy(() => import('./scene/NightRoadScene'));
+const loadScene = () => import('./scene/NightRoadScene');
+const NightRoadScene = lazy(loadScene);
+
+/** The 3D code (three.js, ~220 KB gzip) is only fetched and built once the page has loaded and
+ *  the main thread is idle, so on slow phones the text, fonts and the still picture get the
+ *  bandwidth and CPU first (good LCP, no blocked first paint); the canvas then fades in over the
+ *  same-size picture (no layout shift). */
+function useStartWhenIdle(): boolean {
+  const [go, setGo] = useState(false);
+  useEffect(() => {
+    let idle = 0;
+    let timer = 0;
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    const kick = () => {
+      if (w.requestIdleCallback) idle = w.requestIdleCallback(() => setGo(true), { timeout: 1500 });
+      else timer = window.setTimeout(() => setGo(true), 300);
+    };
+    if (document.readyState === 'complete') kick();
+    else window.addEventListener('load', kick, { once: true });
+    return () => {
+      window.removeEventListener('load', kick);
+      if (idle && w.cancelIdleCallback) w.cancelIdleCallback(idle);
+      window.clearTimeout(timer);
+    };
+  }, []);
+  return go;
+}
 
 export type Hero3DSceneProps = {
   /** shown while the 3D scene loads (default: the drawn still) */
@@ -37,15 +64,6 @@ const fadeOf = (p: number) => {
   const x = Math.min(1, Math.max(0, (p - 0.96) / 0.04));
   return x * x * (3 - 2 * x);
 };
-
-function hasWebGL(): boolean {
-  try {
-    const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') || c.getContext('webgl'));
-  } catch {
-    return false;
-  }
-}
 
 function autoQuality(): 'high' | 'low' {
   try {
@@ -105,16 +123,34 @@ export default function Hero3DScene({ className = '', quality, dir = 'ltr', prog
   const reduced = usePrefersReducedMotion();
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
+  // keep the static picture under the canvas until the fade-in has finished
+  const [fallbackGone, setFallbackGone] = useState(false);
   const [onScreen, setOnScreen] = useState(true);
   const [tabVisible, setTabVisible] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden');
 
+  const started = useStartWhenIdle();
+  // far below the hero (two screens away) the canvas is unmounted to free its WebGL context
+  const [near, setNear] = useState(true);
   useEffect(() => {
     const el = wrap.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver(([e]) => setOnScreen(e.isIntersecting), { threshold: 0 });
+    const enter = new IntersectionObserver(([e]) => e.isIntersecting && setNear(true), { rootMargin: '100% 0px' });
+    const leave = new IntersectionObserver(([e]) => !e.isIntersecting && setNear(false), { rootMargin: '200% 0px' });
     io.observe(el);
-    return () => io.disconnect();
+    enter.observe(el);
+    leave.observe(el);
+    return () => {
+      io.disconnect();
+      enter.disconnect();
+      leave.disconnect();
+    };
   }, []);
+  useEffect(() => {
+    if (near) return;
+    setReady(false);
+    setFallbackGone(false);
+  }, [near]);
   useEffect(() => {
     const on = () => setTabVisible(document.visibilityState !== 'hidden');
     document.addEventListener('visibilitychange', on);
@@ -138,10 +174,8 @@ export default function Hero3DScene({ className = '', quality, dir = 'ltr', prog
     return () => cancelAnimationFrame(id);
   }, [onScreen, tabVisible, pRef]);
 
-  const show3D = webgl && !failed;
+  const show3D = webgl && !failed && started && near;
   const quality2 = quality ?? q;
-  // keep the static picture under the canvas until the fade-in has finished
-  const [fallbackGone, setFallbackGone] = useState(false);
   useEffect(() => {
     if (!ready) return;
     const t = window.setTimeout(() => setFallbackGone(true), 800);

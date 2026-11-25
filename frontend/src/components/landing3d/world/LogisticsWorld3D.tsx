@@ -381,7 +381,7 @@ export default function LogisticsWorld3D({
         style={{ position: 'absolute', inset: 0 }}
         frameloop={frameloop}
         shadows={high ? { type: THREE.PCFSoftShadowMap } : false}
-        dpr={high ? [1, 1.75] : [1, 1.25]}
+        dpr={high ? [1, 1.5] : [1, 1.25]}
         gl={{
           antialias: high,
           powerPreference: 'high-performance',
