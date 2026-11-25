@@ -1,9 +1,10 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ArrowUpRight, DoorOpen, Link as LinkIcon, MessageCircle, Phone, Plane, Receipt } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ChevronDown, DoorOpen, Link as LinkIcon, MessageCircle, Phone, Plane, Receipt } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import type { LandingContent } from './useLandingContent';
+import { SkelBar, SkelBox } from './Skeleton';
 import { ClipReveal, CountUp, Eyebrow, Magnetic, Object3D, RevealHeading, objectAvailable, useObjectAvailable, type ObjectName } from './kit';
 import { range, scrollVelocity, useCompact, useReducedMotion, useRefreshOn, useScrollProgress, scrollToY } from './motion';
 
@@ -128,7 +129,7 @@ export function FlightJourney() {
               </div>
               <div ref={plane} className="absolute inset-0 will-change-transform">
                 <span className="absolute start-0 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-[#d4af37] text-[#1b1405] shadow-[0_0_30px_rgba(212,175,55,0.6)] ltr:-translate-x-1/2 rtl:translate-x-1/2">
-                  <Plane className="ln-flip h-4 w-4 rotate-45" />
+                  <Plane className="h-4 w-4" style={{ transform: rtl ? 'scaleX(-1) rotate(45deg)' : 'rotate(45deg)' }} />
                 </span>
               </div>
             </div>
@@ -183,8 +184,22 @@ export function StoreMarquee({ data }: { data: LandingContent }) {
     };
   }, [reduced, data.stores.length, direction]);
 
-  if (data.stores.length === 0) return null;
+  if (data.loaded && data.stores.length === 0) return null;
   const names = data.stores;
+  if (!data.loaded) {
+    return (
+      <section className="relative overflow-hidden border-y border-white/10 bg-[#05070d] py-10 sm:py-14" aria-hidden>
+        <div className="mx-auto mb-6 max-w-[1400px] px-5 sm:px-8 lg:px-12">
+          <SkelBar className="h-3 w-36" />
+        </div>
+        <div className="flex gap-10 overflow-hidden px-5 sm:px-8 lg:px-12">
+          {[18, 14, 22, 12, 16].map((w, i) => (
+            <SkelBar key={i} className="h-[clamp(2.2rem,6vw,5.5rem)] shrink-0" style={{ width: `${w}rem` }} />
+          ))}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="relative overflow-hidden border-y border-white/10 bg-[#05070d] py-10 sm:py-14" aria-label={t('landing.journey.stores')}>
       <div className="mx-auto mb-6 max-w-[1400px] px-5 sm:px-8 lg:px-12">
@@ -232,7 +247,8 @@ export function StatsSection({ data }: { data: LandingContent }) {
     },
     { start: 'top 75%', end: 'bottom 55%', enabled: !reduced, deps: [data.stats.length] }
   );
-  if (data.stats.length === 0) return null;
+  if (data.loaded && data.stats.length === 0) return null;
+  const loading = !data.loaded;
   return (
     <section data-parallax-root data-bg="#0a1122" className="ln-after-hero relative overflow-hidden pb-24 pt-20 sm:pb-32 sm:pt-28">
       {/* background layers at different speeds (the rows themselves never move) */}
@@ -252,17 +268,27 @@ export function StatsSection({ data }: { data: LandingContent }) {
           <dl ref={list} className="relative ps-9 sm:ps-12 lg:col-span-8">
             <span className="absolute bottom-10 start-[7px] top-10 w-px bg-white/10" aria-hidden />
             <span ref={fill} className="ln-progress-bar-v absolute bottom-10 start-[6px] top-10 w-[3px]" style={{ transform: reduced ? 'none' : 'scaleY(0)' }} aria-hidden />
+            {loading &&
+              [0, 1, 2].map((i) => (
+                <div key={`sk${i}`} className="relative border-t border-white/15 py-7 first:border-t-0 sm:py-9" aria-hidden>
+                  <span className="absolute -start-9 top-1/2 h-[15px] w-[15px] -translate-y-1/2 rotate-45 border border-[#d4af37]/40 bg-[#0a1122] sm:-start-12" />
+                  <div className="flex flex-col items-start gap-y-3 sm:flex-row sm:items-end sm:justify-between">
+                    <SkelBar className="h-[clamp(3rem,8.5vw,7.6rem)] w-[min(62%,26rem)]" />
+                    <SkelBar className="mb-2 h-5 w-40" />
+                  </div>
+                </div>
+              ))}
             {data.stats.map((s, i) => (
               <div key={s.id} className="relative border-t border-white/15 py-7 first:border-t-0 sm:py-9">
                 <span className="absolute -start-9 top-1/2 h-[15px] w-[15px] -translate-y-1/2 rotate-45 border border-[#d4af37] bg-[#0a1122] sm:-start-12" aria-hidden>
                   <span className="absolute inset-[3px] bg-[#d4af37]" />
                 </span>
                 <ClipReveal delay={i * 90}>
-                  <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+                  <div className="flex flex-col items-start gap-y-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-x-8">
                     <dd className="ln-display ln-big-num order-1 text-[clamp(3.6rem,10vw,9rem)] text-white">
                       <CountUp value={s.value} />
                     </dd>
-                    <dt className="order-2 flex items-baseline gap-3 pb-2 text-base font-semibold text-white/80 sm:text-lg">
+                    <dt className="order-2 flex min-w-0 items-baseline gap-3 whitespace-normal pb-2 text-base font-semibold text-white/80 sm:text-lg">
                       <span className="ln-display text-sm text-[#d4af37]">
                         <bdi dir="ltr">{pad(i + 1)}</bdi>
                       </span>
@@ -447,10 +473,10 @@ const STEPS: { key: string; icon: LucideIcon }[] = [
 ];
 
 /** Small brand mark per step: a gold-framed square tile with a red glow and the icon. */
-function StepMark({ icon: Icon, n }: { icon: LucideIcon; n: number }) {
+function StepMark({ icon: Icon, n, large = false }: { icon: LucideIcon; n: number; large?: boolean }) {
   return (
-    <span className="ln-step-mark" aria-hidden>
-      <Icon className="ln-flip h-7 w-7" strokeWidth={1.6} />
+    <span className={`ln-step-mark ${large ? 'ln-step-mark-lg' : ''}`} aria-hidden>
+      <Icon className={`ln-flip ${large ? 'h-9 w-9' : 'h-7 w-7'}`} strokeWidth={1.5} />
       <span className="ln-step-mark-n">
         <bdi dir="ltr">{pad(n)}</bdi>
       </span>
@@ -535,17 +561,17 @@ export function HowItWorks() {
     <section ref={section} id="how" data-bg="#1d1520" className="relative scroll-mt-24" style={{ height: `calc(100svh + ${distance}px)` }}>
       <div className="sticky top-0 flex h-[100svh] items-center overflow-hidden">
         <div ref={track} className="flex w-max items-center will-change-transform" style={{ paddingInlineStart: 'max(24px, 5vw)' }}>
-          <div className="flex w-[min(40vw,560px)] shrink-0 flex-col justify-center pe-16 pt-[6vh]">
+          <div className="flex w-[min(40vw,560px)] shrink-0 flex-col justify-center pe-16">
             <Eyebrow>{t('landing.how.label')}</Eyebrow>
             <RevealHeading lines={[t('landing.how.title')]} className="ln-balance mt-6 text-[clamp(3rem,5.6vw,5.8rem)] rtl:text-[clamp(2.2rem,4vw,4rem)] text-white" />
           </div>
           <div className="relative flex pt-[6vh]">
-            <div className="absolute inset-x-0 top-[calc(6vh+36px)] h-px bg-white/10" aria-hidden />
-            <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-[calc(6vh+35px)] h-[2px]" style={{ transform: 'scaleX(0)' }} aria-hidden />
+            <div className="absolute inset-x-0 top-[calc(6vh+48px)] h-px bg-white/10" aria-hidden />
+            <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-[calc(6vh+47px)] h-[2px]" style={{ transform: 'scaleX(0)' }} aria-hidden />
             {STEPS.map((s, i) => (
-              <article key={s.key} ref={i === STEPS.length - 1 ? last : undefined} className="relative w-[min(52vw,680px)] shrink-0 pe-[7vw]">
-                <StepMark icon={s.icon} n={i + 1} />
-                <span className="ln-display ln-stage-num mt-8 block text-[clamp(7rem,14vw,13rem)] leading-[0.8]" aria-hidden>
+              <article key={s.key} ref={i === STEPS.length - 1 ? last : undefined} className="relative w-[min(56vw,760px)] shrink-0 pe-[7vw]">
+                <StepMark icon={s.icon} n={i + 1} large />
+                <span className="ln-display ln-stage-num mt-[4vh] block text-[clamp(9rem,min(20vw,30vh),19rem)] leading-[0.8]" aria-hidden>
                   <bdi dir="ltr">{pad(i + 1)}</bdi>
                 </span>
                 <p className="mt-6 text-xs font-semibold uppercase tracking-[0.3em] text-[#d4af37] rtl:tracking-normal">
@@ -576,6 +602,18 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
   const [zone, setZone] = useState<Zone>('air');
   const zoneRef = useRef<Zone>('air');
   const [available, markFailed] = useObjectAvailable('LogisticsWorld3D');
+  // Phones: the info card is a small chip (zone + title) that expands on tap
+  const [cardOpen, setCardOpen] = useState(false);
+  const strip = useRef<HTMLUListElement>(null);
+  // keep the active zone button visible in the phone strip (sideways only, never the page)
+  useEffect(() => {
+    const ul = strip.current;
+    const btn = ul?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!ul || !btn || ul.scrollWidth <= ul.clientWidth) return;
+    const a = btn.getBoundingClientRect();
+    const b = ul.getBoundingClientRect();
+    ul.scrollBy({ left: a.left + a.width / 2 - (b.left + b.width / 2), behavior: 'smooth' });
+  }, [zone]);
   const pinned = !reduced;
   const n = ZONES.length;
 
@@ -634,6 +672,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
           className="absolute inset-0"
           extra={extra}
           onFail={markFailed}
+          tone="light"
         />
 
         {/* Title: a clean band with a soft light veil, so the 3D never sits under the words.
@@ -648,37 +687,69 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
         </div>
 
         {/* Info card + zone nav */}
-        <div className="absolute inset-x-0 bottom-0 px-4 pb-4 sm:px-8 sm:pb-6 lg:px-12">
-          <div className="mx-auto flex max-w-[1400px] flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-            <div key={`${zone}-${direction}`} className="ln-zone-card ln-rise w-full max-w-sm p-5 sm:p-6" aria-live="polite">
-              <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#9a201a] rtl:tracking-normal">
-                <bdi dir="ltr">{pad(ZONES.indexOf(zone) + 1)}</bdi> · {t(`landing.world.${zone}`)}
-              </p>
-              <h3 className="ln-display mt-2 text-2xl text-[#0a1122] sm:text-3xl">{t(`landing.world.${zone}.title`)}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-[#0a1122]/70">{t(`landing.world.${zone}.text`)}</p>
-              <a href={data.whatsappHref} target="_blank" rel="noopener noreferrer" className="ln-link-line mt-3 inline-flex min-h-[44px] items-center gap-2 text-sm font-bold text-[#9a201a]">
-                {t('landing.hero.cta1')}
-                <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
-              </a>
-            </div>
+        <div className="absolute inset-x-0 bottom-0 px-3 pb-3 sm:px-8 sm:pb-6 lg:px-12">
+          <div className="mx-auto flex max-w-[1400px] flex-col gap-2 sm:gap-3 lg:flex-row lg:items-end lg:justify-between">
+            {compact ? (
+              <div className="ln-zone-card w-full" aria-live="polite">
+                <button
+                  type="button"
+                  onClick={() => setCardOpen((o) => !o)}
+                  aria-expanded={cardOpen}
+                  className="flex min-h-[48px] w-full items-center gap-3 px-3 text-start"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center border border-[#9a201a]/40 font-serif text-sm font-bold italic text-[#9a201a]" aria-hidden>
+                    i
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">
+                    <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#9a201a] rtl:tracking-normal">
+                      <bdi dir="ltr">{pad(ZONES.indexOf(zone) + 1)}</bdi> · {t(`landing.world.${zone}`)}
+                    </span>
+                    <span className="ln-display ms-2 text-lg text-[#0a1122]">{t(`landing.world.${zone}.title`)}</span>
+                  </span>
+                  <ChevronDown className={`h-4 w-4 shrink-0 text-[#0a1122]/60 transition-transform ${cardOpen ? 'rotate-180' : ''}`} aria-hidden />
+                </button>
+                {cardOpen && (
+                  <div className="px-4 pb-3">
+                    <p className="text-sm leading-relaxed text-[#0a1122]/75">{t(`landing.world.${zone}.text`)}</p>
+                    <a href={data.whatsappHref} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex min-h-[44px] items-center gap-2 text-sm font-bold text-[#9a201a]">
+                      {t('landing.hero.cta1')}
+                      <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
+                    </a>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div key={`${zone}-${direction}`} className="ln-zone-card ln-rise w-full max-w-sm p-5 sm:p-6" aria-live="polite">
+                <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#9a201a] rtl:tracking-normal">
+                  <bdi dir="ltr">{pad(ZONES.indexOf(zone) + 1)}</bdi> · {t(`landing.world.${zone}`)}
+                </p>
+                <h3 className="ln-display mt-2 text-2xl text-[#0a1122] sm:text-3xl">{t(`landing.world.${zone}.title`)}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-[#0a1122]/70">{t(`landing.world.${zone}.text`)}</p>
+                <a href={data.whatsappHref} target="_blank" rel="noopener noreferrer" className="ln-link-line mt-3 inline-flex min-h-[44px] items-center gap-2 text-sm font-bold text-[#9a201a]">
+                  {t('landing.hero.cta1')}
+                  <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
+                </a>
+              </div>
+            )}
             <nav aria-label={t('landing.world.label')} className="ln-zone-nav w-full lg:w-auto">
               <div className="relative">
-                {pinned && <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-0 h-[2px]" style={{ transform: 'scaleX(0)' }} aria-hidden />}
-                <ul className="grid grid-cols-5">
+                {pinned && <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-0 z-10 h-[2px]" style={{ transform: 'scaleX(0)' }} aria-hidden />}
+                {/* phones: one compact strip that scrolls sideways; desktop: five equal buttons */}
+                <ul ref={strip} className="flex overflow-x-auto [scrollbar-width:none] sm:grid sm:grid-cols-5 sm:overflow-visible">
                   {ZONES.map((z, i) => (
-                    <li key={z}>
+                    <li key={z} className="shrink-0">
                       <button
                         type="button"
                         onClick={() => goTo(z)}
                         aria-pressed={zone === z}
-                        className={`flex min-h-[56px] w-full flex-col items-center justify-center gap-0.5 px-0.5 text-center sm:px-2 transition-colors lg:min-w-[112px] ${
+                        className={`flex min-h-[44px] w-full items-center justify-center gap-1.5 whitespace-nowrap px-3.5 text-center transition-colors sm:min-h-[56px] sm:flex-col sm:gap-0.5 sm:px-2 lg:min-w-[112px] ${
                           zone === z ? 'text-[#9a201a]' : 'text-[#0a1122]/60 hover:text-[#0a1122]'
                         }`}
                       >
                         <span className="ln-display text-xs">
                           <bdi dir="ltr">{pad(i + 1)}</bdi>
                         </span>
-                        <span className="max-w-full truncate text-[10px] font-bold uppercase sm:text-xs sm:tracking-[0.08em] rtl:tracking-normal">{t(`landing.world.${z}`)}</span>
+                        <span className="text-[11px] font-bold uppercase sm:text-xs sm:tracking-[0.08em] rtl:tracking-normal">{t(`landing.world.${z}`)}</span>
                       </button>
                     </li>
                   ))}
@@ -704,20 +775,23 @@ export function ShipSection() {
 
   if (!available) return null;
   return (
-    <section ref={section} data-curtain data-parallax-root data-bg="#03050a" className="relative isolate min-h-[110svh] overflow-hidden bg-[#03050a] sm:min-h-[130svh]">
+    <section ref={section} data-curtain data-parallax-root data-bg="#03050a" className="relative isolate min-h-[100svh] overflow-hidden bg-[#03050a]">
       <Object3D
         name="ContainerShip3D"
         progressRef={progressRef}
         quality={compact ? 'low' : 'high'}
-        className="absolute inset-0 -z-10"
+        className="ln-ship-canvas absolute inset-y-0 end-0 -z-10 w-full lg:w-[66%]"
         onFail={markFailed}
       />
-      <div className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-[#03050a] via-transparent to-[#03050a]" aria-hidden />
-      <div className="flex min-h-[110svh] flex-col justify-center px-5 py-28 sm:min-h-[130svh] sm:px-8 lg:px-12">
+      {/* desktop: the canvas fills the far 66%, so the ship sits right of the headline (RTL: left) */}
+      <div className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-[#03050a] via-transparent to-[#03050a]/80" aria-hidden />
+      {/* veil behind the headline: the start side on desktop, the top on phones */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[62%] bg-gradient-to-b from-[#03050a]/90 via-[#03050a]/65 to-transparent lg:inset-y-0 lg:end-auto lg:start-0 lg:h-auto lg:w-[50%] lg:bg-gradient-to-r lg:from-[#03050a] lg:via-[#03050a]/75 rtl:lg:bg-gradient-to-l" aria-hidden />
+      <div className="flex min-h-[100svh] flex-col justify-start px-5 pb-16 pt-24 sm:px-8 lg:justify-center lg:px-12 lg:py-24">
         <div className="mx-auto w-full max-w-[1400px]">
           <Eyebrow>{t('landing.ship.label')}</Eyebrow>
           {/* text on open water at the start side; the ship sits in the other 60% */}
-          <h2 className="ln-display mt-6 text-[clamp(2.6rem,6vw,6.2rem)] leading-[0.9] rtl:text-[clamp(2rem,4.4vw,4.2rem)] rtl:leading-[1.2] text-white lg:max-w-[46%]">
+          <h2 className="ln-display mt-6 text-[clamp(2.6rem,5.6vw,5.8rem)] leading-[0.9] rtl:text-[clamp(2rem,4.2vw,4rem)] rtl:leading-[1.2] text-white lg:max-w-[45%]">
             <span data-speed="-10" className="block will-change-transform">
               {t('landing.ship.title1')}
             </span>
@@ -725,7 +799,7 @@ export function ShipSection() {
               {t('landing.ship.title2')}
             </span>
           </h2>
-          <p data-speed="-2" className="mt-10 max-w-md text-lg text-white/75 will-change-transform">
+          <p data-speed="-2" className="mt-8 max-w-md text-lg text-white/80 will-change-transform lg:max-w-[38%]">
             {t('landing.ship.sub')}
           </p>
         </div>
@@ -779,6 +853,7 @@ export function CtaFinale({ data }: { data: LandingContent }) {
   const section = useRef<HTMLElement>(null);
   const ring = useRef<HTMLDivElement>(null);
   const badge = useRef<HTMLDivElement>(null);
+  const [logoReady, setLogoReady] = useState(false);
   // The logo itself never rotates: only the thin gold ring around it turns with scroll
   useScrollProgress(
     section,
@@ -827,7 +902,20 @@ export function CtaFinale({ data }: { data: LandingContent }) {
               </svg>
             </div>
             <div ref={badge} className="ln-logo-badge relative will-change-transform">
-              <img src="/logo.png" alt="Order Center" width={798} height={817} loading="lazy" className="h-full w-full object-contain" />
+              {!logoReady && <SkelBox round />}
+              <img
+                src="/logo.png"
+                alt="Order Center"
+                width={798}
+                height={817}
+                loading="lazy"
+                onLoad={() => setLogoReady(true)}
+                ref={(el) => {
+                  if (el?.complete && el.naturalWidth) setLogoReady(true);
+                }}
+                className="relative h-full w-full object-contain transition-opacity duration-500"
+                style={{ opacity: logoReady ? 1 : 0 }}
+              />
             </div>
           </div>
         </div>

@@ -5,9 +5,11 @@ import { openTrackingPopup } from '../TrackingModal';
 import Hero3DFallback from '../landing3d/Hero3DFallback';
 import type { LandingContent } from './useLandingContent';
 import { Magnetic, Words } from './kit';
+import { HeroSkeleton } from './Skeleton';
 import { range, useCompact, useReducedMotion, useScrollProgress } from './motion';
 
 type HeroSceneProps = {
+  loading?: React.ReactNode;
   className?: string;
   quality?: 'high' | 'low';
   dir?: 'ltr' | 'rtl';
@@ -114,8 +116,8 @@ export default function LandingHero({ data }: { data: LandingContent }) {
         <div ref={sceneLayer} className="absolute inset-0 will-change-transform" style={{ zIndex: 0 }}>
           <div data-testid="hero-3d" className="absolute inset-0" aria-hidden>
             <SceneBoundary fallback={<Hero3DFallback className="h-full w-full" dir={direction} />}>
-              <Suspense fallback={<Hero3DFallback className="h-full w-full" dir={direction} />}>
-                <Hero3DScene className="h-full w-full" quality={quality} dir={direction} progressRef={progressRef} />
+              <Suspense fallback={<HeroSkeleton />}>
+                <Hero3DScene className="h-full w-full" quality={quality} dir={direction} progressRef={progressRef} loading={<HeroSkeleton />} />
               </Suspense>
             </SceneBoundary>
           </div>

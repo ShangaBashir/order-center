@@ -5,6 +5,7 @@ import { LANDING_NAV, LanguageSwitch, NavItem } from './LandingTopBar';
 import { openTrackingPopup } from '../TrackingModal';
 import { safeUrl } from '../../utils/safeUrl';
 import type { LandingContent } from './useLandingContent';
+import { SkelBar } from './Skeleton';
 
 // Dark footer for the new landing page (the shared Footer is the light site's).
 export default function LandingFooter({ data }: { data: LandingContent }) {
@@ -65,7 +66,17 @@ export default function LandingFooter({ data }: { data: LandingContent }) {
 
         <div>
           <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[#d4af37]">{t('landing.footer.contact')}</h2>
-          <ul className="mt-4 grid gap-1 text-sm text-white/70">
+          {!data.loaded && (
+            <ul className="mt-4 grid gap-1" aria-hidden>
+              {[28, 28, 20, 44].map((w, i) => (
+                <li key={i} className="flex min-h-[44px] items-center gap-3">
+                  <SkelBar className="h-4 w-4" />
+                  <SkelBar className="h-3.5" style={{ width: `${w * 0.25}rem` }} />
+                </li>
+              ))}
+            </ul>
+          )}
+          <ul className={`mt-4 grid gap-1 text-sm text-white/70 ${data.loaded ? '' : 'hidden'}`}>
             {phones.map((p) => (
               <li key={p}>
                 <a href={data.telHref(p)} className="inline-flex min-h-[44px] items-center gap-3 hover:text-white">

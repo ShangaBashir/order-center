@@ -20,6 +20,8 @@ import Hero3DFallback from './Hero3DFallback';
 const NightRoadScene = lazy(() => import('./scene/NightRoadScene'));
 
 export type Hero3DSceneProps = {
+  /** shown while the 3D scene loads (default: the drawn still) */
+  loading?: ReactNode;
   className?: string;
   quality?: 'high' | 'low';
   dir?: 'ltr' | 'rtl';
@@ -91,7 +93,7 @@ class SceneBoundary extends Component<{ onError: () => void; children: ReactNode
   }
 }
 
-export default function Hero3DScene({ className = '', quality, dir = 'ltr', progress, progressRef, fadeColor = '#05070d' }: Hero3DSceneProps) {
+export default function Hero3DScene({ className = '', quality, dir = 'ltr', progress, progressRef, fadeColor = '#05070d', loading }: Hero3DSceneProps) {
   // one ref the scene reads every frame: the page's ref, or one fed from the `progress` prop
   const ownProgress = useRef(progress ?? 0);
   ownProgress.current = progress ?? 0;
@@ -148,7 +150,7 @@ export default function Hero3DScene({ className = '', quality, dir = 'ltr', prog
 
   return (
     <div ref={wrap} className={`absolute inset-0 overflow-hidden ${className}`} style={{ background: '#05060a' }}>
-      {(!show3D || !fallbackGone) && <Hero3DFallback dir={dir} />}
+      {!show3D ? <Hero3DFallback dir={dir} /> : !fallbackGone && (loading ?? <Hero3DFallback dir={dir} />)}
       {show3D && (
         <SceneBoundary onError={() => setFailed(true)}>
           <Suspense fallback={null}>
