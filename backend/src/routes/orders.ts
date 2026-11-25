@@ -480,9 +480,35 @@ router.get('/:orderId', authMiddleware, async (req: AuthRequest, res: Response) 
 router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
   try {
     const rawId = req.params.orderId.trim();
-    const updates = req.body;
+    const updates = { ...(req.body || {}) };
 
-    if (updates.customerId !== undefined) {
+    // Fields the server owns: never overwritten from the edit form (writing _id or statusHistory
+    // together with the $push below made MongoDB reject the whole update)
+    for (const key of ['_id', 'id', '__v', 'orderId', 'createdAt', 'updatedAt', 'statusHistory']) {
+      delete updates[key];
+    }
+
+    // A changed phone must be a full number, the same rule as the customer form. An order that
+    // already has an older, shorter number can still be saved as long as the phone is not changed.
+    if (typeof updates.phone === 'string' && updates.phone.trim()) {
+      const digits = updates.phone.replace(/\D/g, '');
+      if (digits.length < 10 || digits.length > 15) {
+        let existingPhone = '';
+        try {
+          const existing: any = isDbConnected()
+            ? await Order.findOne(orderIdFilter(rawId)).select('phone').lean()
+            : memoryStore.findOrder(rawId);
+          existingPhone = existing?.phone || '';
+        } catch (e) {}
+        if (existingPhone.replace(/\D/g, '') !== digits) {
+          return res.status(400).json({
+            message: 'Phone number must be a full phone number (at least 10-11 digits, e.g. 0770 156 6233).'
+          });
+        }
+      }
+    }
+
+    if (typeof updates.customerId === 'string') {
       updates.customerId = updates.customerId.trim().toUpperCase();
     } else {
       const cleanPhone = (updates.phone || '').replace(/\D/g, '');
@@ -543,7 +569,13 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
         updateDoc,
         { new: true }
       ).lean();
-    } catch (e) {}
+    } catch (e: any) {
+      // A database error must not be reported as "Order not found" (or silently ignored)
+      if (isDbConnected()) {
+        console.error('Order update failed:', e);
+        return res.status(500).json({ message: 'The order could not be saved. Please try again.' });
+      }
+    }
 
     const memOrder = memoryStore.updateOrder(rawId, updates);
     const finalUpdated = isDbConnected() ? updatedOrder : memOrder;

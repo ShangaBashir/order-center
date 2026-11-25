@@ -173,8 +173,12 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
         { name, phone, secondaryPhone: secondaryPhone || '', email, address, notes },
         { new: true }
       ).lean();
-    } catch (e) {
-      // ignore
+    } catch (e: any) {
+      // A database error must not be reported as "saved" or as "not found"
+      if (isDbConnected()) {
+        console.error('Customer update failed:', e);
+        return res.status(500).json({ message: 'The customer could not be saved. Please try again.' });
+      }
     }
 
     const memUpdated = memoryStore.updateCustomer(id, { name, phone, secondaryPhone: secondaryPhone || '', email, address, notes });
@@ -184,7 +188,20 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
-    res.json({ message: 'Customer updated successfully', customer: updatedCust });
+    // Orders keep their own phone (it is the delivery contact recorded on each order), so a new
+    // customer phone is never copied into orders automatically. Tell the admin how many of this
+    // customer's orders still carry a different phone, so they can change them in Edit Order.
+    let ordersWithOtherPhone = 0;
+    try {
+      const phoneKey = (p?: string) => (p || '').replace(/\D/g, '').slice(-10);
+      const newKey = phoneKey(updatedCust.phone);
+      const custOrders: any[] = isDbConnected()
+        ? await Order.find({ customerId: updatedCust.customerId }).select('phone').lean()
+        : memoryStore.getAllOrders().filter(o => (o.customerId || '') === updatedCust.customerId);
+      ordersWithOtherPhone = custOrders.filter(o => phoneKey(o.phone) !== newKey).length;
+    } catch (e) {}
+
+    res.json({ message: 'Customer updated successfully', customer: updatedCust, ordersWithOtherPhone });
   } catch (err: any) {
     res.status(500).json({ message: 'Error updating customer', error: err.message });
   }

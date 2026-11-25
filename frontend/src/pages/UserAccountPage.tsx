@@ -5,18 +5,18 @@ import {
   LogOut, ArrowRight, Check, Copy, Sparkles,
   Clock, Truck, AlertCircle, CheckCircle2,
   X, MapPin, Search, ExternalLink,
-  MessageCircle, Lock
+  MessageCircle, Lock, Pencil
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
-import { orderApi, customerApi } from '../api';
+import { orderApi } from '../api';
 import { AdminOrder, Customer } from '../types';
 import { formatPhoneNumber, formatDateTime, formatDisplayDate } from '../utils/formatters';
 import { LogoutModal } from '../components/LogoutModal';
 import { useRealtimeOrders } from '../utils/realtime';
 
 export const UserAccountPage: React.FC = () => {
-  const { user, isAuthenticated, logout, linkCustomerId, loading } = useAuth();
+  const { user, isAuthenticated, logout, linkCustomerId, loading, updateCurrentUser } = useAuth();
   const { formatPriceWithIqd } = useSettings();
   const navigate = useNavigate();
 
@@ -51,30 +51,76 @@ export const UserAccountPage: React.FC = () => {
     }
   }, [loading, isAuthenticated, navigate]);
 
-  // Load customer profile if customerId is present
-  const fetchCustomerDetails = useCallback(async () => {
-    if (!user?.customerId) {
-      setLinkedCustomer(null);
-      return;
-    }
+  // Load the account and the linked customer record fresh from the server. The saved login in
+  // localStorage can be old (e.g. a phone changed since sign-in), so the screen never relies on it alone.
+  // (The customers list is admin-only, so it cannot be used here.)
+  const refreshFromServer = useCallback(async () => {
     try {
-      const customers = await customerApi.getCustomers();
-      const match = customers.find(
-        c => c.customerId?.trim().toUpperCase() === user.customerId?.trim().toUpperCase()
-      );
-      if (match) {
-        setLinkedCustomer(match);
+      const me = await orderApi.getMe();
+      if (me?.user) {
+        updateCurrentUser({ ...me.user });
       }
+      setLinkedCustomer(me?.customer ? (me.customer as Customer) : null);
     } catch (e) {
-      console.warn('Could not fetch linked customer details:', e);
+      console.warn('Could not refresh account details:', e);
     }
-  }, [user?.customerId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
-    if (user?.customerId) {
-      fetchCustomerDetails();
+    if (!loading && isAuthenticated) {
+      refreshFromServer();
     }
-  }, [user?.customerId, fetchCustomerDetails]);
+  }, [loading, isAuthenticated, user?.customerId, refreshFromServer]);
+
+  // Edit name and phone
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileForm, setProfileForm] = useState({ name: '', phone: '' });
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileSuccess, setProfileSuccess] = useState('');
+
+  const openProfileEdit = () => {
+    setProfileForm({ name: user?.name || '', phone: formatPhoneNumber(user?.phone || '') });
+    setProfileError('');
+    setProfileSuccess('');
+    setEditingProfile(true);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileError('');
+    setProfileSuccess('');
+
+    const name = profileForm.name.trim();
+    const phone = profileForm.phone.trim();
+    if (!name) {
+      setProfileError('Please enter your full name.');
+      return;
+    }
+    if (/[^\d\s+\-().]/.test(phone)) {
+      setProfileError('Phone number can only contain digits (e.g. 0770 156 6233).');
+      return;
+    }
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 15) {
+      setProfileError('Phone number must be a full phone number (at least 10-11 digits, e.g. 0770 156 6233).');
+      return;
+    }
+
+    setProfileSaving(true);
+    try {
+      const res = await orderApi.updateProfile({ name, phone });
+      updateCurrentUser(res.user, res.token);
+      if (res.customer !== undefined) setLinkedCustomer(res.customer ? (res.customer as Customer) : null);
+      setProfileSuccess('Your details have been saved.');
+      setEditingProfile(false);
+    } catch (err: any) {
+      setProfileError(err?.message || 'Could not save your details.');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
 
   // Load user orders: ONLY for verified customers with an active Customer ID
   const fetchUserOrders = useCallback(async (silent = false) => {
@@ -497,10 +543,85 @@ export const UserAccountPage: React.FC = () => {
                   <User className="w-4 h-4 text-[#711612]" />
                   <span>Personal Details</span>
                 </h2>
-                <span className="text-[11px] text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full font-semibold border border-emerald-200">
-                  Active
-                </span>
+                {user.role !== 'admin' && !editingProfile ? (
+                  <button
+                    id="edit-profile-btn"
+                    type="button"
+                    onClick={openProfileEdit}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold text-[#711612] border border-[#711612]/30 hover:bg-[#711612]/5 transition"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Edit name / phone</span>
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full font-semibold border border-emerald-200">
+                    Active
+                  </span>
+                )}
               </div>
+
+              {profileSuccess && !editingProfile && (
+                <div id="profile-success" className="flex items-center gap-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{profileSuccess}</span>
+                </div>
+              )}
+
+              {editingProfile && (
+                <form id="profile-form" onSubmit={handleSaveProfile} className="space-y-3 p-4 rounded-xl border border-[#711612]/20 bg-amber-50/40">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="profile-name" className="block text-[11px] text-slate-500 uppercase font-semibold mb-1">Full Name</label>
+                      <input
+                        id="profile-name"
+                        type="text"
+                        value={profileForm.name}
+                        maxLength={100}
+                        onChange={e => setProfileForm({ ...profileForm, name: e.target.value })}
+                        className="w-full text-sm border border-slate-300 rounded-lg py-2 px-3 bg-white focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="profile-phone" className="block text-[11px] text-slate-500 uppercase font-semibold mb-1">Phone Number</label>
+                      <input
+                        id="profile-phone"
+                        type="tel"
+                        inputMode="tel"
+                        value={profileForm.phone}
+                        placeholder="0770 123 4567"
+                        onChange={e => setProfileForm({ ...profileForm, phone: e.target.value })}
+                        className="w-full text-sm font-mono border border-slate-300 rounded-lg py-2 px-3 bg-white focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Use your full mobile number (10-11 digits). You can change your phone number up to 5 times a day.
+                  </p>
+                  {profileError && (
+                    <div id="profile-error" role="alert" className="flex items-start gap-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                      <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                      <span>{profileError}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setEditingProfile(false); setProfileError(''); }}
+                      className="px-3.5 py-2 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      id="profile-save-btn"
+                      type="submit"
+                      disabled={profileSaving}
+                      className="px-4 py-2 rounded-lg text-xs font-bold text-white bg-[#711612] hover:bg-[#5c110e] disabled:opacity-60"
+                    >
+                      {profileSaving ? 'Saving...' : 'Save'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
@@ -515,11 +636,17 @@ export const UserAccountPage: React.FC = () => {
 
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">
                   <div className="text-[11px] text-slate-400 uppercase font-semibold">Phone Number</div>
-                  <div className="text-sm font-bold text-slate-800 font-mono mt-0.5">
+                  <div id="account-phone" className="text-sm font-bold text-slate-800 font-mono mt-0.5">
                     {user.phone || linkedCustomer?.phone
                       ? formatPhoneNumber(user.phone || linkedCustomer?.phone || '')
                       : 'Not specified'}
                   </div>
+                  {linkedCustomer?.phone && user.phone &&
+                    linkedCustomer.phone.replace(/\D/g, '').slice(-10) !== user.phone.replace(/\D/g, '').slice(-10) && (
+                    <div id="onfile-phone" className="text-[11px] text-slate-500 mt-1">
+                      Order Center has <span className="font-mono font-semibold text-slate-700">{formatPhoneNumber(linkedCustomer.phone)}</span> on file for your Customer ID.
+                    </div>
+                  )}
                 </div>
 
                 <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-100">

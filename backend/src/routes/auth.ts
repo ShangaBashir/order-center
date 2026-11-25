@@ -43,8 +43,44 @@ const resetRequestsByIp = new RateLimiter(10, 15 * 60 * 1000);
 const resetFailuresByEmail = new RateLimiter(5, 15 * 60 * 1000);
 const resetFailuresByIp = new RateLimiter(20, 15 * 60 * 1000);
 
+// Profile changes by the customer: 5 phone changes per account per day (the phone is used as
+// ownership proof for /link-customer and order claims), 30 profile saves per IP per hour.
+const phoneChangesByUser = new RateLimiter(5, 24 * 60 * 60 * 1000);
+const profileSavesByIp = new RateLimiter(30, 60 * 60 * 1000);
+
 // Last 10 digits, so 0770..., 964770... and +964 770... compare equal
 const phoneKey = (phone?: string) => (phone || '').replace(/\D/g, '').slice(-10);
+
+// Same rule as the admin customer form (routes/customers.ts): a full number of at least 10 digits.
+// Sign-up phone numbers are not verified by SMS; this only rejects incomplete numbers.
+const PHONE_FORMAT_MESSAGE = 'Phone number must be a full phone number (at least 10-11 digits, e.g. 0770 156 6233).';
+const isValidPhone = (phone: unknown) => {
+  if (typeof phone !== 'string') return false;
+  if (/[^\d\s+\-().]/.test(phone)) return false;
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 10 && digits.length <= 15;
+};
+
+// The linked customer record, as the customer may see it (the link was ownership-checked)
+const customerSummary = (c: any) => c ? {
+  customerId: c.customerId,
+  name: c.name,
+  phone: c.phone || '',
+  address: c.address || ''
+} : null;
+
+const findLinkedCustomer = async (customerId?: string) => {
+  const id = (customerId || '').trim();
+  if (!id) return null;
+  if (mongoose.connection.readyState === 1) {
+    try {
+      return await Customer.findOne({ customerId: id }).lean();
+    } catch (e) {
+      return null;
+    }
+  }
+  return memoryStore.findCustomerById(id);
+};
 
 const recordLoginFailure = (ip: string, email: string) => {
   loginFailuresByIp.hit(ip, email);
@@ -152,6 +188,10 @@ router.post('/register', async (req: Request, res: Response) => {
 
     if (password.length < 6) {
       return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    }
+
+    if (!isValidPhone(phone)) {
+      return res.status(400).json({ message: PHONE_FORMAT_MESSAGE });
     }
 
     // 10 sign-up attempts per IP per hour
@@ -299,6 +339,9 @@ router.get('/me', async (req: Request, res: Response) => {
       });
     }
 
+    // The customer record the account is linked to (address and the phone Order Center has on file)
+    const linked = user.customerId ? await findLinkedCustomer(user.customerId) : null;
+
     return res.json({
       user: {
         id: user._id || user.id,
@@ -308,10 +351,144 @@ router.get('/me', async (req: Request, res: Response) => {
         role: user.role,
         isCustomer: user.isCustomer,
         customerId: user.customerId
-      }
+      },
+      customer: customerSummary(linked)
     });
   } catch (err) {
     return res.status(401).json({ message: 'Invalid or expired token' });
+  }
+});
+
+// PUT /api/auth/profile - The signed-in user changes their own name and/or phone number.
+// Only these two fields of the account are written. The account phone is used as ownership proof
+// for /link-customer and order claims, so phone changes are limited to 5 per account per day.
+router.put('/profile', async (req: Request, res: Response) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ message: 'Authorization token required' });
+    }
+    let decoded: any;
+    try {
+      decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
+    } catch (e) {
+      return res.status(401).json({ message: 'Invalid or expired token' });
+    }
+
+    // The built-in admin login comes from server settings, it has no stored profile
+    if (decoded.id === 'admin_1') {
+      return res.status(400).json({ message: 'The admin account is managed in the server settings.' });
+    }
+
+    const ip = getClientIp(req);
+    const ipRetry = profileSavesByIp.retryAfterMs(ip);
+    if (ipRetry > 0) {
+      return sendTooManyRequests(res, ipRetry, 'profile update');
+    }
+
+    const { name, phone } = req.body || {};
+    const update: { name?: string; phone?: string } = {};
+
+    if (name !== undefined) {
+      if (typeof name !== 'string' || !name.trim()) {
+        return res.status(400).json({ message: 'Please enter your full name.' });
+      }
+      if (name.trim().length > 100) {
+        return res.status(400).json({ message: 'Name is too long (100 characters at most).' });
+      }
+      update.name = name.trim().replace(/\s+/g, ' ');
+    }
+
+    if (phone !== undefined) {
+      if (!isValidPhone(phone)) {
+        return res.status(400).json({ message: PHONE_FORMAT_MESSAGE });
+      }
+      update.phone = String(phone).trim();
+    }
+
+    if (!update.name && !update.phone) {
+      return res.status(400).json({ message: 'Nothing to update.' });
+    }
+
+    // The account as stored on the server
+    const dbConnected = mongoose.connection.readyState === 1;
+    let account: any = null;
+    if (dbConnected && mongoose.Types.ObjectId.isValid(String(decoded.id))) {
+      account = await User.findById(decoded.id).lean();
+    }
+    const email = String(decoded.email || '').trim().toLowerCase();
+    const memAccount = email ? memoryStore.findUserByEmail(email) : null;
+    if (!account && !dbConnected) account = memAccount;
+    if (!account) {
+      return res.status(404).json({ message: 'Account not found. Please sign in again.' });
+    }
+
+    // Only a real change of the number counts toward the daily limit
+    const phoneChanged = update.phone !== undefined && phoneKey(update.phone) !== phoneKey(account.phone);
+    if (update.phone !== undefined && !phoneChanged) {
+      if (update.phone === (account.phone || '')) delete update.phone;
+    }
+    if (phoneChanged) {
+      const retry = phoneChangesByUser.retryAfterMs(String(decoded.id));
+      if (retry > 0) {
+        const hours = Math.ceil(retry / (60 * 60 * 1000));
+        res.set('Retry-After', String(Math.ceil(retry / 1000)));
+        return res.status(429).json({
+          message: `You have changed your phone number too many times today. Please try again in ${hours} hour${hours === 1 ? '' : 's'}, or contact Order Center.`
+        });
+      }
+    }
+    profileSavesByIp.hit(ip);
+
+    let saved: any = account;
+    if (Object.keys(update).length > 0) {
+      if (dbConnected && mongoose.Types.ObjectId.isValid(String(decoded.id))) {
+        saved = await User.findByIdAndUpdate(decoded.id, { $set: update }, { new: true }).select('-password').lean();
+        if (!saved) {
+          return res.status(404).json({ message: 'Account not found. Please sign in again.' });
+        }
+      }
+      // Keep the in-memory copy in step, as the other routes do
+      const memSaved = memAccount ? memoryStore.updateUser(memAccount.email, update) : null;
+      if (!dbConnected) saved = memSaved || saved;
+      if (phoneChanged) phoneChangesByUser.hit(String(decoded.id));
+    }
+
+    const finalUser = {
+      id: saved._id || saved.id || decoded.id,
+      name: saved.name,
+      email: saved.email,
+      phone: saved.phone || '',
+      role: saved.role || decoded.role || 'user',
+      isCustomer: !!saved.isCustomer,
+      customerId: saved.customerId || ''
+    };
+
+    // The token carries the name, so a fresh one is issued
+    const token = jwt.sign(
+      {
+        id: finalUser.id,
+        role: finalUser.role,
+        email: finalUser.email,
+        name: finalUser.name,
+        isCustomer: finalUser.isCustomer,
+        customerId: finalUser.customerId
+      },
+      JWT_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    const linked = finalUser.customerId ? await findLinkedCustomer(finalUser.customerId) : null;
+
+    return res.json({
+      message: 'Your details have been saved.',
+      token,
+      user: finalUser,
+      customer: customerSummary(linked)
+    });
+  } catch (err: any) {
+    console.error('Profile update error:', err);
+    return res.status(500).json({ message: 'Server error saving your details. Please try again.' });
   }
 });
 

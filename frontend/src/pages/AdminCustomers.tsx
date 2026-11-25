@@ -171,14 +171,18 @@ export const AdminCustomers: React.FC = () => {
     setIsSaving(true);
     try {
       const targetId = editCustomer._id || editCustomer.customerId;
-      await customerApi.updateCustomer(targetId, editForm);
-      setSaveSuccess('Customer details updated successfully!');
+      const result = await customerApi.updateCustomer(targetId, editForm);
+      const otherPhone = result?.ordersWithOtherPhone || 0;
+      // Orders keep their own phone; tell the admin which ones still show another number
+      setSaveSuccess(otherPhone > 0
+        ? `Customer details updated. ${otherPhone} order${otherPhone === 1 ? '' : 's'} of this customer still ${otherPhone === 1 ? 'has' : 'have'} a different phone. Orders keep their own phone: open Edit Order and press "Use this number" to change it.`
+        : 'Customer details updated successfully!');
       await loadCustomers();
       setTimeout(() => {
         setEditCustomer(null);
         setSaveSuccess('');
         setEditError('');
-      }, 1000);
+      }, otherPhone > 0 ? 6000 : 1000);
     } catch (err: any) {
       console.error('Failed to update customer:', err);
       setEditError(err.message || 'Failed to update customer.');
