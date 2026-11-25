@@ -106,6 +106,8 @@ export interface Customer {
   notes?: string;
   totalOrders?: number;
   totalSpent?: number;
+  archived?: boolean;
+  archivedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }

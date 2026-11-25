@@ -11,6 +11,7 @@ import { RESERVED_ADMIN_EMAILS } from '../middleware/auth';
 import mongoose from 'mongoose';
 // Last 10 digits (0770..., +964 770..., Arabic-Indic digits all compare equal), shared with the order routes
 import { phoneKey } from '../utils/orderAccess';
+import { createLinkRequest, linkApprovalEnabled } from './linkRequests';
 
 const router = Router();
 // Read at use time (index.ts refuses to start in production without a real JWT_SECRET)
@@ -539,6 +540,15 @@ router.post('/link-customer', async (req: Request, res: Response) => {
         message: 'This Customer ID could not be connected to your account. Please check the ID, and make sure your account uses the same phone number or email address that Order Center has on file for you.'
       });
     };
+
+    // Switch featureFlags.customerLinkApproval (default ON): the link becomes a request that an
+    // admin approves on the Link requests page. Admin accounts still link directly.
+    if (decoded.role !== 'admin' && await linkApprovalEnabled()) {
+      if (cleanCustomerId.length > 64 || !/^[A-Z0-9-]+$/.test(cleanCustomerId)) {
+        return res.status(400).json({ code: 'LINK_ID_INVALID', message: 'Please check the Customer ID. It has letters, digits and a dash, e.g. MHMM-7K3QX9.' });
+      }
+      return await createLinkRequest(req, res, decoded, cleanCustomerId);
+    }
 
     if (cleanCustomerId.length > 64 || !/^[A-Z0-9-]+$/.test(cleanCustomerId)) {
       return notLinked();

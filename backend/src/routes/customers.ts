@@ -4,6 +4,9 @@ import Customer from '../models/Customer';
 import Order from '../models/Order';
 import { adminOnly, AuthRequest } from '../middleware/auth';
 import { memoryStore } from '../memoryStore';
+import User from '../models/User';
+import RetiredCustomerId from '../models/RetiredCustomerId';
+import { newCustomerIdCandidate, isDuplicateKeyError } from '../utils/customerId';
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
@@ -16,10 +19,25 @@ const customerIdFilter = (id: string) => {
   return { $or: clauses };
 };
 
-// Helper to generate unique Customer ID with distinct 4-letter prefix and 4 digits
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const exactCi = (value: string) => new RegExp(`^${escapeRegex(value)}$`, 'i');
+
+// A Customer ID that is free: not used by any customer (database and memory) and never used
+// by a deleted customer. The unique index on customerId still guards against a race (see POST).
 async function generateUniqueCustomerId(name?: string): Promise<string> {
-  return memoryStore.generateCustomerId(name);
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const candidate = newCustomerIdCandidate(name);
+    if (memoryStore.findCustomerById(candidate)) continue;
+    if (isDbConnected()) {
+      if (await Customer.exists({ customerId: exactCi(candidate) })) continue;
+      if (await RetiredCustomerId.exists({ customerId: candidate })) continue;
+    }
+    return candidate;
+  }
+  throw new Error('Could not find a free Customer ID');
 }
+
+const normCustId = (v?: string) => String(v || '').trim().toUpperCase();
 
 // 1. GET /api/customers - List all customers with aggregate order stats
 router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
@@ -43,14 +61,21 @@ router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
       ? await Order.find().lean()
       : memoryStore.getAllOrders();
 
-    // Calculate total orders and total spent for each customer
+    // Orders count only when they are attached to the customer's ID (no guessing by name or phone).
+    // Canceled orders are counted as orders but not in the total spent.
+    const byCustomerId = new Map<string, any[]>();
+    for (const o of ordersList) {
+      const key = normCustId(o.customerId);
+      if (!key) continue;
+      if (!byCustomerId.has(key)) byCustomerId.set(key, []);
+      byCustomerId.get(key)!.push(o);
+    }
     const result = customersList.map(cust => {
-      const custOrders = ordersList.filter(o => 
-        (o.phone && cust.phone && o.phone.trim() === cust.phone.trim()) ||
-        (o.customerName && cust.name && o.customerName.trim().toLowerCase() === cust.name.trim().toLowerCase())
-      );
+      const custOrders = byCustomerId.get(normCustId(cust.customerId)) || [];
       const totalOrders = custOrders.length;
-      const totalSpent = custOrders.reduce((sum, o) => sum + (o.totalPrice || 0), 0);
+      const totalSpent = custOrders
+        .filter(o => o.status !== 'Canceled')
+        .reduce((sum, o) => sum + (Number(o.totalPrice) || 0), 0);
 
       return {
         ...cust,
@@ -93,43 +118,40 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'Primary and secondary phone numbers cannot be the same' });
     }
 
-    const customerId = await generateUniqueCustomerId(name);
-
-    let createdCustomer: any;
-    try {
-      const newCust = new Customer({
-        customerId,
-        name,
-        phone,
-        secondaryPhone: secondaryPhone || '',
-        email: email || '',
-        address,
-        notes: notes || '',
-      });
-      createdCustomer = await newCust.save();
-    } catch (e) {
-      // Fallback to memoryStore
-      createdCustomer = memoryStore.addCustomer({
-        customerId,
-        name,
-        phone,
-        secondaryPhone: secondaryPhone || '',
-        email: email || '',
-        address,
-        notes: notes || '',
-      });
-    }
-
-    // Always keep memory store updated without duplicating
-    memoryStore.addCustomer({
-      customerId,
+    const fields = {
       name,
       phone,
       secondaryPhone: secondaryPhone || '',
       email: email || '',
       address,
       notes: notes || '',
-    });
+    };
+
+    let customerId = '';
+    let createdCustomer: any = null;
+    if (isDbConnected()) {
+      // Retry with a new ID when another save took the same one at the same moment (E11000).
+      // Any other database error is reported as an error: never "saved" into the memory store only.
+      for (let attempt = 0; attempt < 5 && !createdCustomer; attempt++) {
+        customerId = await generateUniqueCustomerId(name);
+        try {
+          createdCustomer = await new Customer({ customerId, ...fields }).save();
+        } catch (e: any) {
+          if (isDuplicateKeyError(e)) continue;
+          console.error('Customer save failed:', e);
+          return res.status(500).json({ message: 'The customer could not be saved. Please try again.' });
+        }
+      }
+      if (!createdCustomer) {
+        return res.status(500).json({ message: 'The customer could not be saved (no free Customer ID). Please try again.' });
+      }
+      // Keep the memory copy in step (used by other routes as a cache)
+      memoryStore.addCustomer({ customerId, ...fields });
+    } else {
+      // Local development without MongoDB only (production refuses API calls without the database)
+      customerId = await generateUniqueCustomerId(name);
+      createdCustomer = memoryStore.addCustomer({ customerId, ...fields });
+    }
 
     res.status(201).json({
       message: 'Customer created successfully',
@@ -207,20 +229,96 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
   }
 });
 
-// 4. DELETE /api/customers/:id
+// 4. DELETE /api/customers/:id            -> delete (refused with 409 while orders are attached)
+//    DELETE /api/customers/:id?mode=archive -> archive instead: the customer, its orders and the
+//    accounts linked to it all stay; the customer is only marked as archived.
 router.delete('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    try {
-      await Customer.findOneAndDelete(customerIdFilter(id));
-    } catch (e) {
-      // ignore
-    }
-    memoryStore.deleteCustomer(id);
+    const mode = String(req.query.mode || req.body?.mode || 'delete').toLowerCase();
+    const adminName = req.user?.email || req.user?.id || 'admin';
 
-    res.json({ message: 'Customer deleted successfully' });
+    // Find the customer first: a missing customer is a real 404, not "deleted successfully"
+    let customer: any = null;
+    if (isDbConnected()) {
+      customer = await Customer.findOne(customerIdFilter(id)).lean();
+    } else {
+      customer = memoryStore.findCustomerById(id);
+    }
+    if (!customer) {
+      return res.status(404).json({ code: 'CUSTOMER_NOT_FOUND', message: 'Customer not found. It may already have been deleted.' });
+    }
+    const custId = normCustId(customer.customerId);
+
+    if (mode === 'archive') {
+      const archivedAt = new Date();
+      let updated: any = null;
+      if (isDbConnected()) {
+        updated = await Customer.findByIdAndUpdate(customer._id, { $set: { archived: true, archivedAt } }, { new: true }).lean();
+      }
+      const memUpdated = memoryStore.updateCustomer(customer.customerId, { archived: true, archivedAt: archivedAt.toISOString() } as any);
+      if (!isDbConnected()) updated = memUpdated;
+      if (!updated) return res.status(404).json({ code: 'CUSTOMER_NOT_FOUND', message: 'Customer not found.' });
+      return res.json({ message: `Customer ${customer.customerId} archived. Orders and linked accounts are kept.`, customer: updated });
+    }
+
+    if (mode === 'unarchive') {
+      let updated: any = null;
+      if (isDbConnected()) {
+        updated = await Customer.findByIdAndUpdate(customer._id, { $set: { archived: false }, $unset: { archivedAt: 1 } }, { new: true }).lean();
+      }
+      const memUpdated = memoryStore.updateCustomer(customer.customerId, { archived: false } as any);
+      if (!isDbConnected()) updated = memUpdated;
+      return res.json({ message: `Customer ${customer.customerId} is active again.`, customer: updated });
+    }
+
+    if (mode !== 'delete') {
+      return res.status(400).json({ message: 'Unknown mode. Use delete or archive.' });
+    }
+
+    // Orders attached to this Customer ID: refuse, the admin can archive instead
+    const orderCount = isDbConnected()
+      ? await Order.countDocuments({ customerId: exactCi(custId) })
+      : memoryStore.getAllOrders().filter(o => normCustId(o.customerId) === custId).length;
+    if (orderCount > 0) {
+      return res.status(409).json({
+        code: 'CUSTOMER_HAS_ORDERS',
+        orderCount,
+        message: `This customer has ${orderCount} order${orderCount === 1 ? '' : 's'} attached, so it cannot be deleted. Archive the customer instead, or move the orders to another customer first.`
+      });
+    }
+
+    let unlinkedAccounts = 0;
+    if (isDbConnected()) {
+      // Remember the ID so it is never given to a new customer
+      try {
+        await RetiredCustomerId.updateOne(
+          { customerId: custId },
+          { $setOnInsert: { customerId: custId, name: customer.name || '', deletedBy: adminName } },
+          { upsert: true }
+        );
+      } catch (e: any) {
+        if (!isDuplicateKeyError(e)) throw e;
+      }
+      const deleted = await Customer.deleteOne({ _id: customer._id });
+      if (!deleted.deletedCount) {
+        return res.status(404).json({ code: 'CUSTOMER_NOT_FOUND', message: 'Customer not found. It may already have been deleted.' });
+      }
+      // Accounts linked to the deleted ID lose access to it (role "customer" goes back to "user")
+      const linkedFilter = { customerId: exactCi(custId) };
+      const r1 = await User.updateMany({ ...linkedFilter, role: 'customer' }, { $set: { isCustomer: false, customerId: '', role: 'user' } });
+      const r2 = await User.updateMany(linkedFilter, { $set: { isCustomer: false, customerId: '' } });
+      unlinkedAccounts = (r1.modifiedCount || 0) + (r2.modifiedCount || 0);
+    }
+    memoryStore.deleteCustomer(customer.customerId);
+
+    res.json({
+      message: `Customer ${customer.customerId} deleted.` + (unlinkedAccounts ? ` ${unlinkedAccounts} account${unlinkedAccounts === 1 ? ' was' : 's were'} disconnected from this Customer ID.` : ''),
+      unlinkedAccounts
+    });
   } catch (err: any) {
-    console.error('Error deleting customer:', err); res.status(500).json({ message: 'Error deleting customer' });
+    console.error('Error deleting customer:', err);
+    res.status(500).json({ message: 'The customer could not be deleted because of a server error. Nothing was changed. Please try again.' });
   }
 });
 

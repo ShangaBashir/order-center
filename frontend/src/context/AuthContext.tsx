@@ -15,7 +15,7 @@ interface AuthContextType {
     isCustomer?: boolean;
     customerId?: string;
   }) => Promise<void>;
-  linkCustomerId: (customerId: string) => Promise<{ user: AdminUser; customer: any }>;
+  linkCustomerId: (customerId: string) => Promise<{ user?: AdminUser; customer?: any; token?: string; code?: string; message?: string; request?: any }>;
   unlinkCustomerId: () => Promise<void>;
   updateCurrentUser: (user: AdminUser, token?: string) => void;
   logout: () => void;
@@ -117,7 +117,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const linkCustomerId = async (custId: string) => {
-    const res = await orderApi.linkCustomerId(custId);
+    const res: any = await orderApi.linkCustomerId(custId);
+    // Approval switch ON: a request was sent, the account is not connected yet
+    if (!res.token || !res.user) return res;
     setToken(res.token);
     setUser(res.user);
     if (res.user.role === 'admin') {

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, Settings, LogOut, ShieldCheck, X, Globe
+  LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, Settings, LogOut, ShieldCheck, X, Globe, Link2
 } from 'lucide-react';
+import { linkRequestApi } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useNavigationGuard } from '../context/NavigationGuardContext';
 
@@ -16,6 +17,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
   const navigate = useNavigate();
   const { canNavigate } = useNavigationGuard();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  // Link requests (switch customerLinkApproval): menu entry and badge with the pending count.
+  // The entry is hidden while the switch is OFF and nothing is waiting.
+  const [linkReq, setLinkReq] = useState<{ enabled: boolean; pending: number }>({ enabled: false, pending: 0 });
+  useEffect(() => {
+    let alive = true;
+    const load = () => linkRequestApi.count().then(r => { if (alive) setLinkReq(r); }).catch(() => {});
+    load();
+    const interval = setInterval(load, 30000);
+    const onChange = () => load();
+    window.addEventListener('link-requests-changed', onChange);
+    return () => { alive = false; clearInterval(interval); window.removeEventListener('link-requests-changed', onChange); };
+  }, []);
 
   const handleNavClick = (e: React.MouseEvent, targetPath: string) => {
     if (!canNavigate(targetPath)) {
@@ -44,8 +57,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
     { path: '/admin/add-order', label: 'Add Order', icon: PlusCircle },
     { path: '/admin/tracking', label: 'Tracking', icon: Search },
     { path: '/admin/customers', label: 'Customers', icon: Users },
+    ...(linkReq.enabled || linkReq.pending > 0
+      ? [{ path: '/admin/link-requests', label: 'Link Requests', icon: Link2, badge: linkReq.pending }]
+      : []),
     { path: '/admin/settings', label: 'Settings', icon: Settings },
-  ];
+  ] as { path: string; label: string; icon: any; exact?: boolean; badge?: number }[];
 
   const sidebarContent = (
     <div className="h-full flex flex-col bg-gradient-to-b from-[#1E1E24] via-[#18181B] to-[#111113] text-white select-none border-r border-white/10 shadow-2xl">
@@ -96,6 +112,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
                     isActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
                   }`} />
                   <span>{item.label}</span>
+                  {!!item.badge && (
+                    <span id="link-requests-badge" className="ms-auto min-w-[20px] h-5 px-1.5 rounded-full bg-[#D4AF37] text-[#1E1E24] text-[11px] font-extrabold flex items-center justify-center">
+                      {item.badge}
+                    </span>
+                  )}
                 </>
               )}
             </NavLink>

@@ -12,6 +12,7 @@ function normalizeOrderStatus(st: string): string {
 }
 import fs from 'fs';
 import path from 'path';
+import { newCustomerIdCandidate } from './utils/customerId';
 
 export interface OrderData {
   _id: string;
@@ -546,27 +547,14 @@ class MemoryStore {
     );
   }
 
+  // Same format as the database IDs (utils/customerId.ts); only checks the in-memory list.
+  // The customers route also checks MongoDB before using an ID.
   public generateCustomerId(name?: string): string {
-    let prefix = '';
-    if (name && name.trim()) {
-      const clean = name.trim().toUpperCase().replace(/[^A-Z]/g, '');
-      const consonants = clean.replace(/[AEIOU]/g, '');
-      const source = consonants.length >= 4 ? consonants : clean;
-      prefix = source.slice(0, 4);
-    }
-
-    const alpha = 'BCDFGHJKLMNPQRSTVWXYZ';
-    while (prefix.length < 4) {
-      prefix += alpha.charAt(Math.floor(Math.random() * alpha.length));
-    }
-
-    const existingIds = this.customers.map(c => c.customerId);
+    const existingIds = new Set(this.customers.map(c => c.customerId.toUpperCase()));
     let fullId = '';
     do {
-      const num = Math.floor(1000 + Math.random() * 9000);
-      fullId = `${prefix}-${num}`;
-    } while (existingIds.includes(fullId));
-
+      fullId = newCustomerIdCandidate(name);
+    } while (existingIds.has(fullId));
     return fullId;
   }
 

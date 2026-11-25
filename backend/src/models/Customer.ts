@@ -9,6 +9,8 @@ export interface ICustomer {
   email?: string;
   address: string;
   notes?: string;
+  archived?: boolean;
+  archivedAt?: Date;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -21,6 +23,9 @@ const customerSchema = new mongoose.Schema({
   email: { type: String, default: '' },
   address: { type: String, required: true },
   notes: { type: String, default: '' },
+  // Archived customers keep their orders and linked accounts; they are only marked as no longer active
+  archived: { type: Boolean, default: false },
+  archivedAt: { type: Date },
 }, { timestamps: true });
 
 export default mongoose.model<ICustomer & mongoose.Document>('Customer', customerSchema);

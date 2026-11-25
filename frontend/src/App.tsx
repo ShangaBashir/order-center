@@ -20,6 +20,7 @@ import { AdminOrders } from './pages/AdminOrders';
 import { AdminAddOrder } from './pages/AdminAddOrder';
 import { AdminTracking } from './pages/AdminTracking';
 import { AdminCustomers } from './pages/AdminCustomers';
+import { AdminLinkRequests } from './pages/AdminLinkRequests';
 import { AddCustomerPage } from './pages/AddCustomerPage';
 import { AdminSettings } from './pages/AdminSettings';
 import { AdminWebsiteContent } from './pages/AdminWebsiteContent';
@@ -55,6 +56,7 @@ function MainLayout() {
           <Route path="/admin/add-order" element={<AdminAddOrder />} />
           <Route path="/admin/tracking" element={<AdminTracking />} />
           <Route path="/admin/customers" element={<AdminCustomers />} />
+          <Route path="/admin/link-requests" element={<AdminLinkRequests />} />
           <Route path="/admin/add-customer" element={<AddCustomerPage />} />
           <Route path="/admin/website" element={<AdminWebsiteContent />} />
           <Route path="/admin/website-content" element={<AdminWebsiteContent />} />

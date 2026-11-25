@@ -29,6 +29,12 @@ export const AdminCustomers: React.FC = () => {
   const [deleteConfirmCust, setDeleteConfirmCust] = useState<Customer | null>(null);
   const [secondConfirmCust, setSecondConfirmCust] = useState<Customer | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  // Errors and results are shown on the page (they were only written to the console before)
+  const [pageError, setPageError] = useState('');
+  const [pageNotice, setPageNotice] = useState('');
+  // Delete refused because orders are attached: offer "archive" instead
+  const [archiveOffer, setArchiveOffer] = useState<{ cust: Customer; message: string } | null>(null);
+  const [isArchiving, setIsArchiving] = useState(false);
 
   const [viewCustomer, setViewCustomer] = useState<Customer | null>(null);
 
@@ -54,8 +60,9 @@ export const AdminCustomers: React.FC = () => {
       ]);
       setCustomers(custData);
       setOrders(ordData);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error fetching customers:', err);
+      setPageError(err?.message || 'Could not load customers. Please refresh the page.');
     } finally {
       setLoading(false);
     }
@@ -103,15 +110,39 @@ export const AdminCustomers: React.FC = () => {
 
   const handleDeleteCustomer = async (cust: Customer) => {
     setIsDeleting(true);
+    setPageError('');
+    setPageNotice('');
     try {
-      if (cust._id) await customerApi.deleteCustomer(cust._id);
-      if (cust.customerId) await customerApi.deleteCustomer(cust.customerId);
+      const res = await customerApi.deleteCustomer(cust.customerId || cust._id || '');
+      setPageNotice(res.message);
+      if (viewCustomer && (viewCustomer.customerId === cust.customerId)) setViewCustomer(null);
       await loadCustomers();
-    } catch (err) {
-      console.error('Error deleting customer:', err);
+    } catch (err: any) {
+      if (err?.code === 'CUSTOMER_HAS_ORDERS') {
+        setArchiveOffer({ cust, message: err.message });
+      } else {
+        console.error('Error deleting customer:', err);
+        setPageError(err?.message || 'The customer could not be deleted.');
+      }
     } finally {
       setIsDeleting(false);
       setSecondConfirmCust(null);
+    }
+  };
+
+  const handleArchiveCustomer = async (cust: Customer, mode: 'archive' | 'unarchive') => {
+    setIsArchiving(true);
+    setPageError('');
+    setPageNotice('');
+    try {
+      const res = await customerApi.deleteCustomer(cust.customerId || cust._id || '', mode);
+      setPageNotice(res.message);
+      await loadCustomers();
+    } catch (err: any) {
+      setPageError(err?.message || 'The customer could not be archived.');
+    } finally {
+      setIsArchiving(false);
+      setArchiveOffer(null);
     }
   };
 
@@ -191,25 +222,12 @@ export const AdminCustomers: React.FC = () => {
     }
   };
 
+  // Orders of a customer: only orders attached to its Customer ID (no guessing by name or phone,
+  // which mixed up customers with similar names)
   const getCustomerOrders = (cust: Customer | null): AdminOrder[] => {
-    if (!cust) return [];
-    const clean = (s?: string) => (s || '').replace(/\D/g, '');
-    const custPhone = clean(cust.phone);
-    const custSecPhone = clean(cust.secondaryPhone);
-    const custName = (cust.name || '').trim().toLowerCase();
-    const custEmail = (cust.email || '').trim().toLowerCase();
-
-    return orders.filter(o => {
-      const oName = (o.customerName || '').trim().toLowerCase();
-      const oPhone = clean(o.phone);
-      const oEmail = (o.email || '').trim().toLowerCase();
-
-      if (custName && oName && (oName === custName || oName.includes(custName) || custName.includes(oName))) return true;
-      if (custPhone && oPhone && (custPhone === oPhone || custPhone.endsWith(oPhone) || oPhone.endsWith(custPhone))) return true;
-      if (custSecPhone && oPhone && (custSecPhone === oPhone || custSecPhone.endsWith(oPhone) || oPhone.endsWith(custSecPhone))) return true;
-      if (custEmail && oEmail && custEmail === oEmail) return true;
-      return false;
-    });
+    if (!cust || !cust.customerId) return [];
+    const id = cust.customerId.trim().toUpperCase();
+    return orders.filter(o => (o.customerId || '').trim().toUpperCase() === id);
   };
 
   const filteredCustomers = customers.filter(c => {
@@ -257,6 +275,21 @@ export const AdminCustomers: React.FC = () => {
           </div>
         </div>
 
+        {pageError && (
+          <div id="customers-error" className="p-3 rounded-xl border border-red-200 bg-red-50 text-sm text-red-700 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <span className="flex-1">{pageError}</span>
+            <button onClick={() => setPageError('')} className="text-red-500 hover:text-red-700"><X className="w-4 h-4" /></button>
+          </div>
+        )}
+        {pageNotice && (
+          <div id="customers-notice" className="p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-sm text-emerald-800 flex items-start gap-2">
+            <CheckCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <span className="flex-1">{pageNotice}</span>
+            <button onClick={() => setPageNotice('')} className="text-emerald-600 hover:text-emerald-800"><X className="w-4 h-4" /></button>
+          </div>
+        )}
+
         {/* Filter / Search Bar without white box wrapper */}
         <div className="flex items-center justify-end">
           <div className="relative w-full sm:w-80">
@@ -303,7 +336,7 @@ export const AdminCustomers: React.FC = () => {
                   paginatedCustomers.map(cust => (
                     <tr key={cust._id || cust.customerId} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-4 px-5">
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-[#711612] border border-[#D4AF37]/40 text-xs font-mono font-bold">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-[#711612] border border-[#D4AF37]/40 text-xs font-mono font-bold whitespace-nowrap">
                           <Hash className="w-3.5 h-3.5 text-[#D4AF37]" />
                           <span>{cust.customerId}</span>
                         </div>
@@ -315,6 +348,19 @@ export const AdminCustomers: React.FC = () => {
                           </div>
                           <div>
                             <span className="font-bold text-slate-900 text-sm sm:text-base block leading-tight">{cust.name}</span>
+                            {cust.archived && (
+                              <span className="customer-archived-badge inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold uppercase tracking-wider">
+                                Archived
+                                <button
+                                  type="button"
+                                  disabled={isArchiving}
+                                  onClick={() => handleArchiveCustomer(cust, 'unarchive')}
+                                  className="ml-1 underline normal-case font-semibold text-[#711612]"
+                                >
+                                  Restore
+                                </button>
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -338,7 +384,7 @@ export const AdminCustomers: React.FC = () => {
                           return (
                             <button
                               type="button"
-                              onClick={() => navigate(`/admin/orders?search=${encodeURIComponent(cust.name || cust.customerId)}`)}
+                              onClick={() => navigate(`/admin/orders?search=${encodeURIComponent(cust.customerId || cust.name)}`)}
                               className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-[#711612]/10 hover:border-[#711612]/30 text-slate-900 hover:text-[#711612] text-xs font-mono font-bold border border-slate-200 transition inline-flex items-center gap-1.5 group cursor-pointer"
                               title="Click to view all orders for this customer"
                             >
@@ -865,13 +911,26 @@ export const AdminCustomers: React.FC = () => {
       <ConfirmModal
         isOpen={!!secondConfirmCust}
         title="⚠️ Final Confirmation Required"
-        message={secondConfirmCust ? `Are you REALLY sure you want to delete customer ${secondConfirmCust.name} (${secondConfirmCust.customerId})? This profile and all associated record links will be permanently deleted. This action CANNOT be undone.` : ''}
+        message={secondConfirmCust ? `Are you REALLY sure you want to delete customer ${secondConfirmCust.name} (${secondConfirmCust.customerId})? This profile will be permanently deleted and accounts connected to this Customer ID will be disconnected. Customers with orders cannot be deleted (you can archive them instead). This action CANNOT be undone.` : ''}
         confirmText="Yes, Permanently Delete"
         cancelText="Cancel"
         type="danger"
         isLoading={isDeleting}
         onConfirm={() => secondConfirmCust && handleDeleteCustomer(secondConfirmCust)}
         onCancel={() => setSecondConfirmCust(null)}
+      />
+
+      {/* Delete refused (orders attached): archive instead */}
+      <ConfirmModal
+        isOpen={!!archiveOffer}
+        title="Customer Has Orders"
+        message={archiveOffer ? `${archiveOffer.message} Archiving keeps ${archiveOffer.cust.name} (${archiveOffer.cust.customerId}), the orders and the connected accounts, and marks the customer as archived.` : ''}
+        confirmText="Archive Customer"
+        cancelText="Keep as is"
+        type="warning"
+        isLoading={isArchiving}
+        onConfirm={() => archiveOffer && handleArchiveCustomer(archiveOffer.cust, 'archive')}
+        onCancel={() => setArchiveOffer(null)}
       />
     </AdminLayout>
   );
