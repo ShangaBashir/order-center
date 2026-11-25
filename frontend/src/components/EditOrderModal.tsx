@@ -443,7 +443,7 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
               {/* Product Photo with 2 options: By Link and By Upload */}
               <ProductPhotoInput
                 value={formData.productImage}
-                onChange={(productImage) => setFormData({ ...formData, productImage })}
+                onChange={(productImage) => setFormData(prev => ({ ...prev, productImage }))}
               />
 
               <div>

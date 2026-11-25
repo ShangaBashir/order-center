@@ -14,7 +14,9 @@ export interface LinkedCustomer {
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 3000,
+  // Was 3 s: on a slow mobile connection the request was cut off while the server still saved
+  // the order, so the admin saw "Failed" and saving again made a duplicate.
+  timeout: 60000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -58,11 +60,21 @@ api.interceptors.response.use(
 // The demo data below is only used in local development when the API is not running.
 // On the live site, API errors are shown as errors instead of being replaced by demo data.
 const useDemoFallback = (err: any) => import.meta.env.DEV && !err?.response;
-// The server's message, plus its `code` (e.g. ORDER_NOT_LINKED) so pages can show it in the visitor's language
+// Turns a failed request into a message the user can act on, instead of a generic "Failed".
+// Keeps the server's `code` (e.g. ORDER_NOT_LINKED) and HTTP status so pages can show it in the visitor's language.
 const apiError = (err: any, fallback: string) => {
-  const e: Error & { code?: string; status?: number } = new Error(err?.response?.data?.message || fallback);
+  const status = err?.response?.status;
+  const serverMessage = err?.response?.data?.message;
+  let message: string;
+  if (serverMessage) message = serverMessage;
+  else if (status === 413) message = `${fallback} The data is too large (usually the product photo). Please use a smaller photo or a photo link.`;
+  else if (err?.code === 'ECONNABORTED' || err?.code === 'ETIMEDOUT') {
+    message = `${fallback} The server took too long to answer. Check the Orders list before trying again, the order may already be saved.`;
+  } else if (!err?.response) message = `${fallback} No connection to the server. Check the internet connection and try again.`;
+  else message = `${fallback} (server error ${status})`;
+  const e: Error & { code?: string; status?: number } = new Error(message);
   if (err?.response?.data?.code) e.code = err.response.data.code;
-  if (err?.response?.status) e.status = err.response.status;
+  if (status) e.status = status;
   return e;
 };
 

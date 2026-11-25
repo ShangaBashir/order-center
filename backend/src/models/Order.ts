@@ -10,6 +10,7 @@ export interface IOrder {
   _id?: string;
   orderId: string;
   customerId?: string;
+  clientRequestId?: string;
   customerName: string;
   phone: string;
   email?: string;
@@ -44,6 +45,8 @@ const statusHistorySchema = new mongoose.Schema({
 const orderSchema = new mongoose.Schema({
   orderId: { type: String, required: true, unique: true, index: true },
   customerId: { type: String, default: '', index: true },
+  // Set by the admin form so a repeated submission returns the first order instead of a duplicate
+  clientRequestId: { type: String, index: { sparse: true } },
   customerName: { type: String, required: true },
   phone: { type: String, required: true },
   email: { type: String, default: '' },

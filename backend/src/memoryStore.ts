@@ -17,6 +17,7 @@ export interface OrderData {
   _id: string;
   orderId: string;
   customerId?: string;
+  clientRequestId?: string;
   customerName: string;
   phone: string;
   email: string;
@@ -436,6 +437,7 @@ class MemoryStore {
         }
       ],
       notes: data.notes || '',
+      ...(data.clientRequestId ? { clientRequestId: data.clientRequestId } : {}),
       createdAt: data.createdAt || now,
       updatedAt: data.updatedAt || now,
     };
