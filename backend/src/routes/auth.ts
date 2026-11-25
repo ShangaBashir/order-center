@@ -13,7 +13,8 @@ import mongoose from 'mongoose';
 import { phoneKey } from '../utils/orderAccess';
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey';
+// Read at use time (index.ts refuses to start in production without a real JWT_SECRET)
+const jwtSecret = () => process.env.JWT_SECRET || 'supersecretjwtkey';
 
 // Admin login comes from ADMIN_EMAIL / ADMIN_PASSWORD. The old demo login (admin123) only
 // works in local development when no ADMIN_PASSWORD is set.
@@ -44,6 +45,8 @@ const resetRequestsByEmail = new RateLimiter(5, 15 * 60 * 1000);
 const resetRequestsByIp = new RateLimiter(10, 15 * 60 * 1000);
 const resetFailuresByEmail = new RateLimiter(5, 15 * 60 * 1000);
 const resetFailuresByIp = new RateLimiter(20, 15 * 60 * 1000);
+// Daily cap: at most 20 wrong codes per email per 24 hours (a new code never resets these counters)
+const resetFailuresByEmailDaily = new RateLimiter(20, 24 * 60 * 60 * 1000);
 
 // Profile changes by the customer: 5 phone changes per account per day (the phone is used as
 // ownership proof for /link-customer and order claims), 30 profile saves per IP per hour.
@@ -111,7 +114,7 @@ router.post('/login', async (req: Request, res: Response) => {
       loginFailuresByEmail.clear(cleanEmail, ip);
       const token = jwt.sign(
         { id: 'admin_1', role: 'admin', email: ADMIN_EMAIL, name: 'OrderCenter Admin' },
-        JWT_SECRET,
+        jwtSecret(),
         { expiresIn: '7d' }
       );
       return res.json({
@@ -133,7 +136,7 @@ router.post('/login', async (req: Request, res: Response) => {
 
     if (!user) {
       recordLoginFailure(ip, cleanEmail);
-      return res.status(400).json({ message: 'Invalid credentials. User not found.' });
+      return res.status(400).json({ message: 'Invalid email or password.' });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
@@ -155,7 +158,7 @@ router.post('/login', async (req: Request, res: Response) => {
         isCustomer: !!user.isCustomer,
         customerId: user.customerId || ''
       },
-      JWT_SECRET,
+      jwtSecret(),
       { expiresIn: '7d' }
     );
 
@@ -188,6 +191,10 @@ router.post('/register', async (req: Request, res: Response) => {
 
     if (password.length < 6) {
       return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    }
+
+    if (typeof name !== 'string' || name.trim().length > 80 || /[<>]/.test(name)) {
+      return res.status(400).json({ message: 'Full name must be at most 80 characters and cannot contain < or >.' });
     }
 
     if (!isValidPhone(phone)) {
@@ -283,7 +290,7 @@ router.post('/register', async (req: Request, res: Response) => {
         isCustomer: !!isCustomer,
         customerId: cleanCustomerId
       },
-      JWT_SECRET,
+      jwtSecret(),
       { expiresIn: '7d' }
     );
 
@@ -302,7 +309,7 @@ router.post('/register', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Registration error:', err);
-    return res.status(500).json({ message: 'Server error creating account', error: err.message });
+    return res.status(500).json({ message: 'Server error creating account' });
   }
 });
 
@@ -315,7 +322,7 @@ router.get('/me', async (req: Request, res: Response) => {
     }
 
     const token = authHeader.split(' ')[1];
-    const decoded: any = jwt.verify(token, JWT_SECRET);
+    const decoded: any = jwt.verify(token, jwtSecret());
 
     let user: any = null;
     try {
@@ -370,7 +377,7 @@ router.put('/profile', async (req: Request, res: Response) => {
     }
     let decoded: any;
     try {
-      decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
+      decoded = jwt.verify(authHeader.split(' ')[1], jwtSecret());
     } catch (e) {
       return res.status(401).json({ message: 'Invalid or expired token' });
     }
@@ -393,8 +400,9 @@ router.put('/profile', async (req: Request, res: Response) => {
       if (typeof name !== 'string' || !name.trim()) {
         return res.status(400).json({ message: 'Please enter your full name.' });
       }
-      if (name.trim().length > 100) {
-        return res.status(400).json({ message: 'Name is too long (100 characters at most).' });
+      // Same rule as sign-up: at most 80 characters, no < or > (the name goes into emails)
+      if (name.trim().length > 80 || /[<>]/.test(name)) {
+        return res.status(400).json({ message: 'Full name must be at most 80 characters and cannot contain < or >.' });
       }
       update.name = name.trim().replace(/\s+/g, ' ');
     }
@@ -474,7 +482,7 @@ router.put('/profile', async (req: Request, res: Response) => {
         isCustomer: finalUser.isCustomer,
         customerId: finalUser.customerId
       },
-      JWT_SECRET,
+      jwtSecret(),
       { expiresIn: '7d' }
     );
 
@@ -503,7 +511,7 @@ router.post('/link-customer', async (req: Request, res: Response) => {
     const token = authHeader.split(' ')[1];
     let decoded: any;
     try {
-      decoded = jwt.verify(token, JWT_SECRET);
+      decoded = jwt.verify(token, jwtSecret());
     } catch (e) {
       return res.status(401).json({ message: 'Invalid or expired token' });
     }
@@ -622,7 +630,7 @@ router.post('/link-customer', async (req: Request, res: Response) => {
         isCustomer: true,
         customerId: customer.customerId
       },
-      JWT_SECRET,
+      jwtSecret(),
       { expiresIn: '7d' }
     );
 
@@ -650,7 +658,7 @@ router.post('/link-customer', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Link customer error:', err);
-    return res.status(500).json({ message: 'Server error linking customer: ' + err.message });
+    return res.status(500).json({ message: 'Server error linking customer.' });
   }
 });
 
@@ -665,7 +673,7 @@ router.post('/unlink-customer', async (req: Request, res: Response) => {
     const token = authHeader.split(' ')[1];
     let decoded: any;
     try {
-      decoded = jwt.verify(token, JWT_SECRET);
+      decoded = jwt.verify(token, jwtSecret());
     } catch (e) {
       return res.status(401).json({ message: 'Invalid or expired token' });
     }
@@ -694,7 +702,7 @@ router.post('/unlink-customer', async (req: Request, res: Response) => {
         isCustomer: false,
         customerId: ''
       },
-      JWT_SECRET,
+      jwtSecret(),
       { expiresIn: '7d' }
     );
 
@@ -737,7 +745,7 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
     const genericResponse = () => res.json({
       message: 'If an account exists for this email address, a 6-digit verification code has been sent to it.',
       email: cleanEmail,
-      expiresInSeconds: 60
+      expiresInSeconds: 600
     });
 
     // Check if account exists
@@ -755,12 +763,11 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
       return genericResponse();
     }
 
-    // A new code also clears earlier wrong guesses for this email
-    resetFailuresByEmail.clear(cleanEmail);
+    // A new code never clears earlier wrong guesses, so requesting codes cannot reset the guess limits
 
-    // Generate 6-digit verification code (valid for 60 seconds) with a cryptographically secure RNG
+    // Generate 6-digit verification code (valid for 10 minutes) with a cryptographically secure RNG
     const verificationCode = crypto.randomInt(100000, 1000000).toString();
-    const expiresAt = new Date(Date.now() + 65 * 1000); // 65 seconds (60s timer + 5s network grace)
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000 + 5 * 1000); // 10 minutes + 5s network grace
 
     // Save code to MongoDB if connected
     try {
@@ -780,12 +787,23 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
     });
 
     // Send email from website email (Wazhamyassin98@gmail.com)
-    await sendPasswordResetEmail(cleanEmail, user.name || 'Customer', verificationCode);
+    const sent = await sendPasswordResetEmail(cleanEmail, user.name || 'Customer', verificationCode);
+    if (!sent.success) {
+      // The code could not be delivered: void it and say so instead of claiming it was sent
+      try {
+        await User.findOneAndUpdate({ email: cleanEmail }, { resetPasswordCode: '', resetPasswordExpires: null });
+      } catch (e) {}
+      memoryStore.updateUser(cleanEmail, { resetPasswordCode: '', resetPasswordExpires: undefined });
+      return res.status(503).json({
+        code: 'EMAIL_UNAVAILABLE',
+        message: 'Password reset by email is not available right now. Please contact Order Center on WhatsApp.'
+      });
+    }
 
     return genericResponse();
   } catch (err: any) {
     console.error('Forgot password error:', err);
-    return res.status(500).json({ message: 'Failed to process password reset request. ' + err.message });
+    return res.status(500).json({ message: 'Failed to process password reset request.' });
   }
 });
 
@@ -806,16 +824,21 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     const cleanCode = String(code).trim();
     const ip = getClientIp(req);
 
-    const retryAfterMs = Math.max(resetFailuresByEmail.retryAfterMs(cleanEmail), resetFailuresByIp.retryAfterMs(ip));
+    const retryAfterMs = Math.max(
+      resetFailuresByEmail.retryAfterMs(cleanEmail),
+      resetFailuresByEmailDaily.retryAfterMs(cleanEmail),
+      resetFailuresByIp.retryAfterMs(ip)
+    );
     if (retryAfterMs > 0) {
       return sendTooManyRequests(res, retryAfterMs, 'verification code');
     }
 
     const invalidCode = async () => {
       resetFailuresByEmail.hit(cleanEmail);
+      resetFailuresByEmailDaily.hit(cleanEmail);
       resetFailuresByIp.hit(ip);
-      // After 5 wrong codes the current code is voided; the user must request a new one
-      if (resetFailuresByEmail.retryAfterMs(cleanEmail) > 0) {
+      // After 5 wrong codes (or 20 in a day) the current code is voided; the user must request a new one
+      if (resetFailuresByEmail.retryAfterMs(cleanEmail) > 0 || resetFailuresByEmailDaily.retryAfterMs(cleanEmail) > 0) {
         try {
           await User.findOneAndUpdate({ email: cleanEmail }, { resetPasswordCode: '', resetPasswordExpires: null });
         } catch (e) {}
@@ -879,7 +902,7 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Reset password error:', err);
-    return res.status(500).json({ message: 'Failed to reset password: ' + err.message });
+    return res.status(500).json({ message: 'Failed to reset password.' });
   }
 });
 

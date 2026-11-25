@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Plus, Trash2, ChevronRight, Upload, Clock, Image as ImageIcon, ExternalLink, ArrowUp, ArrowDown, Globe, Sparkles, Link as LinkIcon } from 'lucide-react';
 import { HomePageContent, HomeFeatureItem, HomeStepItem, HomeStatItem, GlobalWebsiteItem } from '../../types';
 import { PageSaveBar, TrilingualInput, scrollToNewItem, IconSelector, ConfirmDeleteModal } from './CMSComponents';
+import { safeUrl } from '../../utils/safeUrl';
 
 export type HomeSubTab = 'hero' | 'howItWorks' | 'globalWebsites' | 'stats' | 'features' | 'cta';
 
@@ -782,7 +783,7 @@ export const HomeCMS: React.FC<{
                           </span>
                           {site.url && (
                             <a
-                              href={site.url}
+                              href={safeUrl(site.url)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-[11px] text-[#711612] hover:underline flex items-center gap-1 font-medium bg-red-50 px-2 py-0.5 rounded-md"
@@ -894,7 +895,7 @@ export const HomeCMS: React.FC<{
                               <span>Destination Website URL (Real Website)</span>
                               {site.url && (
                                 <a
-                                  href={site.url}
+                                  href={safeUrl(site.url)}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="text-[#711612] hover:underline flex items-center gap-0.5 normal-case font-normal text-[11px]"
@@ -1088,7 +1089,7 @@ export const HomeCMS: React.FC<{
                           </span>
 
                           <a
-                            href={site.url || '#'}
+                            href={safeUrl(site.url) || '#'}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="w-full max-w-[180px] group flex flex-col items-center justify-center gap-2.5 p-5 rounded-2xl border transition-all duration-300 hover:-translate-y-1 hover:shadow-lg cursor-pointer"

@@ -78,7 +78,7 @@ router.get('/', async (req: Request, res: Response) => {
     return res.json({ success: true, data: memoryStore.getWebsiteContent() });
   } catch (error: any) {
     console.error('Error fetching website content:', error);
-    return res.status(500).json({ success: false, message: 'Failed to fetch website content', error: error.message });
+    return res.status(500).json({ success: false, message: 'Failed to fetch website content' });
   }
 });
 
@@ -179,7 +179,7 @@ router.put('/', adminOnly, async (req: Request, res: Response) => {
     return res.json({ success: true, message: 'Website content updated successfully (local dev store)', data: updated });
   } catch (error: any) {
     console.error('Error updating website content:', error);
-    return res.status(500).json({ success: false, message: 'Failed to save website content: ' + error.message });
+    return res.status(500).json({ success: false, message: 'Failed to update website content' });
   }
 });
 
@@ -204,7 +204,7 @@ router.post('/reset', adminOnly, async (req: Request, res: Response) => {
     return res.json({ success: true, message: 'Content reset to factory defaults (local dev store)', data: defaults });
   } catch (error: any) {
     console.error('Error resetting website content:', error);
-    return res.status(500).json({ success: false, message: 'Failed to reset content: ' + error.message });
+    return res.status(500).json({ success: false, message: 'Failed to reset content' });
   }
 });
 
@@ -221,7 +221,7 @@ router.get('/history', adminOnly, async (req: Request, res: Response) => {
       .lean();
     return res.json({ success: true, data: items });
   } catch (error: any) {
-    return res.status(500).json({ success: false, message: 'Failed to load version history: ' + error.message });
+    return res.status(500).json({ success: false, message: 'Failed to load version history' });
   }
 });
 
@@ -241,7 +241,7 @@ router.post('/restore/:id', adminOnly, async (req: Request, res: Response) => {
     const saved = await replaceContent(version.data, 'restore', adminEmailOf(req));
     return res.json({ success: true, message: 'Version restored', data: saved });
   } catch (error: any) {
-    return res.status(500).json({ success: false, message: 'Failed to restore version: ' + error.message });
+    return res.status(500).json({ success: false, message: 'Failed to restore version' });
   }
 });
 

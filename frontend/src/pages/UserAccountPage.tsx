@@ -16,6 +16,7 @@ import { LogoutModal } from '../components/LogoutModal';
 import { useRealtimeOrders } from '../utils/realtime';
 import { useLanguage } from '../context/LanguageContext';
 import { accessErrorText } from '../utils/accessError';
+import { safeUrl } from '../utils/safeUrl';
 
 export const UserAccountPage: React.FC = () => {
   const { user, isAuthenticated, logout, linkCustomerId, loading, updateCurrentUser } = useAuth();
@@ -591,7 +592,7 @@ export const UserAccountPage: React.FC = () => {
                         id="profile-name"
                         type="text"
                         value={profileForm.name}
-                        maxLength={100}
+                        maxLength={80}
                         onChange={e => setProfileForm({ ...profileForm, name: e.target.value })}
                         className="w-full text-sm border border-slate-300 rounded-lg py-2 px-3 bg-white focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20"
                       />
@@ -1163,7 +1164,7 @@ export const UserAccountPage: React.FC = () => {
                 </p>
                 {selectedOrderDetails.productUrl && (
                   <a
-                    href={selectedOrderDetails.productUrl}
+                    href={safeUrl(selectedOrderDetails.productUrl)}
                     target="_blank"
                     rel="noreferrer"
                     className="text-xs text-[#711612] hover:underline inline-flex items-center gap-1 mt-1 font-medium"

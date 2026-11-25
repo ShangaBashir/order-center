@@ -5,6 +5,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { websiteContentApi } from '../api';
 import { WebsiteContent, MultilingualText } from '../types';
 import { renderIcon } from './website-cms/CMSComponents';
+import { safeUrl } from '../utils/safeUrl';
 
 // ── Fallback Static Data ─────────────────────────────────────────────────────────────
 const HOW_IT_WORKS = [
@@ -408,7 +409,7 @@ const HomePage: React.FC = () => {
                   {websites.map((partner: any) => (
                     <a
                       key={partner.id || partner.name}
-                      href={partner.url || '#'}
+                      href={safeUrl(partner.url) || '#'}
                       target="_blank"
                       rel="noopener noreferrer"
                       title={`Visit ${partner.name} (Opens in new window)`}

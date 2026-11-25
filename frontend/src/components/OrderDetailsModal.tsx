@@ -9,6 +9,7 @@ import { useSettings } from '../context/SettingsContext';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
 
 import { ConfirmModal } from './ConfirmModal';
+import { safeUrl } from '../utils/safeUrl';
 
 interface OrderDetailsModalProps {
   order: AdminOrder | null;
@@ -205,7 +206,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
               </div>
               {order.productUrl && (
                 <a
-                  href={order.productUrl}
+                  href={safeUrl(order.productUrl)}
                   target="_blank"
                   rel="noreferrer"
                   className="text-xs text-[#711612] hover:underline flex items-center gap-1 font-semibold"
@@ -231,7 +232,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
                   <h4 className="font-bold text-slate-900 text-base">{order.productName}</h4>
                   {order.productUrl && (
                     <a
-                      href={order.productUrl}
+                      href={safeUrl(order.productUrl)}
                       target="_blank"
                       rel="noreferrer"
                       className="text-xs text-[#711612] hover:underline font-semibold inline-flex items-center gap-1 mt-1"
