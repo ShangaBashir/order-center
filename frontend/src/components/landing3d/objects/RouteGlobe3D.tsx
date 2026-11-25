@@ -1,6 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { PortraitFrame } from '../portraitFit';
 import {
   BRAND,
   FitGroup,
@@ -352,14 +353,18 @@ function Globe() {
 }
 
 export default function RouteGlobe3D(props: ObjectProps) {
+  const subject = useRef<THREE.Group>(null);
   return (
     <ObjectCanvas {...props} camera={{ position: [0, 0, 8.7], fov: 35 }}>
       <ambientLight intensity={0.5} />
       <directionalLight position={[2, 3, 5]} intensity={2} />
       <FitGroup baseAspect={1.0}>
         <Atmosphere />
-        <Globe />
+        <group ref={subject}>
+          <Globe />
+        </group>
       </FitGroup>
+      <PortraitFrame subject={subject} />
     </ObjectCanvas>
   );
 }

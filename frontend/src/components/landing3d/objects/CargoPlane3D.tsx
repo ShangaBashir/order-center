@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import CargoPlaneGLB, { type EngineSpot } from './CargoPlaneGLB';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { isPortraitPhone } from '../portraitFit';
 import {
   BRAND,
   ObjectCanvas,
@@ -277,6 +278,7 @@ const PROCEDURAL_BOUNDS = new THREE.Box3(new THREE.Vector3(-2.2, -0.48, -2.5), n
 // (the 3D box is wider than the silhouette at the 3/4 rest angle: 0.72 of box width ~= 0.55 of the panel)
 const REST_WIDTH = 0.72;
 const MARGIN = 0.08;
+const PHONE_REST_WIDTH = 0.84;
 const VIEW_DIR = new THREE.Vector3(0, -0.2, -1).normalize();
 
 /**
@@ -334,7 +336,9 @@ class Framer {
       ey = Math.max(ey, Math.abs(this.v.dot(this.up)));
     }
     const limit = 1 - MARGIN * 2;
-    const dist = Math.max(ex / (REST_WIDTH * tanH), ey / (limit * tanV), ex / (limit * tanH));
+    // portrait phones: the 4:5 card is narrow, so the box may span more of it (silhouette ~70%)
+    const restWidth = isPortraitPhone(size) ? PHONE_REST_WIDTH : REST_WIDTH;
+    const dist = Math.max(ex / (restWidth * tanH), ey / (limit * tanV), ex / (limit * tanH));
 
     // 2. look target eases from the rest centre toward the flying plane
     this.transformCorners(b, scale, plane.position, plane.quaternion, this.center);
