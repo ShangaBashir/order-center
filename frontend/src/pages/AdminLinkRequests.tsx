@@ -141,7 +141,7 @@ export const AdminLinkRequests: React.FC = () => {
                 </div>
                 {tab === 'pending' && (
                   <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
-                    <Skeleton className="flex-1 h-9 rounded-xl" />
+                    <Skeleton className="w-full sm:flex-1 h-9 rounded-xl" />
                     <div className="flex gap-2">
                       <Skeleton className="h-9 w-24 rounded-xl" />
                       <Skeleton className="h-9 w-28 rounded-xl" />

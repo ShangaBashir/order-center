@@ -204,7 +204,7 @@ export const OffersPage: React.FC = () => {
           {/* Deals Grid - Modern Luxury Voucher Tickets */}
           {!off && (
             <SkeletonRegion name="offers-deals" className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-20">
-              {[0, 1, 2, 3].map(i => (
+              {[0, 1].map(i => (
                 <div key={i} aria-hidden="true" className="rounded-3xl border border-slate-200/90 bg-white shadow-xl overflow-hidden">
                   <div className="p-7 sm:p-8 space-y-4">
                     <div className="flex items-center justify-between gap-2">
