@@ -1,5 +1,7 @@
 import { Component, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useGLTF, useTexture } from '@react-three/drei';
+import { useFrame } from '@react-three/fiber';
+import { story } from './story';
 import * as THREE from 'three';
 import Truck, { LOGO_URL } from './Truck';
 import { makeLogoBadgeTexture } from './textures';
@@ -17,7 +19,7 @@ import { makeLogoBadgeTexture } from './textures';
  * (cab unit) only: the trailer and container are drawn here.
  */
 
-export const TRUCK_GLB_URL = `${import.meta.env.BASE_URL}models/truck.glb`;
+export const TRUCK_GLB_URL = `${import.meta.env.BASE_URL}models/truck-tractor.glb`;
 const MODEL_FLIP = false;
 const CAB_FRONT = 6.0;
 const TRACTOR_LEN = 6.7; // cab front to fifth wheel, metres
@@ -51,11 +53,11 @@ class ModelBoundary extends Component<{ fallback: ReactNode; children: ReactNode
   }
 }
 
-function GlbTractor() {
-  const gltf = useGLTF(TRUCK_GLB_URL);
+function GlbTractor({ speed, animate }: { speed: number; animate: boolean }) {
+  const gltf = useGLTF(TRUCK_GLB_URL, false, true);
   const logo = useTexture(LOGO_URL) as THREE.Texture;
   const badge = useMemo(() => makeLogoBadgeTexture(logo.image as HTMLImageElement), [logo]);
-  const { object, halfW, height } = useMemo(() => {
+  const { object, halfW, height, wheels, scale } = useMemo(() => {
     const root = gltf.scene.clone(true);
     root.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -78,8 +80,18 @@ function GlbTractor() {
     holder.scale.setScalar(k);
     // bottom on the road, centred on x, front at the cab front
     holder.position.set(-((b2.min.x + b2.max.x) / 2) * k, -b2.min.y * k, CAB_FRONT - b2.max.z * k);
-    return { object: holder, halfW: (s2.x * k) / 2, height: s2.y * k };
+    const wheels: THREE.Object3D[] = [];
+    root.traverse((o) => {
+      if (o.name.startsWith('wheel_')) wheels.push(o);
+    });
+    return { object: holder, halfW: (s2.x * k) / 2, height: s2.y * k, wheels, scale: k };
   }, [gltf]);
+  // README: spin wheel_* about local Z (axle), radius ~0.52 m model units; forward (+X) = negative Z rotation
+  useFrame((_, dt) => {
+    if (!animate) return;
+    const d = Math.min(dt, 0.05);
+    for (const w of wheels) w.rotation.z -= ((speed * story.speedK) / (0.52 * scale)) * d;
+  });
   return (
     <group>
       <primitive object={object} />
@@ -108,7 +120,7 @@ export default function TruckModel(props: Props) {
   return (
     <ModelBoundary fallback={procedural}>
       <Suspense fallback={procedural}>
-        <Truck {...props} tractor={<GlbTractor />} />
+        <Truck {...props} tractor={<GlbTractor speed={props.speed} animate={props.animate} />} />
       </Suspense>
     </ModelBoundary>
   );
