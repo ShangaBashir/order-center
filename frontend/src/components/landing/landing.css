@@ -243,7 +243,7 @@ html.lenis body {
   z-index: 5;
 }
 
-/* Eyebrow: gold line that draws in, then the label */
+/* Eyebrow: gold line that draws in, then the label (tighter on phones so it stays one line) */
 .ln-eyebrow {
   display: flex;
   align-items: center;
@@ -257,6 +257,16 @@ html.lenis body {
 .ln-root[dir='rtl'] .ln-eyebrow {
   letter-spacing: 0;
   font-size: 0.9rem;
+}
+@media (max-width: 480px) {
+  .ln-eyebrow {
+    letter-spacing: 0.18em;
+    font-size: 0.68rem;
+    gap: 0.6rem;
+  }
+  .ln-eyebrow .ln-eyebrow-line {
+    width: 28px;
+  }
 }
 .ln-eyebrow-line {
   display: inline-block;
@@ -405,6 +415,10 @@ html.lenis body {
   border: 1px solid rgba(212, 175, 55, 0.55);
   background: radial-gradient(circle at 30% 25%, rgba(154, 32, 26, 0.55), rgba(10, 17, 34, 0.95) 70%);
   box-shadow: 0 18px 40px -18px rgba(154, 32, 26, 0.8), inset 0 0 0 4px rgba(5, 7, 13, 0.6);
+}
+.ln-step-mark-lg {
+  width: 96px;
+  height: 96px;
 }
 .ln-step-mark-n {
   position: absolute;
@@ -720,5 +734,17 @@ html.lenis body {
   }
   .ln-root[dir='rtl'] .ln-world-veil {
     background: linear-gradient(270deg, rgba(246, 247, 249, 0.96) 0%, rgba(246, 247, 249, 0.92) 60%, rgba(246, 247, 249, 0) 100%);
+  }
+}
+
+/* Ship canvas on desktop covers the far 66%: fade its inner edge so no seam shows */
+@media (min-width: 1024px) {
+  .ln-ship-canvas {
+    -webkit-mask-image: linear-gradient(to left, #000 72%, transparent);
+    mask-image: linear-gradient(to left, #000 72%, transparent);
+  }
+  .ln-root[dir='rtl'] .ln-ship-canvas {
+    -webkit-mask-image: linear-gradient(to right, #000 72%, transparent);
+    mask-image: linear-gradient(to right, #000 72%, transparent);
   }
 }
