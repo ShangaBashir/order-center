@@ -61,10 +61,19 @@ export function LanguageSwitch({ className = '' }: { className?: string }) {
 export default function LandingTopBar() {
   const { t } = useLanguage();
   const [scrolled, setScrolled] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
+    let lastY = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      setScrolled(y > 24);
+      if (Math.abs(y - lastY) > 6) {
+        setHidden(y > lastY && y > 400);
+        lastY = y;
+      }
+    };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -83,7 +92,7 @@ export default function LandingTopBar() {
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 z-50 transition-[background-color,border-color,backdrop-filter] duration-500 ${
+      className={`fixed inset-x-0 top-0 z-50 transition-[background-color,border-color,backdrop-filter,transform] duration-500 ${hidden && !open ? '-translate-y-full' : ''} ${
         scrolled ? 'border-b border-white/10 bg-[#05070d]/80 backdrop-blur-xl' : 'border-b border-transparent bg-gradient-to-b from-[#04060c]/80 to-transparent'
       }`}
     >

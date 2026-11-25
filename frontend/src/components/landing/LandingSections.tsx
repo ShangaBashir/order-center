@@ -99,11 +99,13 @@ export function FlightJourney() {
                 {t(STAGES[stage])
                   .split(/\s+/)
                   .map((w, i) => (
-                    <span key={i} className="ln-word">
-                      <span className="ln-word-in" style={{ animationDelay: `${i * 80}ms` }}>
-                        {w}
+                    <React.Fragment key={i}>
+                      <span className="ln-word">
+                        <span className="ln-word-in" style={{ animationDelay: `${i * 80}ms` }}>
+                          {w}
+                        </span>
                       </span>{' '}
-                    </span>
+                    </React.Fragment>
                   ))}
               </h2>
               <p className="ln-rise mt-4 max-w-md text-base text-white/70 sm:text-lg" style={{ ['--ln-delay' as string]: '250ms' } as React.CSSProperties}>
@@ -219,7 +221,7 @@ export function StatsSection({ data }: { data: LandingContent }) {
   const { t } = useLanguage();
   if (data.stats.length === 0) return null;
   return (
-    <section data-parallax-root data-bg="#070b16" className="relative overflow-hidden py-24 sm:py-36">
+    <section data-parallax-root data-bg="#0a1122" className="relative overflow-hidden py-24 sm:py-36">
       {/* background layers at different speeds */}
       <div className="pointer-events-none absolute inset-0" aria-hidden>
         <div data-speed="-30" className="ln-grid-bg absolute inset-[-20%_0] opacity-50 [mask-image:radial-gradient(ellipse_at_center,black,transparent_70%)]" />
@@ -328,7 +330,7 @@ export function ServicesStory() {
   }
 
   return (
-    <section ref={section} id="services" className="relative scroll-mt-24" style={{ height: `${SERVICES.length * 95}svh` }}>
+    <section ref={section} id="services" data-bg="#120f1c" className="relative scroll-mt-24" style={{ height: `${SERVICES.length * 95}svh` }}>
       <div className="sticky top-0 flex h-[100svh] items-center overflow-hidden">
         <div className="mx-auto grid w-full max-w-[1400px] grid-cols-12 items-center gap-10 px-8 lg:px-12">
           <div className="col-span-5 pt-16">
@@ -340,15 +342,14 @@ export function ServicesStory() {
                 {SERVICES.map((s, i) => (
                   <li key={s.key}>
                     <h3
-                      className={`ln-display text-[clamp(2.2rem,4.4vw,4.6rem)] rtl:text-[clamp(1.7rem,3.1vw,3.1rem)] transition-all duration-700 ${
+                      className={`ln-display flex gap-4 text-[clamp(2.2rem,4.2vw,4.4rem)] rtl:text-[clamp(1.7rem,3vw,3rem)] transition-[color,opacity,transform] duration-700 ${
                         i === active ? 'text-white' : 'ln-outline-text ln-outline-dim'
                       }`}
-                      style={{ transform: i === active ? 'translateX(0)' : undefined }}
                     >
-                      <span className="me-4 align-top text-base text-[#d4af37]">
+                      <span className={`pt-[0.35em] text-base transition-colors ${i === active ? 'text-[#d4af37]' : 'text-white/30'}`}>
                         <bdi dir="ltr">{pad(i + 1)}</bdi>
                       </span>
-                      {t(s.key)}
+                      <span>{t(s.key)}</span>
                     </h3>
                   </li>
                 ))}
@@ -428,7 +429,7 @@ export function HowItWorks() {
 
   if (!horizontal) {
     return (
-      <section ref={section} id="how" data-bg="#070b16" className="relative scroll-mt-24 py-24">
+      <section ref={section} id="how" data-bg="#1d1520" className="relative scroll-mt-24 py-24">
         <div className="mx-auto max-w-[1400px] px-5 sm:px-8">
           <Eyebrow>{t('landing.how.label')}</Eyebrow>
           <RevealHeading lines={[t('landing.how.title')]} className="mt-5 text-[clamp(2.4rem,9vw,4rem)] rtl:text-[clamp(1.9rem,7vw,3rem)] text-white" />
@@ -451,7 +452,7 @@ export function HowItWorks() {
   }
 
   return (
-    <section ref={section} id="how" data-bg="#070b16" className="relative scroll-mt-24" style={{ height: `calc(100svh + ${distance}px)` }}>
+    <section ref={section} id="how" data-bg="#1d1520" className="relative scroll-mt-24" style={{ height: `calc(100svh + ${distance}px)` }}>
       <div className="sticky top-0 h-[100svh] overflow-hidden">
         <div ref={track} className="flex h-full w-max items-center will-change-transform">
           <div className="flex h-full w-[min(44vw,620px)] shrink-0 flex-col justify-center ps-12 pe-16">
@@ -482,7 +483,7 @@ export function HowItWorks() {
 }
 
 // ── 6b. Explore our network: the explorable logistics world (a light island) ─────────
-export const ZONES = ['air', 'sea', 'customs', 'warehouse', 'delivery'] as const;
+export const ZONES = ['air', 'customs', 'warehouse', 'sea', 'delivery'] as const;
 type Zone = (typeof ZONES)[number];
 
 export function ExploreNetwork({ data }: { data: LandingContent }) {
@@ -537,6 +538,7 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
     <section
       ref={section}
       id="network"
+      data-bg="#eef0f3"
       className="ln-light relative scroll-mt-24"
       style={{ height: pinned ? (compact ? '320svh' : '460svh') : undefined }}
     >
@@ -694,7 +696,7 @@ export function CtaFinale({ data }: { data: LandingContent }) {
   );
 
   return (
-    <section ref={section} data-curtain data-parallax-root className="ln-cta relative isolate overflow-hidden">
+    <section ref={section} data-curtain data-parallax-root data-bg="#05070d" className="ln-cta relative isolate overflow-hidden">
       <div className="ln-sweep pointer-events-none absolute inset-0 -z-10" aria-hidden />
       <div data-speed="-20" className="ln-grid-bg pointer-events-none absolute inset-[-15%_0] -z-10 opacity-30" aria-hidden />
       <div className="mx-auto grid max-w-[1400px] items-center gap-14 px-5 py-24 sm:px-8 sm:py-32 lg:grid-cols-12 lg:px-12">

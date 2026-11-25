@@ -35,12 +35,14 @@ export function Words({ text, base = 0, step = 70, className = '' }: { text: str
   return (
     <>
       {words.map((w, i) => (
-        <span key={i} className={`ln-word ${className}`}>
-          <span className="ln-word-in" style={{ transitionDelay: `${base + i * step}ms`, animationDelay: `${base + i * step}ms` }}>
-            {w}
+        <React.Fragment key={i}>
+          <span className={`ln-word ${className}`}>
+            <span className="ln-word-in" style={{ transitionDelay: `${base + i * step}ms`, animationDelay: `${base + i * step}ms` }}>
+              {w}
+            </span>
           </span>
-          {i < words.length - 1 ? ' ' : ''}
-        </span>
+          {i < words.length - 1 ? ' ' : null}
+        </React.Fragment>
       ))}
     </>
   );
@@ -67,7 +69,7 @@ export function RevealHeading({
       const base = count * 60;
       count += l.split(/\s+/).length;
       return (
-        <span key={i} className={`block ${goldLast && i === lines.length - 1 ? 'ln-gold-text' : ''}`}>
+        <span key={i} className={`block ${goldLast && i === lines.length - 1 ? 'ln-gold-words' : ''}`}>
           <Words text={l} base={base} step={60} />
         </span>
       );
