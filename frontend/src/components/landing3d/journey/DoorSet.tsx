@@ -15,12 +15,17 @@ const DOOR_H = 2.3;
 const STEP = 0.3;
 
 export function doorCamera(S: JourneyState, o: CamOut, portrait: boolean) {
-  const k = smooth(S.p, 0.92, 0.985);
-  const e = k * k * (3 - 2 * k);
-  const z = portrait ? 1.5 : 1;
-  o.pos.set(lerp(-7 * S.m, -1.3 * S.m, e) * (portrait ? 0.8 : 1), lerp(2.6, 1.55, e), lerp(14 * z, 4.6 * z, e));
-  o.target.set(lerp(2.2 * S.m, 0, e), lerp(1.6, 1.25, e), lerp(3, 0, e));
-  o.fov = lerp(46, 38, e);
+  // a wide, slowly pushing shot: the lit doorway on one side, the whole truck at the kerb
+  const k = smooth(S.p, 0.92, 0.99);
+  if (portrait) {
+    o.pos.set(lerp(12, 11, k), lerp(7, 6, k), lerp(70, 62, k));
+    o.target.set(lerp(11.5, 10.5, k), lerp(3.2, 3.0, k), 3.5);
+    o.fov = lerp(50, 48, k);
+  } else {
+    o.pos.set(lerp(10, 10, k), lerp(3.6, 3.2, k), lerp(34, 31.5, k));
+    o.target.set(lerp(10.5, 10.5, k), lerp(2.4, 2.2, k), lerp(3.5, 2.5, k));
+    o.fov = lerp(44, 42, k);
+  }
   o.shake = 0;
   o.roll = 0;
 }
@@ -60,19 +65,19 @@ export default function DoorSet({ S, logo }: { S: JourneyState; logo: LogoTextur
       const c = smooth(p, 0.922, 0.958);
       const bob = Math.sin(c * Math.PI * 6) * 0.04 * (1 - c);
       const hand = smooth(p, 0.965, 0.985);
-      parcel.current.position.set(lerp(3.6, 0.05, c), lerp(1.15, 1.05, c) + bob, lerp(5.2, 0.9, c) - hand * 0.9);
+      parcel.current.position.set(lerp(5.5, 0.05, c), lerp(1.15, 1.05, c) + bob, lerp(5.2, 0.9, c) - hand * 0.9);
       parcel.current.rotation.y = lerp(0.5, 0.15, c);
     }
   });
   return (
     <group ref={root} visible={false}>
       {/* street + pavement */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 10]}>
-        <planeGeometry args={[80, 40]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[10, 0, 40]}>
+        <planeGeometry args={[240, 120]} />
         <meshStandardMaterial color="#17181c" roughness={0.6} metalness={0.1} />
       </mesh>
       <mesh position={[0, 0.08, 2.6]}>
-        <boxGeometry args={[30, 0.16, 5]} />
+        <boxGeometry args={[80, 0.16, 5]} />
         <meshStandardMaterial color="#4a4842" roughness={0.9} />
       </mesh>
       {/* facade */}
@@ -163,9 +168,21 @@ export default function DoorSet({ S, logo }: { S: JourneyState; logo: LogoTextur
           <boxGeometry args={[0.6, 0.45, 0.45]} />
         </mesh>
       </group>
-      {/* the Order Center truck at the kerb */}
-      <Truck logo={logo} quality={S.quality} position={[9, 0, 7.4]} rotation={[0, Math.PI / 2, 0]} />
-      <pointLight position={[3, 3.5, 6]} color="#ffd9a0" intensity={14} distance={16} decay={1.6} />
+      {/* the Order Center truck at the kerb, cab towards the door, logo side to the camera */}
+      <Truck logo={logo} quality={S.quality} position={[14.5, 0, 7.6]} rotation={[0, Math.PI / 2, 0]} />
+      {/* warm porch / street light on the truck side, cool moon rim light from behind */}
+      <pointLight position={[10, 7, 15]} color="#ffcf8f" intensity={140} distance={40} decay={1.5} />
+      <pointLight position={[20, 6, 13]} color="#ffd9a8" intensity={90} distance={30} decay={1.5} />
+      <directionalLight position={[10, 14, -12]} color="#9fb4ff" intensity={1.6} />
+      <hemisphereLight color="#3a4a7a" groundColor="#2a1a10" intensity={0.6} />
+      {/* street lamp beside the truck */}
+      <mesh position={[25, 3, 4.6]}>
+        <cylinderGeometry args={[0.08, 0.1, 6, 8]} />
+        <meshStandardMaterial color="#2b2d33" metalness={0.6} roughness={0.4} />
+      </mesh>
+      <sprite position={[25, 6.1, 4.6]} scale={2.4}>
+        <spriteMaterial map={glow} transparent blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} />
+      </sprite>
     </group>
   );
 }

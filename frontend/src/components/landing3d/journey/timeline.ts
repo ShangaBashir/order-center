@@ -290,10 +290,16 @@ export function airCamera(S: JourneyState, o: CamOut, portrait: boolean) {
     // establishing shot: loader pushing the container into the open nose
     const k = smooth(p, 0, 0.12);
     // from the front-left: the loader at the side cargo door, the runway lights beyond
-    o.pos.set(lerp(APRON.x - 44, APRON.x - 25, k), lerp(8, 4.6, k), lerp(APRON.z - 60, APRON.z - 36, k));
-    if (portrait) o.pos.add(_cam.set(-14, 5, -16));
-    o.target.set(lerp(APRON.x - 2, APRON.x - 4, k), lerp(4.5, 4.2, k), lerp(APRON.z - 16, APRON.z - 12, k));
-    o.fov = lerp(42, 48, k);
+    if (portrait) {
+      // phone: further back and a little higher so the whole jet and the loader fit the tall frame
+      o.pos.set(lerp(APRON.x - 62, APRON.x - 52, k), lerp(9, 8, k), lerp(APRON.z - 92, APRON.z - 78, k));
+      o.target.set(APRON.x - 5, lerp(11, 10, k), lerp(APRON.z - 8, APRON.z - 10, k));
+      o.fov = lerp(42, 40, k) - 10; // the Director adds 10 on portrait screens
+    } else {
+      o.pos.set(lerp(APRON.x - 44, APRON.x - 25, k), lerp(8, 4.6, k), lerp(APRON.z - 60, APRON.z - 36, k));
+      o.target.set(lerp(APRON.x - 2, APRON.x - 4, k), lerp(4.5, 4.2, k), lerp(APRON.z - 16, APRON.z - 12, k));
+      o.fov = lerp(42, 48, k);
+    }
     o.shake = 0;
     return;
   }
