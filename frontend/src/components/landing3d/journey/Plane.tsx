@@ -271,7 +271,7 @@ function GlbAirframe({ S, logo, url }: PlaneProps & { url: string }) {
     sc.scale.setScalar(k);
     const holder = new THREE.Group();
     holder.rotation.y = Math.PI / 2; // +X nose -> -Z
-    holder.position.y = 4.95 - 4.15 * k;
+    holder.position.y = 4.15 * k - 4.95; // tyres on our ground
     holder.add(sc);
     const gears: { o: THREE.Object3D; axis: 'x' | 'z'; sign: number; base: THREE.Euler }[] = [];
     const fans: THREE.Object3D[] = [];
@@ -355,8 +355,8 @@ function PlaneLights({ S, glb }: { S: JourneyState; glb: boolean }) {
     });
     ex.current.forEach((s) => {
       if (!s) return;
-      s.material.opacity = 0.15 + S.thrust * 0.55 * (0.4 + 0.6 * S.night);
-      s.scale.setScalar(1.6 + S.thrust * 2.2);
+      s.material.opacity = (0.1 + S.thrust * 0.35) * (1 - 0.6 * S.night);
+      s.scale.setScalar(1.4 + S.thrust * 1.4);
     });
     trailMat.opacity = S.contrail * 0.55;
     if (spot.current) spot.current.intensity = S.landingLights * S.night * 9000;

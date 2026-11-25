@@ -64,6 +64,7 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
   const readyFrames = useRef(0);
   const c1 = useMemo(() => new THREE.Color(), []);
   const c2 = useMemo(() => new THREE.Color(), []);
+  if (import.meta.env.DEV) (window as unknown as { __fj: unknown }).__fj = { scene, S, gl, camera };
   // fog must exist before the first render so every material compiles with it
   if (scene.fog !== fog) scene.fog = fog;
   useEffect(
@@ -114,6 +115,12 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
     else if (S.set === 'globe') globeCamera(S, o, portrait);
     else if (S.set === 'city') cityCamera(S, o, portrait);
     else doorCamera(S, o, portrait);
+    // keep the jet in frame on narrow screens (and on the night approach)
+    if (S.planeVisible && !(S.set === 'air' && S.p < 0.12)) {
+      const k = portrait ? 0.85 : S.set === 'city' ? 0.3 : 0;
+      if (k > 0) o.target.lerp(S.planePos, k);
+    }
+    if (portrait) o.fov += S.set === 'globe' ? 6 : 10;
 
     // handheld shake (never with reduced motion)
     const sh = S.reduced ? 0 : o.shake;
@@ -149,8 +156,8 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
       }
       c1.set('#6c5f72').lerp(c2.set('#d8b893'), above);
       fog.color.copy(c1).lerp(c2.set('#c9c3c4'), inCloud);
-      fog.near = lerp(lerp(400, 2500, above), 0, inCloud);
-      fog.far = lerp(lerp(9000, 22000, above), 260, inCloud);
+      fog.near = lerp(lerp(40, 2500, above), 0, inCloud);
+      fog.far = lerp(lerp(3600, 22000, above), 260, inCloud);
       scene.environmentIntensity = lerp(0.35, 0.9, above);
       gl.toneMappingExposure = lerp(1.0, 0.9, above);
     } else if (S.set === 'globe') {
