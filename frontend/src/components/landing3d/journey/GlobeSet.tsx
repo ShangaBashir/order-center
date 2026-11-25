@@ -62,32 +62,34 @@ const globeFrag = /* glsl */ `
     // stylised continents, with land guaranteed around the Middle East / Europe corridor
     float land = fbm(n * 2.6 + vec3(3.1, 1.7, 0.4));
     float corridor = smoothstep(0.55, 0.0, distance(n, normalize(uDest + vec3(-0.25, 0.12, 0.25))));
-    float lm = smoothstep(0.50, 0.54, land + corridor * 0.25);
-    float detail = fbm(n * 18.0);
-    vec3 ocean = mix(vec3(0.03, 0.16, 0.32), vec3(0.07, 0.28, 0.48), detail);
-    vec3 ground = mix(vec3(0.42, 0.36, 0.22), vec3(0.62, 0.50, 0.30), detail);
-    ground = mix(ground, vec3(0.20, 0.30, 0.16), smoothstep(0.55, 0.7, land) * 0.6);
-    vec3 day = mix(ocean, ground, lm);
+    float lm = smoothstep(0.515, 0.525, land + corridor * 0.25);
+    // crisp halftone dots on a lat/lon grid (anti-aliased with fwidth)
+    float lat = asin(clamp(n.y, -1.0, 1.0));
+    float lon = atan(n.x, n.z);
+    float cell = 0.0125;
+    vec2 g = vec2(lon * cos(lat), lat) / cell;
+    vec2 f = fract(g) - 0.5;
+    float r = length(f);
+    float aa = fwidth(r) * 1.2;
+    float dots = 1.0 - smoothstep(0.3 - aa, 0.3 + aa, r);
     float d = dot(normalize(vN), normalize(uSun));
-    float lit = smoothstep(-0.08, 0.25, d);
-    vec3 col = day * (0.18 + 0.95 * max(d, 0.0)) * lit;
-    // night side: city lights
-    float c1 = smoothstep(0.62, 0.9, noise(n * 90.0)) * smoothstep(0.45, 0.75, fbm(n * 9.0 + 2.0));
-    float cities = c1 * lm;
-    float nearDest = smoothstep(0.08, 0.0, distance(n, normalize(uDest)));
-    cities += nearDest * 0.8 * smoothstep(0.4, 0.9, noise(n * 260.0));
-    col += vec3(1.0, 0.62, 0.25) * cities * (1.0 - lit) * 1.6;
-    col += vec3(0.008, 0.012, 0.03) * (1.0 - lit);
-    // twilight band
-    col += vec3(1.0, 0.45, 0.15) * exp(-d * d * 120.0) * 0.18 * (0.4 + lm);
-    // faint graticule
-    float lat = asin(n.y) * 57.2958;
-    float lon = atan(n.x, n.z) * 57.2958;
-    float g = max(smoothstep(0.18, 0.0, abs(fract(lat / 15.0 + 0.5) - 0.5) * 15.0), smoothstep(0.18, 0.0, abs(fract(lon / 15.0 + 0.5) - 0.5) * 15.0));
-    col += vec3(0.83, 0.69, 0.22) * g * 0.05;
-    // rim
-    float fr = pow(1.0 - max(dot(normalize(vN), vView), 0.0), 3.0);
-    col += vec3(0.25, 0.5, 1.0) * fr * (0.25 + 0.75 * lit);
+    float lit = smoothstep(-0.05, 0.2, d);
+    vec3 oceanDay = vec3(0.02, 0.05, 0.13);
+    vec3 oceanNight = vec3(0.012, 0.022, 0.06);
+    vec3 col = mix(oceanNight, oceanDay * (0.55 + 0.6 * max(d, 0.0)), lit);
+    vec3 dotDay = vec3(0.86, 0.80, 0.62) * (0.45 + 0.75 * max(d, 0.0));
+    vec3 dotNight = vec3(0.16, 0.19, 0.30);
+    col = mix(col, mix(dotNight, dotDay, lit), dots * lm);
+    // night side: warm city lights on some land dots
+    float c1 = step(0.78, hash(floor(vec3(g, 1.0)))) * smoothstep(0.45, 0.7, fbm(n * 9.0 + 2.0));
+    float nearDest = smoothstep(0.07, 0.0, distance(n, normalize(uDest)));
+    float cities = clamp(c1 + nearDest * step(0.35, hash(floor(vec3(g, 2.0)))), 0.0, 1.0) * lm * dots;
+    col += vec3(1.0, 0.66, 0.28) * cities * (1.0 - lit) * 1.8;
+    // thin terminator line
+    col += vec3(1.0, 0.55, 0.2) * exp(-d * d * 400.0) * 0.12;
+    // crisp rim
+    float fr = pow(1.0 - max(dot(normalize(vN), vView), 0.0), 4.0);
+    col += vec3(0.25, 0.45, 0.95) * fr * (0.15 + 0.45 * lit);
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -107,10 +109,10 @@ const atmoFrag = /* glsl */ `
   uniform vec3 uSun;
   varying vec3 vN; varying vec3 vView; varying vec3 vW;
   void main() {
-    float i = pow(clamp(1.0 - abs(dot(vN, vView)), 0.0, 1.0), 2.2);
+    float i = pow(clamp(1.0 - abs(dot(vN, vView)), 0.0, 1.0), 4.0);
     float s = smoothstep(-0.3, 0.5, dot(normalize(vW), normalize(uSun)));
     vec3 c = mix(vec3(0.06, 0.12, 0.35), vec3(0.35, 0.65, 1.0), s);
-    gl_FragColor = vec4(c * i * 1.6, i);
+    gl_FragColor = vec4(c * i * 0.9, i);
   }
 `;
 
@@ -154,11 +156,11 @@ export default function GlobeSet({ S, labels }: { S: JourneyState; labels?: { [k
     const pts: THREE.Vector3[] = [];
     for (let i = 0; i <= 160; i++) pts.push(arcPoint(i / 160, new THREE.Vector3()));
     const curve = new THREE.CatmullRomCurve3(pts);
-    return [new THREE.TubeGeometry(curve, 320, 0.45, 8, false), new THREE.TubeGeometry(curve, 320, 1.5, 8, false)] as const;
+    return [new THREE.TubeGeometry(curve, 320, 0.55, 8, false), new THREE.TubeGeometry(curve, 320, 1.6, 8, false)] as const;
   }, []);
   const [arc, arcGlow] = arcs;
-  const arcMat = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color('#f0d27a').multiplyScalar(2.2), toneMapped: false, transparent: true }), []);
-  const glowArcMat = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color('#d4af37'), toneMapped: false, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }), []);
+  const arcMat = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color('#f5b22e').multiplyScalar(2.4), toneMapped: false, transparent: true }), []);
+  const glowArcMat = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color('#d4af37').multiplyScalar(1.6), toneMapped: false, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false }), []);
   const glow = useMemo(() => glowTexture('rgba(255,250,235,1)', 'rgba(212,175,55,0.45)'), []);
   const headMat = useMemo(() => new THREE.SpriteMaterial({ map: glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), [glow]);
   const pinMat = useMemo(() => new THREE.SpriteMaterial({ map: glow, color: '#ff6a4a', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), [glow]);
@@ -249,7 +251,7 @@ export default function GlobeSet({ S, labels }: { S: JourneyState; labels?: { [k
       <mesh material={globeMat}>
         <sphereGeometry args={[GR, 128, 96]} />
       </mesh>
-      <mesh material={atmoMat} scale={1.06}>
+      <mesh material={atmoMat} scale={1.025}>
         <sphereGeometry args={[GR, 96, 64]} />
       </mesh>
       <mesh ref={arcRef} geometry={arc} material={arcMat} />

@@ -193,9 +193,9 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
         H.groundColor.set('#1a120c');
         H.intensity = 0.35;
       }
-      fog.color.set(NAVY);
-      fog.near = 14;
-      fog.far = 70;
+      fog.color.set('#0a1024');
+      fog.near = 35;
+      fog.far = 140;
       scene.environmentIntensity = 0.15;
       gl.toneMappingExposure = 1.1;
     }
@@ -204,7 +204,7 @@ function Director({ S, props }: { S: JourneyState; props: FlightSceneProps }) {
       L.target.position.copy(o.target);
       L.target.updateMatrixWorld();
     }
-    scene.background = S.set === 'door' ? c2.set(NAVY) : S.set === 'globe' ? c2.set('#000004') : null;
+    scene.background = S.set === 'door' ? c2.set(NAVY) : S.set === 'globe' ? c2.set('#040a1c') : null;
 
     // fades between sets and out to the page navy at the end
     const el = props.fadeRef.current;
