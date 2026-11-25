@@ -1,6 +1,12 @@
+// Eastern Arabic (٠-٩) and Persian/Kurdish (۰-۹) digits become 0-9, so a number typed on an
+// Arabic or Kurdish keyboard is kept instead of being stripped as "not a digit".
+export const normalizeDigits = (val?: string): string =>
+  (val || '').replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) - 0x06F0));
+
 export const formatPhoneNumber = (val?: string): string => {
   if (!val) return '';
-  let digits = val.replace(/\D/g, '');
+  let digits = normalizeDigits(val).replace(/\D/g, '');
   // Iraqi numbers typed with the country code (+964 770..., 00964 770..., 964 770...) become 0770...,
   // otherwise the cut to 11 digits below dropped the end of the number (+964 770 123 4567 -> 9647 701 2345)
   if (digits.startsWith('00964')) digits = '0' + digits.slice(5);

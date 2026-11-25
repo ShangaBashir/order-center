@@ -64,6 +64,8 @@ export const sendTooManyRequests = (res: Response, retryAfterMs: number, action:
   const minutes = Math.ceil(seconds / 60);
   res.set('Retry-After', String(seconds));
   return res.status(429).json({
+    code: 'TOO_MANY_REQUESTS',
+    retryAfterMinutes: minutes,
     message: `Too many ${action} attempts. Please try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`
   });
 };

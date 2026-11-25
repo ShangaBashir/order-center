@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { Language, Direction } from '../types';
 import { linkRequestTranslations } from './linkRequestTranslations';
+import { customerStrings } from './customerStrings';
 
 interface LanguageContextType {
   language: Language;
@@ -508,7 +509,8 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
   }, []);
 
   const t = (key: string): string => {
-    return translations[language][key] || translations['en'][key] || key;
+    return translations[language][key] || customerStrings[language]?.[key] ||
+      translations['en'][key] || customerStrings.en[key] || key;
   };
 
   return (

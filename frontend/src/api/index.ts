@@ -25,29 +25,32 @@ const api = axios.create({
   },
 });
 
-// Interceptor to add Authorization Bearer token (prefers admin token on admin routes)
+// Each area sends only its own saved session: the admin dashboard (/admin/*) the admin token,
+// the public website the customer token. Public pages never silently use the admin token.
+export const SESSION_EXPIRED_EVENT = 'ordercenter:session-expired';
+
 api.interceptors.request.use((config) => {
   const path = typeof window !== 'undefined' ? window.location.pathname : '';
-  let token = localStorage.getItem('ordercenter_admin_token');
-
-  // If on client website pages, prefer client user token if available
-  if (!path.startsWith('/admin')) {
-    const clientToken = localStorage.getItem('ordercenter_user_token');
-    if (clientToken) token = clientToken;
-  }
+  const isAdminArea = path.startsWith('/admin');
+  const token = isAdminArea
+    ? localStorage.getItem('ordercenter_admin_token')
+    : localStorage.getItem('ordercenter_user_token');
 
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+    (config as any)._sentSession = isAdminArea ? 'admin' : 'user';
   }
   return config;
 });
 
-// Expired or invalid admin session: handle unauthorized or non-admin attempts
+// The server refused the session that was sent (expired or invalid token)
 api.interceptors.response.use(
   (res) => res,
   (error) => {
     const path = typeof window !== 'undefined' ? window.location.pathname : '';
     const status = error?.response?.status;
+    const sent = error?.config?._sentSession;
+    const url = String(error?.config?.url || '');
     if ((status === 401 || status === 403) && path.startsWith('/admin') && path !== '/admin/login') {
       const msg = (error?.response?.data?.message || '').toLowerCase();
       if (status === 401 || msg.includes('admin access required')) {
@@ -60,6 +63,13 @@ api.interceptors.response.use(
           window.dispatchEvent(new CustomEvent(ADMIN_SESSION_EXPIRED_EVENT));
         } catch (e) {}
       }
+    } else if (status === 401 && sent === 'user' && !path.startsWith('/admin') &&
+               !url.includes('/auth/login') && !url.includes('/auth/register')) {
+      // Public website: the saved customer session no longer works. Remove it, and AuthContext
+      // resets the screen state and opens /login with "Please sign in again".
+      localStorage.removeItem('ordercenter_user_token');
+      localStorage.removeItem('ordercenter_user_user');
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
     }
     return Promise.reject(error);
   }
@@ -83,6 +93,7 @@ const apiError = (err: any, fallback: string) => {
   const e: Error & { code?: string; status?: number } = new Error(message);
   if (err?.response?.data?.code) e.code = err.response.data.code;
   if (status) e.status = status;
+  if (err?.response?.data?.retryAfterMinutes) (e as any).retryAfterMinutes = err.response.data.retryAfterMinutes;
   return e;
 };
 
@@ -246,7 +257,7 @@ export const orderApi = {
         const dummyToken = 'demo_admin_jwt_token';
         return { token: dummyToken, user: dummyUser };
       }
-      throw new Error(err.response?.data?.message || 'Invalid login credentials');
+      throw apiError(err, 'Could not sign in.');
     }
   },
 
@@ -263,7 +274,7 @@ export const orderApi = {
       const res = await api.post('/auth/register', userData);
       return res.data;
     } catch (err: any) {
-      throw new Error(err.response?.data?.message || 'Registration failed');
+      throw apiError(err, 'Could not create the account.');
     }
   },
 
@@ -362,7 +373,7 @@ export const orderApi = {
       const res = await api.post('/auth/forgot-password', { email });
       return res.data;
     } catch (err: any) {
-      throw new Error(err.response?.data?.message || 'Failed to send password reset code');
+      throw apiError(err, 'Could not send the code.');
     }
   },
 
@@ -372,7 +383,7 @@ export const orderApi = {
       const res = await api.post('/auth/reset-password', { email, code, newPassword });
       return res.data;
     } catch (err: any) {
-      throw new Error(err.response?.data?.message || 'Failed to reset password');
+      throw apiError(err, 'Could not reset the password.');
     }
   },
 

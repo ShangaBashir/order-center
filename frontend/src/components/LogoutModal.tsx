@@ -1,5 +1,6 @@
 import React from 'react';
 import { LogOut, X } from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 
 interface LogoutModalProps {
   isOpen: boolean;
@@ -14,6 +15,7 @@ export const LogoutModal: React.FC<LogoutModalProps> = ({
   onConfirm,
   loading = false,
 }) => {
+  const { t } = useLanguage();
   if (!isOpen) return null;
 
   return (
@@ -33,8 +35,8 @@ export const LogoutModal: React.FC<LogoutModalProps> = ({
         <button
           onClick={onClose}
           disabled={loading}
-          className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 p-1.5 rounded-full hover:bg-slate-100 transition"
-          aria-label="Close"
+          className="absolute top-4 end-4 text-slate-400 hover:text-slate-600 p-1.5 rounded-full hover:bg-slate-100 transition"
+          aria-label={t('logout.close')}
         >
           <X className="w-5 h-5" />
         </button>
@@ -48,10 +50,10 @@ export const LogoutModal: React.FC<LogoutModalProps> = ({
           {/* Texts */}
           <div className="text-center">
             <h3 className="text-lg font-bold text-slate-900 tracking-tight">
-              Sign Out Confirmation
+              {t('logout.title')}
             </h3>
             <p className="text-sm text-slate-500 mt-2 leading-relaxed">
-              Are you sure you want to sign out of your account? You will need to enter your credentials to sign in again.
+              {t('logout.desc')}
             </p>
           </div>
 
@@ -63,7 +65,7 @@ export const LogoutModal: React.FC<LogoutModalProps> = ({
               disabled={loading}
               className="w-full py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50 transition active:scale-[0.98] disabled:opacity-50"
             >
-              Cancel
+              {t('logout.cancel')}
             </button>
 
             <button
@@ -77,7 +79,7 @@ export const LogoutModal: React.FC<LogoutModalProps> = ({
               ) : (
                 <>
                   <LogOut className="w-4 h-4" />
-                  <span>Yes, Sign Out</span>
+                  <span>{t('logout.confirm')}</span>
                 </>
               )}
             </button>

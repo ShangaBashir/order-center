@@ -11,6 +11,7 @@ import { formatDisplayDate, formatDateTime, formatOrderPrice } from '../utils/fo
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { accessErrorText, isAccountFixable } from '../utils/accessError';
+import { statusLabel, placeLabel } from '../utils/customerText';
 
 export const PublicTrackingPage: React.FC = () => {
   const navigate = useNavigate();
@@ -26,6 +27,11 @@ export const PublicTrackingPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [errorFixable, setErrorFixable] = useState(false);
+  // The server asked for sign-in (401): show a "Sign in to track" button
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  // The Order ID of the last SUCCESSFUL search. Live updates and polling only follow this one,
+  // never the half-typed text in the search box.
+  const [trackedId, setTrackedId] = useState('');
 
   const handleGoBack = () => {
     if (window.history.state && window.history.state.idx > 0) {
@@ -40,16 +46,20 @@ export const PublicTrackingPage: React.FC = () => {
     setLoading(true);
     setErrorMsg('');
     setErrorFixable(false);
+    setNeedsSignIn(false);
     setTrackingData(null);
+    setTrackedId('');
     try {
       const data = await orderApi.trackOrder(idToSearch.trim());
       setTrackingData(data);
+      setTrackedId(data?.orderId || idToSearch.trim());
       if (searchParams.get('id') !== idToSearch.trim()) {
         setSearchParams({ id: idToSearch.trim() }, { replace: true });
       }
     } catch (err: any) {
-      setErrorMsg(accessErrorText(err, t, 'Order not found. Please verify your Order ID.'));
+      setErrorMsg(accessErrorText(err, t, t('track.notFound')));
       setErrorFixable(isAccountFixable(err));
+      setNeedsSignIn(err?.status === 401 || err?.code === 'SIGN_IN_REQUIRED');
     } finally {
       setLoading(false);
     }
@@ -62,25 +72,34 @@ export const PublicTrackingPage: React.FC = () => {
       setTrackingData(data);
       setErrorMsg('');
     } catch (err: any) {
-      if (err.message && err.message.toLowerCase().includes('not found')) {
-        setErrorMsg('Order not found.');
+      if (err?.status === 401 || err?.code === 'SIGN_IN_REQUIRED') {
+        // Signed out meanwhile: stop following the order and offer sign-in
+        setTrackingData(null);
+        setTrackedId('');
+        setNeedsSignIn(true);
+        setErrorMsg(accessErrorText(err, t, t('track.notFound')));
+      } else if (err?.status === 404 || (err.message && err.message.toLowerCase().includes('not found'))) {
+        setErrorMsg(t('track.notFound'));
       }
     }
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [t]);
 
-  const activeLookupId = trackingData?.orderId || orderIdInput || initialId;
+  const activeLookupId = trackedId;
 
-  // Real-time SSE / Broadcast listener
+  // Real-time SSE / Broadcast listener (only for an order that was found)
   const { isLivePulse } = useRealtimeTracking(activeLookupId, (event) => {
+    if (!activeLookupId) return;
     if (event.type === 'ORDER_DELETED') {
-      setErrorMsg('This order has been cancelled or deleted.');
+      setErrorMsg(t('track.deleted'));
       setTrackingData(null);
+      setTrackedId('');
     } else {
       fetchTrackingSilent(activeLookupId);
     }
   });
 
-  // Real-time live polling fallback every 3 seconds for guaranteed freshness
+  // Live polling fallback every 3 seconds, only after a successful search
   useEffect(() => {
     if (!activeLookupId) return;
     const interval = setInterval(() => {
@@ -108,9 +127,9 @@ export const PublicTrackingPage: React.FC = () => {
           <div className="max-w-5xl mx-auto flex items-center justify-center">
             <Link to="/" className="flex items-center gap-3 hover:opacity-90 transition">
               <img src="/logo.png" alt="Order Center Logo" className="h-10 w-auto object-contain" />
-              <div className="text-left">
+              <div className="text-start">
                 <div className="font-display font-bold text-white text-lg">Order Center</div>
-                <div className="text-[10px] text-[#D4AF37] font-semibold tracking-wider uppercase">Global Shopping & Shipping</div>
+                <div className="text-[10px] text-[#D4AF37] font-semibold tracking-wider uppercase">{t('track.brandSub')}</div>
               </div>
             </Link>
           </div>
@@ -124,8 +143,8 @@ export const PublicTrackingPage: React.FC = () => {
               onClick={handleGoBack}
               className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 hover:text-[#711612] transition bg-white hover:bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200 shadow-sm"
             >
-              <ArrowLeft className="w-4 h-4 text-[#711612]" />
-              <span>Back to Previous Page</span>
+              <ArrowLeft className="w-4 h-4 text-[#711612] rtl:rotate-180" />
+              <span>{t('track.back')}</span>
             </button>
           </div>
           
@@ -134,16 +153,14 @@ export const PublicTrackingPage: React.FC = () => {
             <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
               <div className="flex items-center gap-2.5">
                 <Lock className="w-5 h-5 text-amber-700 flex-shrink-0" />
-                <span>
-                  You are signed in as a <strong className="text-amber-950">Standard User</strong>. Orders and live tracking are restricted to verified customers.
-                </span>
+                <span>{t('track.standardNotice')}</span>
               </div>
               <Link
                 to="/account"
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#711612] text-amber-300 hover:text-white font-bold text-xs shadow-sm flex-shrink-0"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Become a Customer</span>
+                <span>{t('track.becomeCustomer')}</span>
               </Link>
             </div>
           )}
@@ -153,30 +170,31 @@ export const PublicTrackingPage: React.FC = () => {
             <div className="text-center space-y-2">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#711612]/10 text-[#711612]">
                 <Package className="w-3.5 h-3.5" />
-                Customer Shipment Tracking
+                {t('track.badge')}
               </span>
               <h1 className="text-2xl sm:text-3xl font-display font-extrabold text-[#711612]">
-                Track Your Order
+                {t('track.title')}
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
-                Enter your unique Order ID to get live status updates and shipping progress.
+                {t('track.desc')}
               </p>
             </div>
 
             <form onSubmit={handleSearch} className="max-w-xl mx-auto space-y-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1 text-center">
-                  Enter your Order ID
+                  {t('track.label')}
                 </label>
                 <div className="relative">
-                  <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+                  <Search className="w-5 h-5 text-slate-400 absolute start-4 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     required
                     value={orderIdInput}
                     onChange={e => setOrderIdInput(e.target.value)}
-                    placeholder="e.g. HB-2026-00001"
-                    className="w-full pl-12 pr-4 py-3 text-base border-2 border-slate-300 rounded-lg focus:border-[#711612] font-mono font-bold tracking-wide shadow-sm text-slate-900"
+                    placeholder={t('track.placeholder')}
+                    dir="ltr"
+                    className="w-full ps-12 pe-4 rtl:text-right py-3 text-base border-2 border-slate-300 rounded-lg focus:border-[#711612] font-mono font-bold tracking-wide shadow-sm text-slate-900"
                   />
                 </div>
               </div>
@@ -191,7 +209,7 @@ export const PublicTrackingPage: React.FC = () => {
                 ) : (
                   <>
                     <Search className="w-4 h-4" />
-                    <span>Track Order</span>
+                    <span>{t('track.button')}</span>
                   </>
                 )}
               </button>
@@ -209,6 +227,16 @@ export const PublicTrackingPage: React.FC = () => {
                     {t('access.openAccount')}
                   </Link>
                 )}
+                {needsSignIn && (
+                  <Link
+                    to="/login"
+                    data-testid="track-sign-in"
+                    className="inline-flex items-center gap-1.5 mt-1 px-3.5 py-1.5 rounded-lg bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold shadow-sm"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>{t('track.signIn')}</span>
+                  </Link>
+                )}
               </div>
             </div>
           )}
@@ -221,31 +249,31 @@ export const PublicTrackingPage: React.FC = () => {
               <div className="bg-[#711612] text-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#D4AF37]/40">
                 <div>
                   <span className="text-xs uppercase tracking-wider text-[#D4AF37] font-bold block mb-1">
-                    Order ID: {trackingData.orderId}
+                    {t('track.orderId')}: <bdi dir="ltr">{trackingData.orderId}</bdi>
                   </span>
                   <h2 className="text-xl sm:text-2xl font-bold">{trackingData.productName}</h2>
                   <div className="flex flex-wrap items-center gap-2.5 mt-2 text-xs text-white/80">
                     {trackingData.customerName && (
                       <>
                         <span className="font-bold text-white bg-white/20 px-2.5 py-0.5 rounded-full border border-white/30">
-                          Customer: {trackingData.customerName}
+                          {t('track.customer')}: {trackingData.customerName}
                         </span>
                         <span>•</span>
                       </>
                     )}
-                    <span>Quantity: {trackingData.quantity}</span>
+                    <span>{t('track.quantity')}: {trackingData.quantity}</span>
                     <span>•</span>
-                    <span className="font-bold text-[#D4AF37]">Total: <bdi dir="ltr">{formatOrderPrice(trackingData.totalPrice, trackingData.currency)}</bdi></span>
+                    <span className="font-bold text-[#D4AF37]">{t('track.total')}: <bdi dir="ltr">{formatOrderPrice(trackingData.totalPrice, trackingData.currency)}</bdi></span>
                     {trackingData.shippingMethod && (
                       <>
                         <span>•</span>
-                        <span>Method: {trackingData.shippingMethod}</span>
+                        <span>{t('track.method')}: {placeLabel('method', trackingData.shippingMethod, t)}</span>
                       </>
                     )}
                   </div>
                 </div>
 
-                <div className={`p-4 rounded-lg border text-right sm:min-w-[200px] transition-all duration-300 ${
+                <div className={`p-4 rounded-lg border text-end sm:min-w-[200px] transition-all duration-300 ${
                   isLivePulse 
                     ? 'bg-emerald-500/30 border-emerald-400 ring-2 ring-emerald-400' 
                     : 'bg-white/10 backdrop-blur border-white/20'
@@ -256,13 +284,13 @@ export const PublicTrackingPage: React.FC = () => {
                       <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                     </span>
                     <span className="text-[10px] text-emerald-300 font-bold uppercase tracking-wider">
-                      Live Real-Time
+                      {t('track.live')}
                     </span>
                   </div>
-                  <span className="text-[10px] text-white/70 uppercase tracking-wider block">Current Status</span>
-                  <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block mt-0.5">{trackingData.status}</span>
+                  <span className="text-[10px] text-white/70 uppercase tracking-wider block">{t('track.currentStatus')}</span>
+                  <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block mt-0.5">{statusLabel(trackingData.status, t)}</span>
                   <span className="text-[10px] text-white/60 block mt-1">
-                    Updated: {formatDateTime(trackingData.updatedAt || '')}
+                    {t('track.updated')}: <bdi dir="ltr">{formatDateTime(trackingData.updatedAt || '')}</bdi>
                   </span>
                 </div>
               </div>
@@ -270,27 +298,27 @@ export const PublicTrackingPage: React.FC = () => {
               {/* Shipping Overview Cards */}
               <div className="p-6 grid grid-cols-2 sm:grid-cols-4 gap-4 bg-slate-50/70">
                 <div className="bg-white p-3.5 rounded-md border border-slate-200">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Customer</span>
-                  <span className="text-xs font-bold text-slate-800 block mt-0.5 truncate" title={trackingData.customerName || 'N/A'}>{trackingData.customerName || 'N/A'}</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.customer')}</span>
+                  <span className="text-xs font-bold text-slate-800 block mt-0.5 truncate" title={trackingData.customerName || t('track.na')}>{trackingData.customerName || t('track.na')}</span>
                 </div>
                 <div className="bg-white p-3.5 rounded-md border border-slate-200">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Origin</span>
-                  <span className="text-xs font-bold text-slate-800 block mt-0.5">{trackingData.originCountry}</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.origin')}</span>
+                  <span className="text-xs font-bold text-slate-800 block mt-0.5">{placeLabel('country', trackingData.originCountry, t)}</span>
                 </div>
                 <div className="bg-white p-3.5 rounded-md border border-slate-200">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Destination</span>
-                  <span className="text-xs font-bold text-slate-800 block mt-0.5">{trackingData.destinationCountry}</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.destination')}</span>
+                  <span className="text-xs font-bold text-slate-800 block mt-0.5">{placeLabel('country', trackingData.destinationCountry, t)}</span>
                 </div>
                 <div className="bg-white p-3.5 rounded-md border border-slate-200">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Estimated Delivery</span>
-                  <span className="text-xs font-bold text-[#711612] block mt-0.5">{formatDisplayDate(trackingData.estimatedDelivery)}</span>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.eta')}</span>
+                  <span className="text-xs font-bold text-[#711612] block mt-0.5">{trackingData.estimatedDelivery ? formatDisplayDate(trackingData.estimatedDelivery) : t('progress.pending')}</span>
                 </div>
               </div>
 
               {/* Visual Order Timeline */}
               <div className="p-6 sm:p-8 space-y-4">
                 <h3 className="text-sm font-bold text-[#711612] uppercase tracking-wider border-b pb-2">
-                  Shipment Progress Timeline
+                  {t('track.timeline')}
                 </h3>
 
                 <OrderProgressStepper
@@ -309,7 +337,7 @@ export const PublicTrackingPage: React.FC = () => {
 
       {/* Footer */}
       <footer className="bg-[#2C2C2C] text-white/50 text-xs py-6 text-center border-t border-white/10 mt-12">
-        <p>© {new Date().getFullYear()} OrderCenter. Global Shopping & Shipping. All rights reserved.</p>
+        <p>© {new Date().getFullYear()} Order Center. {t('track.brandSub')}. {t('track.rights')}</p>
       </footer>
     </div>
   );
