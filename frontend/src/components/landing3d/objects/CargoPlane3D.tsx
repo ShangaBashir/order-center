@@ -243,8 +243,8 @@ const PATH = new THREE.CatmullRomCurve3(
   [
     new THREE.Vector3(-0.3, -0.25, 0.6),
     new THREE.Vector3(1.6, 0.35, -1.6),
-    new THREE.Vector3(4.2, 1.6, -6),
-    new THREE.Vector3(7.5, 3.2, -13),
+    new THREE.Vector3(4.2, 1.1, -6),
+    new THREE.Vector3(7.2, 2.0, -13),
   ],
   false,
   'centripetal',
