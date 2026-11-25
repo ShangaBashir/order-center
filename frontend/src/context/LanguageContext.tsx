@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { Language, Direction } from '../types';
 import { linkRequestTranslations } from './linkRequestTranslations';
+import { accountTrackingStrings } from './accountTrackingStrings';
 import { customerStrings } from './customerStrings';
 import { landingStrings } from './landingStrings';
 
@@ -486,11 +487,23 @@ const translations: Record<Language, Record<string, string>> = {
 });
 
 (['en', 'ku', 'ar'] as Language[]).forEach(lang => Object.assign(translations[lang], landingStrings[lang])); // new landing page texts
+// My Account / tracking / dates / history-note texts (kept in their own file)
+(Object.keys(accountTrackingStrings) as Language[]).forEach(lang => {
+  if (translations[lang]) Object.assign(translations[lang], accountTrackingStrings[lang as 'en' | 'ku' | 'ar']);
+});
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
 export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [language, setLanguageState] = useState<Language>('en');
+  // Read the saved language before the first render, so text stored during that render
+  // (e.g. a tracking error) is never made in English for a Kurdish or Arabic visitor.
+  const [language, setLanguageState] = useState<Language>(() => {
+    try {
+      const saved = localStorage.getItem('language') as Language | null;
+      if (saved && ['en', 'ku', 'ar'].includes(saved)) return saved;
+    } catch { /* storage blocked */ }
+    return 'en';
+  });
 
   const direction: Direction = language === 'en' ? 'ltr' : 'rtl';
 

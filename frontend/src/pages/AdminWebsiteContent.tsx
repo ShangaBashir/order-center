@@ -410,7 +410,7 @@ export const AdminWebsiteContent: React.FC = () => {
     <AdminLayout>
       <div className="space-y-6 pb-20 max-w-7xl mx-auto">
         {/* Navigation Tabs Bar */}
-        <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto border-b border-slate-200/80 bg-white px-4 pt-2.5 pb-2 rounded-2xl border shadow-xs">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-2 border-b border-slate-200/80 bg-white px-2 sm:px-4 py-1.5 rounded-2xl border shadow-xs">
           {MAIN_TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = mainTab === tab.id;
@@ -419,7 +419,7 @@ export const AdminWebsiteContent: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => handleMainTabClick(tab.id)}
-                className={`pb-2.5 px-3.5 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap ${
+                className={`min-h-[40px] py-2 px-3 sm:px-3.5 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap ${
                   isActive
                     ? 'border-[#711612] text-[#711612]'
                     : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -434,7 +434,7 @@ export const AdminWebsiteContent: React.FC = () => {
             type="button"
             onClick={toggleHistory}
             data-testid="cms-history-toggle"
-            className={`ml-auto pb-2.5 px-3.5 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap ${
+            className={`ml-auto min-h-[40px] py-2 px-3 sm:px-3.5 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap ${
               showHistory ? 'border-[#711612] text-[#711612]' : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >

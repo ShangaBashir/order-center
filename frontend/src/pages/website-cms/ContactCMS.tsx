@@ -61,7 +61,7 @@ export const ContactCMS: React.FC<{
               key={tab.id}
               type="button"
               onClick={() => onSelectSubTab(tab.id)}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-between group ${
+              className={`w-full min-h-[40px] text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-between group ${
                 isActive
                   ? 'bg-gradient-to-r from-[#711612] to-[#94201C] text-white shadow-md shadow-[#711612]/20'
                   : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/80 hover:border-slate-300'

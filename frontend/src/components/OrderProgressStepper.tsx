@@ -5,7 +5,7 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { useFeature } from '../context/FeatureFlagsContext';
 import { StatusHistoryItem } from '../types';
-import { formatDateTime, formatDisplayDate } from '../utils/formatters';
+import { useLocalDates } from '../utils/localDates';
 
 /**
  * Customer-facing order progress stepper (My Orders card + customer tracking result).
@@ -41,6 +41,7 @@ export const OrderProgressStepper: React.FC<OrderProgressStepperProps> = ({
   estimatedDelivery,
 }) => {
   const { t, direction } = useLanguage();
+  const { date: formatDisplayDate, dateTime: formatDateTime } = useLocalDates();
   // Switch: Admin -> Settings -> Website sections -> orderProgressStepper (off: status badge only)
   const stepperOn = useFeature('orderProgressStepper');
   const isRtl = direction === 'rtl';
@@ -66,6 +67,8 @@ export const OrderProgressStepper: React.FC<OrderProgressStepperProps> = ({
   });
 
   const fullName = (i: number) => t(`progress.s${i + 1}`);
+  // A step without a date: still to come, or never reached because the order was canceled
+  const noDate = (i: number) => (isCanceled && i > currentIndex ? t('progress.notReached') : t('progress.pending'));
 
   if (!stepperOn) {
     const badgeClass = isCanceled
@@ -134,7 +137,7 @@ export const OrderProgressStepper: React.FC<OrderProgressStepperProps> = ({
           <div className="hidden sm:flex items-center gap-1 text-[11px] text-slate-500 whitespace-nowrap">
             <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
             <span>{t('progress.eta')}:</span>
-            <span className="font-bold text-slate-700">{formatDisplayDate(estimatedDelivery)}</span>
+            <span className="font-bold text-slate-700"><bdi>{formatDisplayDate(estimatedDelivery)}</bdi></span>
           </div>
         )}
       </div>
@@ -204,13 +207,13 @@ export const OrderProgressStepper: React.FC<OrderProgressStepperProps> = ({
               : 'text-slate-400 font-medium';
             return (
               <div key={i} className={`px-0.5 text-center leading-tight min-w-0 ${color}`}>
-                <span className="block sm:hidden text-[10px] whitespace-nowrap overflow-hidden text-ellipsis">
+                <span className="block sm:hidden text-[9px] min-[400px]:text-[10px] tracking-tight whitespace-nowrap overflow-hidden text-ellipsis" title={fullName(i)}>
                   {shortName(i)}
                 </span>
                 <span className="hidden sm:block text-[11px] lg:text-xs">{fullName(i)}</span>
                 {isFull && (
-                  <span className={`hidden sm:block mt-0.5 text-[10px] font-normal text-slate-400 ${stepDates[i] ? 'font-mono' : ''}`}>
-                    {stepDates[i] ? formatDisplayDate(stepDates[i]) : t('progress.pending')}
+                  <span className="hidden sm:block mt-0.5 text-[10px] font-normal text-slate-400">
+                    {stepDates[i] ? <bdi>{formatDisplayDate(stepDates[i])}</bdi> : noDate(i)}
                   </span>
                 )}
               </div>
@@ -224,7 +227,7 @@ export const OrderProgressStepper: React.FC<OrderProgressStepperProps> = ({
           <XCircle className="w-4 h-4 flex-shrink-0 mt-px" />
           <div>
             <div>{t('progress.canceled.desc')}</div>
-            {canceledDate && <div className="font-mono text-rose-600 mt-0.5">{formatDateTime(canceledDate)}</div>}
+            {canceledDate && <div className="text-rose-600 mt-0.5"><bdi>{formatDateTime(canceledDate)}</bdi></div>}
           </div>
         </div>
       )}
@@ -234,7 +237,7 @@ export const OrderProgressStepper: React.FC<OrderProgressStepperProps> = ({
           <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
           <span>{t('progress.completed')}</span>
           {stepDates[TOTAL_STEPS - 1] && (
-            <span className="font-mono font-normal text-emerald-700 ms-auto">{formatDateTime(stepDates[TOTAL_STEPS - 1])}</span>
+            <span className="font-normal text-emerald-700 ms-auto"><bdi>{formatDateTime(stepDates[TOTAL_STEPS - 1])}</bdi></span>
           )}
         </div>
       )}
@@ -263,8 +266,8 @@ export const OrderProgressStepper: React.FC<OrderProgressStepperProps> = ({
                 <span className={`flex-1 min-w-0 text-xs ${current ? 'font-bold text-[#711612]' : reached ? 'font-semibold text-slate-800' : 'text-slate-400'}`}>
                   {fullName(i)}
                 </span>
-                <span className={`text-[10px] text-slate-400 whitespace-nowrap ${stepDates[i] ? 'font-mono' : ''}`}>
-                  {stepDates[i] ? formatDisplayDate(stepDates[i]) : t('progress.pending')}
+                <span className="text-[10px] text-slate-400 whitespace-nowrap">
+                  {stepDates[i] ? <bdi>{formatDisplayDate(stepDates[i])}</bdi> : noDate(i)}
                 </span>
               </li>
             );

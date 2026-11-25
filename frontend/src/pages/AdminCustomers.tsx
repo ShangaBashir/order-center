@@ -1,3 +1,4 @@
+import { useAdminCards } from '../utils/useMediaQuery';
 import React, { useState, useEffect } from 'react';
 import { phoneKey } from '../utils/phoneKey';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -18,6 +19,8 @@ const customerPhoneKeys = (c: { phone?: string; secondaryPhone?: string }) =>
   [phoneKey(c.phone), phoneKey(c.secondaryPhone)].filter(k => k.length >= 7);
 
 export const AdminCustomers: React.FC = () => {
+  // Phones and tablets: order/customer cards instead of a wide table (status and actions always visible)
+  const showCards = useAdminCards();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { formatPriceWithIqd } = useSettings();
@@ -314,8 +317,77 @@ export const AdminCustomers: React.FC = () => {
           </div>
         </div>
 
-        {/* Table View Matching Orders Page */}
+        {/* Table View Matching Orders Page (cards below 1280px, table from 1280px up) */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          {showCards ? (
+          <div className="divide-y divide-slate-200" data-testid="customer-cards">
+            {loading ? (
+              <div className="py-12 text-center text-slate-400 text-sm font-semibold">Loading customer directory...</div>
+            ) : paginatedCustomers.length === 0 ? (
+              <div className="py-12 text-center text-slate-400 text-sm font-semibold">No customer profiles match your search criteria.</div>
+            ) : (
+              paginatedCustomers.map(cust => {
+                const count = Math.max(cust.totalOrders ?? 0, getCustomerOrders(cust).length);
+                return (
+                  <div key={cust._id || cust.customerId} className="p-4 space-y-2.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#711612] to-[#8B1E1A] text-white font-extrabold flex items-center justify-center text-sm shadow-sm flex-shrink-0">
+                        {cust.name ? cust.name.charAt(0).toUpperCase() : 'C'}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <span dir="auto" className="font-bold text-slate-900 text-sm block truncate text-left" title={cust.name}>{cust.name}</span>
+                        <span className="inline-flex items-center gap-1 text-xs font-mono font-bold text-[#711612] whitespace-nowrap">
+                          <Hash className="w-3 h-3 text-[#D4AF37]" />{cust.customerId}
+                        </span>
+                      </div>
+                      {cust.archived && (
+                        <button
+                          type="button"
+                          disabled={isArchiving}
+                          onClick={() => handleArchiveCustomer(cust, 'unarchive')}
+                          className="customer-archived-badge min-h-[40px] px-2 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold uppercase tracking-wider flex-shrink-0"
+                          title="Archived: tap to restore"
+                        >
+                          Archived · <span className="underline normal-case text-[#711612]">Restore</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-600 space-y-0.5">
+                      <a href={`tel:${cust.phone}`} className="block font-mono font-bold text-slate-900 hover:underline">{formatPhoneNumber(cust.phone)}</a>
+                      {cust.email && <div className="truncate" title={cust.email}>{cust.email}</div>}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const keys = customerPhoneKeys(cust);
+                          const phones = keys.length ? `&phones=${encodeURIComponent(keys.join(','))}` : '';
+                          navigate(`/admin/orders?search=${encodeURIComponent(cust.customerId || cust.name)}${phones}`);
+                        }}
+                        className="min-h-[40px] px-3 rounded-lg bg-slate-100 text-slate-900 text-xs font-mono font-bold border border-slate-200 inline-flex items-center gap-1.5"
+                        title="Click to view all orders for this customer"
+                      >
+                        <span>{count} Orders</span>
+                        <ExternalLink className="w-3 h-3 opacity-50" />
+                      </button>
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => setViewCustomer(cust)} className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition" title="View Customer Details" aria-label="View Customer Details">
+                          <Eye className="w-4 h-4" />
+                        </button>
+                        <button onClick={() => handleOpenEdit(cust)} className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition" title="Edit Customer Info" aria-label="Edit Customer Info">
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button onClick={() => setDeleteConfirmCust(cust)} className="w-10 h-10 flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition" title="Delete Customer" aria-label="Delete Customer">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -356,8 +428,8 @@ export const AdminCustomers: React.FC = () => {
                           <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#711612] to-[#8B1E1A] text-white font-extrabold flex items-center justify-center text-sm shadow-sm flex-shrink-0">
                             {cust.name ? cust.name.charAt(0).toUpperCase() : 'C'}
                           </div>
-                          <div>
-                            <span className="font-bold text-slate-900 text-sm sm:text-base block leading-tight">{cust.name}</span>
+                          <div className="min-w-0">
+                            <span dir="auto" className="font-bold text-slate-900 text-sm sm:text-base block leading-tight truncate max-w-[14rem] text-left" title={cust.name}>{cust.name}</span>
                             {cust.archived && (
                               <span className="customer-archived-badge inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold uppercase tracking-wider">
                                 Archived
@@ -374,7 +446,7 @@ export const AdminCustomers: React.FC = () => {
                           </div>
                         </div>
                       </td>
-                      <td className="py-4 px-5 font-mono font-bold text-slate-900 text-sm">
+                      <td className="py-4 px-5 font-mono font-bold text-slate-900 text-sm whitespace-nowrap">
                         <a href={`tel:${cust.phone}`} className="block hover:underline text-slate-900 font-bold">
                           {formatPhoneNumber(cust.phone)}
                         </a>
@@ -399,7 +471,7 @@ export const AdminCustomers: React.FC = () => {
                                 const phones = keys.length ? `&phones=${encodeURIComponent(keys.join(','))}` : '';
                                 navigate(`/admin/orders?search=${encodeURIComponent(cust.customerId || cust.name)}${phones}`);
                               }}
-                              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-[#711612]/10 hover:border-[#711612]/30 text-slate-900 hover:text-[#711612] text-xs font-mono font-bold border border-slate-200 transition inline-flex items-center gap-1.5 group cursor-pointer"
+                              className="whitespace-nowrap min-h-[40px] px-3 py-1 rounded-lg bg-slate-100 hover:bg-[#711612]/10 hover:border-[#711612]/30 text-slate-900 hover:text-[#711612] text-xs font-mono font-bold border border-slate-200 transition inline-flex items-center gap-1.5 group cursor-pointer"
                               title="Click to view all orders for this customer"
                             >
                               <span>{count} Orders</span>
@@ -412,21 +484,21 @@ export const AdminCustomers: React.FC = () => {
                         <div className="flex items-center justify-end gap-2">
                           <button
                             onClick={() => setViewCustomer(cust)}
-                            className="p-2 rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
+                            className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
                             title="View Customer Details"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => handleOpenEdit(cust)}
-                            className="p-2 rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
+                            className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
                             title="Edit Customer Info"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => setDeleteConfirmCust(cust)}
-                            className="p-2 rounded-lg bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
+                            className="w-10 h-10 flex items-center justify-center rounded-lg bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
                             title="Delete Customer"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -439,6 +511,7 @@ export const AdminCustomers: React.FC = () => {
               </tbody>
             </table>
           </div>
+          )}
 
           {/* Pagination Footer */}
           <div className="bg-slate-50 px-4 py-3 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">

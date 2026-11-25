@@ -1,3 +1,4 @@
+import { useAdminCards } from '../utils/useMediaQuery';
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -16,6 +17,8 @@ import { LoadErrorBanner } from '../components/LoadErrorBanner';
 const ITEMS_PER_PAGE = 10;
 
 export const AdminDashboard: React.FC = () => {
+  // Phones and tablets: order/customer cards instead of a wide table (status and actions always visible)
+  const showCards = useAdminCards();
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -204,7 +207,40 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Orders Table */}
+          {/* Orders: cards below 1280px (status + View always visible), table from 1280px up */}
+          {showCards ? (
+          <div className="divide-y divide-slate-200" data-testid="dashboard-order-cards">
+            {loading && orders.length === 0 ? (
+              <div className="py-12 text-center text-slate-400 text-xs">Loading orders...</div>
+            ) : paginatedOrders.length === 0 ? (
+              <div className="py-12 text-center text-slate-400 text-xs">
+                {loadError ? 'Orders could not be loaded. Press Retry above.' : 'No orders match your search criteria.'}
+              </div>
+            ) : (
+              paginatedOrders.map(ord => (
+                <div key={ord.orderId} className="px-4 py-3 flex items-center gap-3">
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono font-bold text-[#711612] text-xs whitespace-nowrap">{ord.orderId}</span>
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap ${getStatusBadge(ord.status)}`}>
+                        {ord.status}
+                      </span>
+                    </div>
+                    <div dir="auto" className="text-xs font-semibold text-slate-900 truncate text-left" title={ord.customerName}>{ord.customerName}</div>
+                    <div dir="auto" className="text-[11px] text-slate-500 truncate text-left" title={ord.productName}>{ord.productName}</div>
+                  </div>
+                  <button
+                    onClick={() => openFull(ord, setSelectedOrder)}
+                    className="min-h-[40px] px-3 bg-[#711612]/10 hover:bg-[#711612] text-[#711612] hover:text-white rounded font-semibold text-xs transition inline-flex items-center gap-1 flex-shrink-0"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>View</span>
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+          ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -237,7 +273,7 @@ export const AdminDashboard: React.FC = () => {
                         {ord.orderId}
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-900">{ord.customerName}</div>
+                        <div dir="auto" className="font-semibold text-slate-900 truncate max-w-[12rem] text-left" title={ord.customerName}>{ord.customerName}</div>
                         <div className="text-[10px] text-slate-400">{ord.phone}</div>
                       </td>
                       <td className="py-3.5 px-4 max-w-xs truncate font-medium">
@@ -271,6 +307,7 @@ export const AdminDashboard: React.FC = () => {
               </tbody>
             </table>
           </div>
+          )}
 
           {/* Pagination Footer */}
           <div className="bg-slate-50 px-4 py-3 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">

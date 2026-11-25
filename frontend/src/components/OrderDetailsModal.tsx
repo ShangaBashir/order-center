@@ -77,14 +77,14 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-fade-in">
       <div className="relative bg-white rounded-lg shadow-2xl max-w-4xl w-full my-8 overflow-hidden border border-slate-200">
         
-        {/* Modal Header */}
-        <div className="bg-[#711612] text-white px-6 py-5 flex items-center justify-between border-b border-[#D4AF37]/30">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-[#D4AF37]/20 text-[#D4AF37] rounded-md font-mono font-bold text-sm border border-[#D4AF37]/40">
+        {/* Modal Header: on phones the actions get their own row; the close (X) button always stays visible */}
+        <div className="relative bg-[#711612] text-white ps-4 pe-14 sm:ps-6 sm:pe-16 py-4 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#D4AF37]/30">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 bg-[#D4AF37]/20 text-[#D4AF37] rounded-md font-mono font-bold text-sm border border-[#D4AF37]/40 whitespace-nowrap">
               {order.orderId}
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-bold">Order Details</h2>
                 <span className={`px-2.5 py-0.5 rounded text-xs font-bold border shadow-xs ${getStatusBadge(order.status)}`}>
                   {order.status}
@@ -97,25 +97,27 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
           <div className="flex items-center gap-2">
             <button
               onClick={() => onEditOrder(order)}
-              className="px-3 py-1.5 rounded text-xs font-semibold bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5 transition"
+              className="min-h-[40px] px-3.5 py-2 rounded text-xs font-semibold bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5 transition"
             >
               <Edit className="w-3.5 h-3.5" />
               <span>Edit</span>
             </button>
             <button
               onClick={handleFirstDeleteClick}
-              className="px-3 py-1.5 rounded text-xs font-semibold bg-red-600/80 hover:bg-red-600 text-white flex items-center gap-1.5 transition"
+              className="min-h-[40px] px-3.5 py-2 rounded text-xs font-semibold bg-red-600/80 hover:bg-red-600 text-white flex items-center gap-1.5 transition"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete</span>
             </button>
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-md hover:bg-white/10 text-white/80 hover:text-white transition ml-2"
-            >
-              <X className="w-6 h-6" />
-            </button>
           </div>
+          <button
+            onClick={onClose}
+            aria-label="Close"
+            title="Close"
+            className="absolute top-3 end-3 sm:top-1/2 sm:-translate-y-1/2 w-10 h-10 flex items-center justify-center rounded-md hover:bg-white/10 text-white/80 hover:text-white transition"
+          >
+            <X className="w-6 h-6" />
+          </button>
         </div>
 
         {/* Modal Body */}

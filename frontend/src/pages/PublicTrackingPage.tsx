@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import {
-  Search, Package, AlertCircle, ArrowLeft, Lock, Sparkles
+  Search, Package, AlertCircle, ArrowLeft, Lock, Sparkles, XCircle
 } from 'lucide-react';
 import { orderApi } from '../api';
 import { PublicTrackingData } from '../types';
-import { OrderProgressStepper } from '../components/OrderProgressStepper';
+import { OrderProgressStepper, getProgressStepIndex } from '../components/OrderProgressStepper';
 import { useRealtimeTracking } from '../utils/realtime';
-import { formatDisplayDate, formatDateTime, formatOrderPrice } from '../utils/formatters';
+import { formatOrderPrice } from '../utils/formatters';
+import { useLocalDates } from '../utils/localDates';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { accessErrorText, isAccountFixable } from '../utils/accessError';
@@ -17,6 +18,7 @@ export const PublicTrackingPage: React.FC = () => {
   const navigate = useNavigate();
   const { user, isAuthenticated } = useAuth();
   const { t } = useLanguage();
+  const { date: localDate, dateTime: localDateTime } = useLocalDates();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialId = searchParams.get('id') || searchParams.get('q') || '';
 
@@ -25,7 +27,17 @@ export const PublicTrackingPage: React.FC = () => {
   const [orderIdInput, setOrderIdInput] = useState(initialId);
   const [trackingData, setTrackingData] = useState<PublicTrackingData | null>(null);
   const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  // The error is kept as the server's answer (or a text key) and translated when shown, so the text
+  // follows the visitor's language even if it changes after the error arrived.
+  const [errorInfo, setErrorInfo] = useState<{ err?: any; key?: string } | null>(null);
+  const setErrorMsg = (v: '' | { err?: any; key?: string }) => setErrorInfo(v ? v : null);
+  const errorMsg = !errorInfo
+    ? ''
+    : errorInfo.key
+      ? t(errorInfo.key)
+      : (errorInfo.err?.status === 404 && !errorInfo.err?.code)
+        ? t('track.notFound')
+        : accessErrorText(errorInfo.err, t, t('track.notFound'));
   const [errorFixable, setErrorFixable] = useState(false);
   // The server asked for sign-in (401): show a "Sign in to track" button
   const [needsSignIn, setNeedsSignIn] = useState(false);
@@ -57,7 +69,7 @@ export const PublicTrackingPage: React.FC = () => {
         setSearchParams({ id: idToSearch.trim() }, { replace: true });
       }
     } catch (err: any) {
-      setErrorMsg(accessErrorText(err, t, t('track.notFound')));
+      setErrorMsg({ err });
       setErrorFixable(isAccountFixable(err));
       setNeedsSignIn(err?.status === 401 || err?.code === 'SIGN_IN_REQUIRED');
     } finally {
@@ -77,9 +89,9 @@ export const PublicTrackingPage: React.FC = () => {
         setTrackingData(null);
         setTrackedId('');
         setNeedsSignIn(true);
-        setErrorMsg(accessErrorText(err, t, t('track.notFound')));
+        setErrorMsg({ err });
       } else if (err?.status === 404 || (err.message && err.message.toLowerCase().includes('not found'))) {
-        setErrorMsg(t('track.notFound'));
+        setErrorMsg({ key: 'track.notFound' });
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -91,7 +103,7 @@ export const PublicTrackingPage: React.FC = () => {
   const { isLivePulse } = useRealtimeTracking(activeLookupId, (event) => {
     if (!activeLookupId) return;
     if (event.type === 'ORDER_DELETED') {
-      setErrorMsg(t('track.deleted'));
+      setErrorMsg({ key: 'track.deleted' });
       setTrackingData(null);
       setTrackedId('');
     } else {
@@ -113,6 +125,8 @@ export const PublicTrackingPage: React.FC = () => {
       fetchTracking(initialId.trim());
     }
   }, []);
+
+  const isCanceledOrder = !!trackingData && getProgressStepIndex(trackingData.status) === -1;
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,7 +155,7 @@ export const PublicTrackingPage: React.FC = () => {
           <div>
             <button
               onClick={handleGoBack}
-              className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 hover:text-[#711612] transition bg-white hover:bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200 shadow-sm"
+              className="inline-flex items-center gap-2 min-h-[40px] text-xs font-bold text-slate-600 hover:text-[#711612] transition bg-white hover:bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200 shadow-sm"
             >
               <ArrowLeft className="w-4 h-4 text-[#711612] rtl:rotate-180" />
               <span>{t('track.back')}</span>
@@ -157,7 +171,7 @@ export const PublicTrackingPage: React.FC = () => {
               </div>
               <Link
                 to="/account"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#711612] text-amber-300 hover:text-white font-bold text-xs shadow-sm flex-shrink-0"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#711612] text-amber-300 hover:text-white font-bold text-xs shadow-sm flex-shrink-0"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>{t('track.becomeCustomer')}</span>
@@ -195,7 +209,7 @@ export const PublicTrackingPage: React.FC = () => {
                     onChange={e => setOrderIdInput(e.target.value)}
                     placeholder={t('track.placeholder')}
                     dir="ltr"
-                    className="w-full pl-12 pr-4 py-3 text-base border-2 border-slate-300 rounded-lg focus:border-[#711612] font-mono font-bold tracking-wide shadow-sm text-slate-900"
+                    className="w-full pl-12 pr-4 py-3 text-base border-2 border-slate-300 rounded-lg focus:border-[#711612] font-mono font-bold tracking-wide shadow-sm text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-sm"
                   />
                 </div>
               </div>
@@ -224,7 +238,7 @@ export const PublicTrackingPage: React.FC = () => {
               <div className="space-y-1">
                 <span className="block">{errorMsg}</span>
                 {errorFixable && (
-                  <Link to="/account" className="inline-block text-xs font-bold text-[#711612] underline">
+                  <Link to="/account" className="inline-flex items-center min-h-[40px] text-xs font-bold text-[#711612] underline">
                     {t('access.openAccount')}
                   </Link>
                 )}
@@ -232,7 +246,7 @@ export const PublicTrackingPage: React.FC = () => {
                   <Link
                     to="/login"
                     data-testid="track-sign-in"
-                    className="inline-flex items-center gap-1.5 mt-1 px-3.5 py-1.5 rounded-lg bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold shadow-sm"
+                    className="inline-flex items-center gap-1.5 mt-1 min-h-[40px] px-3.5 py-1.5 rounded-lg bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold shadow-sm"
                   >
                     <Lock className="w-3.5 h-3.5" />
                     <span>{t('track.signIn')}</span>
@@ -252,12 +266,12 @@ export const PublicTrackingPage: React.FC = () => {
                   <span className="text-xs uppercase tracking-wider text-[#D4AF37] font-bold block mb-1">
                     {t('track.orderId')}: <bdi dir="ltr">{trackingData.orderId}</bdi>
                   </span>
-                  <h2 className="text-xl sm:text-2xl font-bold">{trackingData.productName}</h2>
+                  <h2 className="text-xl sm:text-2xl font-bold break-words"><bdi>{trackingData.productName}</bdi></h2>
                   <div className="flex flex-wrap items-center gap-2.5 mt-2 text-xs text-white/80">
                     {trackingData.customerName && (
                       <>
                         <span className="font-bold text-white bg-white/20 px-2.5 py-0.5 rounded-full border border-white/30">
-                          {t('track.customer')}: {trackingData.customerName}
+                          {t('track.customer')}: <bdi>{trackingData.customerName}</bdi>
                         </span>
                         <span>•</span>
                       </>
@@ -274,6 +288,18 @@ export const PublicTrackingPage: React.FC = () => {
                   </div>
                 </div>
 
+                {isCanceledOrder ? (
+                  <div data-testid="track-status-canceled" className="p-4 rounded-lg border text-end sm:min-w-[200px] bg-red-950/40 border-red-300/60">
+                    <div className="flex items-center justify-end gap-1.5 mb-1">
+                      <XCircle className="w-3.5 h-3.5 text-red-200" />
+                      <span className="text-[10px] text-white/70 uppercase tracking-wider">{t('track.currentStatus')}</span>
+                    </div>
+                    <span className="inline-block text-base sm:text-lg font-extrabold text-white bg-red-600 px-3 py-0.5 rounded-md mt-0.5">{t('track.canceledStatus')}</span>
+                    <span className="text-[10px] text-white/60 block mt-1.5">
+                      {t('track.updated')}: <bdi>{localDateTime(trackingData.updatedAt || '')}</bdi>
+                    </span>
+                  </div>
+                ) : (
                 <div className={`p-4 rounded-lg border text-end sm:min-w-[200px] transition-all duration-300 ${
                   isLivePulse 
                     ? 'bg-emerald-500/30 border-emerald-400 ring-2 ring-emerald-400' 
@@ -291,16 +317,17 @@ export const PublicTrackingPage: React.FC = () => {
                   <span className="text-[10px] text-white/70 uppercase tracking-wider block">{t('track.currentStatus')}</span>
                   <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block mt-0.5">{statusLabel(trackingData.status, t)}</span>
                   <span className="text-[10px] text-white/60 block mt-1">
-                    {t('track.updated')}: <bdi dir="ltr">{formatDateTime(trackingData.updatedAt || '')}</bdi>
+                    {t('track.updated')}: <bdi>{localDateTime(trackingData.updatedAt || '')}</bdi>
                   </span>
                 </div>
+                )}
               </div>
 
               {/* Shipping Overview Cards */}
-              <div className="p-6 grid grid-cols-2 sm:grid-cols-4 gap-4 bg-slate-50/70">
-                <div className="bg-white p-3.5 rounded-md border border-slate-200">
+              <div className={`p-6 grid grid-cols-2 gap-4 bg-slate-50/70 ${isCanceledOrder ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}>
+                <div className={`bg-white p-3.5 rounded-md border border-slate-200 min-w-0 ${isCanceledOrder ? 'col-span-2 sm:col-span-1' : ''}`}>
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.customer')}</span>
-                  <span className="text-xs font-bold text-slate-800 block mt-0.5 truncate" title={trackingData.customerName || t('track.na')}>{trackingData.customerName || t('track.na')}</span>
+                  <span dir="auto" className="text-xs font-bold text-slate-800 block mt-0.5 truncate text-start" title={trackingData.customerName || t('track.na')}>{trackingData.customerName || t('track.na')}</span>
                 </div>
                 <div className="bg-white p-3.5 rounded-md border border-slate-200">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.origin')}</span>
@@ -310,10 +337,13 @@ export const PublicTrackingPage: React.FC = () => {
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.destination')}</span>
                   <span className="text-xs font-bold text-slate-800 block mt-0.5">{placeLabel('country', trackingData.destinationCountry, t)}</span>
                 </div>
-                <div className="bg-white p-3.5 rounded-md border border-slate-200">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.eta')}</span>
-                  <span className="text-xs font-bold text-[#711612] block mt-0.5">{trackingData.estimatedDelivery ? formatDisplayDate(trackingData.estimatedDelivery) : t('progress.pending')}</span>
-                </div>
+                {/* A canceled order will not be delivered: no estimated delivery */}
+                {!isCanceledOrder && (
+                  <div className="bg-white p-3.5 rounded-md border border-slate-200">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.eta')}</span>
+                    <span className="text-xs font-bold text-[#711612] block mt-0.5"><bdi>{localDate(trackingData.estimatedDelivery)}</bdi></span>
+                  </div>
+                )}
               </div>
 
               {/* Visual Order Timeline */}

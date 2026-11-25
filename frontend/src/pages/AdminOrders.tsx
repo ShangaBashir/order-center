@@ -1,3 +1,4 @@
+import { useAdminCards } from '../utils/useMediaQuery';
 import React, { useState, useEffect } from 'react';
 import { phoneKey } from '../utils/phoneKey';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -20,6 +21,8 @@ import { ImageIcon } from 'lucide-react';
 const ITEMS_PER_PAGE = 10;
 
 export const AdminOrders: React.FC = () => {
+  // Phones and tablets: order/customer cards instead of a wide table (status and actions always visible)
+  const showCards = useAdminCards();
   const { formatPriceWithIqd } = useSettings();
   const [searchParams, setSearchParams] = useSearchParams();
   const [orders, setOrders] = useState<AdminOrder[]>([]);
@@ -151,7 +154,8 @@ export const AdminOrders: React.FC = () => {
 
       // Smoothly scroll to the updated order row
       setTimeout(() => {
-        const el = document.getElementById(`order-row-${orderId}`);
+        const row = document.getElementById(`order-row-${orderId}`);
+        const el = row && row.offsetParent ? row : document.getElementById(`order-card-${orderId}`);
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
@@ -318,19 +322,105 @@ export const AdminOrders: React.FC = () => {
           </div>
         </div>
 
-        {/* Complete Order Table */}
+        {/* Complete Order Table (cards below 1280px, table from 1280px up) */}
         <div className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
+          {/* Phone / tablet: one card per order, status and actions always visible */}
+          {showCards ? (
+          <div className="divide-y divide-slate-200" data-testid="orders-cards">
+            {loading ? (
+              <div className="py-12 text-center text-slate-400 text-sm">Loading orders...</div>
+            ) : paginatedOrders.length === 0 ? (
+              <div className="py-12 text-center text-slate-400 text-sm">
+                {loadError ? 'Orders could not be loaded. Press Retry above.' : 'No orders found matching filter criteria.'}
+              </div>
+            ) : (
+              paginatedOrders.map(ord => (
+                <div
+                  key={ord.orderId}
+                  id={`order-card-${ord.orderId}`}
+                  data-testid="order-card"
+                  className={`p-4 space-y-2.5 transition-all duration-500 ${
+                    highlightedOrderId === ord.orderId ? 'bg-amber-100/90 ring-2 ring-amber-400/80' : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono font-bold text-[#711612] text-sm whitespace-nowrap">{ord.orderId}</div>
+                      <Link
+                        to={`/admin/customers?search=${encodeURIComponent(ord.customerName)}&phone=${encodeURIComponent(ord.phone || '')}`}
+                        dir="auto"
+                        className="block font-bold text-slate-900 text-sm hover:text-[#711612] hover:underline truncate text-left"
+                        title={ord.customerName}
+                      >
+                        {ord.customerName}
+                      </Link>
+                      {ord.phone && <div className="text-xs text-slate-400 font-mono">{ord.phone}</div>}
+                    </div>
+                    <span className={`inline-flex items-center px-2.5 py-1 rounded text-xs font-bold border whitespace-nowrap flex-shrink-0 ${getStatusBadge(ord.status)}`}>
+                      {ord.status}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2.5 text-sm min-w-0">
+                    {ord.productImage ? (
+                      <img src={ord.productImage} alt="" className="w-8 h-8 rounded-md object-cover border border-slate-200 bg-white flex-shrink-0" />
+                    ) : ord.productImageOmitted ? (
+                      <span title="Uploaded photo: open the order to see it" className="w-8 h-8 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center flex-shrink-0">
+                        <ImageIcon className="w-4 h-4 text-slate-400" />
+                      </span>
+                    ) : null}
+                    <span dir="auto" className="truncate font-medium text-slate-700 text-left" title={ord.productName}>{ord.productName}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs text-slate-500">
+                      <span className="font-bold text-slate-800 text-sm">{formatPriceWithIqd(ord.totalPrice).combinedStr}</span>
+                      <span className="mx-1.5">·</span>
+                      <span>Est. {formatDisplayDate(ord.estimatedDelivery)}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => openDetails(ord)}
+                        className="w-10 h-10 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
+                        title="View Order Details & Timeline"
+                        aria-label="View Order Details & Timeline"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => handleOpenEdit(ord)}
+                        className="w-10 h-10 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-[#711612] hover:text-white transition"
+                        title="Edit Order Info"
+                        aria-label="Edit Order Info"
+                      >
+                        <Edit className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => setDeleteFirstConfirm(ord)}
+                        className="w-10 h-10 flex items-center justify-center rounded bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
+                        title="Delete Order"
+                        aria-label="Delete Order"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-100/70 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  <th className="py-4 px-4">Order ID</th>
-                  <th className="py-4 px-4">Customer</th>
-                  <th className="py-4 px-4">Product</th>
-                  <th className="py-4 px-4">Price</th>
-                  <th className="py-4 px-4">Status</th>
-                  <th className="py-4 px-4">Est. Delivery</th>
-                  <th className="py-4 px-4 text-right">Actions</th>
+                  <th className="py-4 px-3">Order ID</th>
+                  <th className="py-4 px-3">Customer</th>
+                  <th className="py-4 px-3">Product</th>
+                  <th className="py-4 px-3">Price</th>
+                  <th className="py-4 px-3">Status</th>
+                  {/* Wide screens only: on smaller desktops the date sits under the status, so the table fits */}
+                  <th className="py-4 px-3 hidden 2xl:table-cell">Est. Delivery</th>
+                  <th className="py-4 px-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm text-slate-700">
@@ -357,7 +447,7 @@ export const AdminOrders: React.FC = () => {
                           : 'hover:bg-slate-50/80'
                       }`}
                     >
-                      <td className="py-4 px-4 font-mono font-bold text-[#711612] text-sm">
+                      <td className="py-4 px-3 font-mono font-bold text-[#711612] text-sm whitespace-nowrap">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span>{ord.orderId}</span>
                           {highlightedOrderId === ord.orderId && (
@@ -367,19 +457,19 @@ export const AdminOrders: React.FC = () => {
                           )}
                         </div>
                       </td>
-                      <td className="py-4 px-4">
+                      <td className="py-4 px-3 max-w-[13rem]">
                         <Link
                           to={`/admin/customers?search=${encodeURIComponent(ord.customerName)}&phone=${encodeURIComponent(ord.phone || '')}`}
-                          className="font-bold text-slate-900 text-sm hover:text-[#711612] hover:underline inline-flex items-center gap-1.5 group transition-colors"
+                          className="font-bold text-slate-900 text-sm hover:text-[#711612] hover:underline inline-flex items-center gap-1.5 group transition-colors max-w-full"
                           title={`View ${ord.customerName} in Customers Directory`}
                         >
-                          <span>{ord.customerName}</span>
+                          <span dir="auto" className="truncate min-w-0 text-left">{ord.customerName}</span>
                           <ExternalLink className="w-3 h-3 text-[#711612] opacity-0 group-hover:opacity-100 transition-opacity" />
                         </Link>
                         <div className="text-xs text-slate-400 font-mono mt-0.5">{ord.phone}</div>
                       </td>
-                      <td className="py-4 px-4 max-w-xs font-medium text-sm">
-                        <div className="flex items-center gap-2.5">
+                      <td className="py-4 px-3 max-w-[14rem] font-medium text-sm">
+                        <div className="flex items-center gap-2.5 min-w-0">
                           {ord.productImage ? (
                             <img
                               src={ord.productImage}
@@ -394,10 +484,10 @@ export const AdminOrders: React.FC = () => {
                           <span className="truncate">{ord.productName}</span>
                         </div>
                       </td>
-                      <td className="py-4 px-4 font-bold text-slate-800 text-sm">
+                      <td className="py-4 px-3 font-bold text-slate-800 text-sm">
                         {formatPriceWithIqd(ord.totalPrice).combinedStr}
                       </td>
-                      <td className="py-4 px-4">
+                      <td className="py-4 px-3">
                         <div className="flex flex-col gap-1">
                           <span className={`inline-flex items-center px-2.5 py-1 rounded text-xs font-bold border w-fit ${getStatusBadge(ord.status)}`}>
                             {ord.status}
@@ -405,9 +495,13 @@ export const AdminOrders: React.FC = () => {
                           <span className="text-[10px] text-slate-500 font-mono font-medium">
                             {formatDateTime(ord.updatedAt || ord.createdAt || (ord.statusHistory && ord.statusHistory[ord.statusHistory.length - 1]?.date))}
                           </span>
+                          <span className="2xl:hidden text-[11px] text-slate-600 font-medium">
+                            Est. {formatDisplayDate(ord.estimatedDelivery)}
+                            {ord.approximateDeliveryDate && <span className="text-amber-800 font-semibold"> · Close: {formatDisplayDate(ord.approximateDeliveryDate)}</span>}
+                          </span>
                         </div>
                       </td>
-                      <td className="py-4 px-4 font-medium text-slate-700 text-sm">
+                      <td className="py-4 px-3 font-medium text-slate-700 text-sm hidden 2xl:table-cell">
                         <div>{formatDisplayDate(ord.estimatedDelivery)}</div>
                         {ord.approximateDeliveryDate && (
                           <div className="text-[11px] text-amber-800 font-semibold mt-0.5">
@@ -415,25 +509,25 @@ export const AdminOrders: React.FC = () => {
                           </div>
                         )}
                       </td>
-                      <td className="py-4 px-4 text-right">
+                      <td className="py-4 px-3 text-right">
                         <div className="flex items-center justify-end gap-2">
                           <button
                             onClick={() => openDetails(ord)}
-                            className="p-2 rounded bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
+                            className="w-10 h-10 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
                             title="View Order Details & Timeline"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => handleOpenEdit(ord)}
-                            className="p-2 rounded bg-slate-100 hover:bg-[#711612] text-[#711612] hover:text-white transition"
+                            className="w-10 h-10 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-[#711612] hover:text-white transition"
                             title="Edit Order Info"
                           >
                             <Edit className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => setDeleteFirstConfirm(ord)}
-                            className="p-2 rounded bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
+                            className="w-10 h-10 flex items-center justify-center rounded bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
                             title="Delete Order"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -446,6 +540,7 @@ export const AdminOrders: React.FC = () => {
               </tbody>
             </table>
           </div>
+          )}
 
           {/* Pagination Footer */}
           <div className="bg-slate-50 px-4 py-3 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
