@@ -60,6 +60,10 @@ export interface AdminOrder {
   status: OrderStatus;
   statusHistory: StatusHistoryItem[];
   notes?: string;
+  // USD->IQD rate used when the order was saved (older orders do not have it)
+  exchangeRate?: number;
+  // Set by the admin order list when the uploaded photo was left out (load the full order to see it)
+  productImageOmitted?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

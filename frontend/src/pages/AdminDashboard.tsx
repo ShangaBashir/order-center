@@ -1,15 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ShoppingBag, Clock, CheckCircle2, Search, PlusCircle,
-  Eye, TrendingUp, ChevronLeft, ChevronRight, Building2
+  ShoppingBag, Search, PlusCircle,
+  Eye, TrendingUp, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { orderApi } from '../api';
-import { AdminOrder, OrderStatus, ALL_ORDER_STATUSES } from '../types';
+import { AdminOrder, OrderStatus } from '../types';
 import { OrderDetailsModal } from '../components/OrderDetailsModal';
 import { EditOrderModal } from '../components/EditOrderModal';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
+import { getStatusBadgeClass, DASHBOARD_STATUSES } from '../utils/orderStatus';
+import { LoadErrorBanner } from '../components/LoadErrorBanner';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -22,13 +24,31 @@ export const AdminDashboard: React.FC = () => {
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
   const [editOrder, setEditOrder] = useState<AdminOrder | null>(null);
 
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const loadOrders = async () => {
+    setLoading(true);
     try {
       const data = await orderApi.getOrders();
       setOrders(data);
-    } catch (err) {
+      setLoadError(null);
+    } catch (err: any) {
+      // Keep the last loaded orders and say so, instead of showing 0 orders
       console.error('Failed to load orders', err);
+      setLoadError(err?.message || 'Could not load orders.');
+    } finally {
+      setLoading(false);
     }
+  };
+
+  // The list leaves out uploaded photos: open details/edit with the full order
+  const openFull = async (ord: AdminOrder, setter: (o: AdminOrder | null) => void) => {
+    setter(ord);
+    try {
+      const full = await orderApi.getOrder(ord.orderId);
+      setter(full);
+    } catch (e) {}
   };
 
   useEffect(() => {
@@ -41,9 +61,8 @@ export const AdminDashboard: React.FC = () => {
 
   // Stats calculation
   const totalOrders = orders.length;
-  const purchasedOrders = orders.filter(o => o.status === 'Purchased').length;
-  const inOfficeOrders = orders.filter(o => o.status === 'In Office').length;
-  const arrivedOrders = orders.filter(o => o.status === 'Arrived').length;
+  const countByStatus = (st: string) => orders.filter(o => o.status === st).length;
+  const showNumbers = !loadError || orders.length > 0;
 
   // Filtered recent orders
   const filteredOrders = orders.filter(o => {
@@ -83,17 +102,7 @@ export const AdminDashboard: React.FC = () => {
     await loadOrders();
   };
 
-  const getStatusBadge = (status: OrderStatus) => {
-    switch (status) {
-      case 'Arrived':
-        return 'bg-emerald-100 text-emerald-800 border-emerald-300';
-      case 'In Office':
-        return 'bg-blue-100 text-blue-800 border-blue-300';
-      case 'Purchased':
-      default:
-        return 'bg-amber-100 text-amber-800 border-amber-300';
-    }
-  };
+  const getStatusBadge = (status: OrderStatus) => getStatusBadgeClass(status);
 
   return (
     <AdminLayout title="Dashboard Overview">
@@ -117,60 +126,43 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* 4 Statistics Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          
-          {/* Total Orders */}
-          <div className="bg-white p-5 rounded-lg border border-slate-200 shadow-sm hover:shadow-md transition">
+        {loadError && <LoadErrorBanner message={loadError} onRetry={loadOrders} retrying={loading} />}
+
+        {/* Statistics cards: total + one per status */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4" data-testid="status-cards">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('ALL')}
+            className={`text-left bg-white p-5 rounded-lg border shadow-sm hover:shadow-md transition ${statusFilter === 'ALL' ? 'border-[#711612] ring-1 ring-[#711612]' : 'border-slate-200'}`}
+          >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Total Orders</span>
               <div className="p-2 rounded-md bg-slate-100 text-slate-700">
                 <ShoppingBag className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-2xl font-bold text-slate-900 mt-3">{totalOrders}</div>
+            <div className="text-2xl font-bold text-slate-900 mt-3">{showNumbers ? totalOrders : '—'}</div>
             <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-1 font-medium">
               <TrendingUp className="w-3 h-3 text-emerald-600" />
               <span>All registered orders</span>
             </div>
-          </div>
+          </button>
 
-          {/* Purchased */}
-          <div className="bg-white p-5 rounded-lg border border-amber-200 shadow-sm hover:shadow-md transition">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-amber-700 uppercase tracking-wider">Purchased</span>
-              <div className="p-2 rounded-md bg-amber-50 text-amber-600">
-                <Clock className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-2xl font-bold text-amber-600 mt-3">{purchasedOrders}</div>
-            <div className="text-[11px] text-slate-500 mt-1">Item bought from supplier</div>
-          </div>
-
-          {/* In Office */}
-          <div className="bg-white p-5 rounded-lg border border-blue-200 shadow-sm hover:shadow-md transition">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-blue-700 uppercase tracking-wider">In Office</span>
-              <div className="p-2 rounded-md bg-blue-50 text-blue-600">
-                <Building2 className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-2xl font-bold text-blue-600 mt-3">{inOfficeOrders}</div>
-            <div className="text-[11px] text-slate-500 mt-1">Processing at office hub</div>
-          </div>
-
-          {/* Arrived */}
-          <div className="bg-white p-5 rounded-lg border border-emerald-200 shadow-sm hover:shadow-md transition">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider">Arrived</span>
-              <div className="p-2 rounded-md bg-emerald-50 text-emerald-600">
-                <CheckCircle2 className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-2xl font-bold text-emerald-600 mt-3">{arrivedOrders}</div>
-            <div className="text-[11px] text-slate-500 mt-1">Arrived & ready</div>
-          </div>
-
+          {DASHBOARD_STATUSES.map(({ status, hint }) => (
+            <button
+              key={status}
+              type="button"
+              data-status={status}
+              onClick={() => setStatusFilter(statusFilter === status ? 'ALL' : status)}
+              className={`text-left bg-white p-5 rounded-lg border shadow-sm hover:shadow-md transition ${statusFilter === status ? 'border-[#711612] ring-1 ring-[#711612]' : 'border-slate-200'}`}
+            >
+              <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border w-fit ${getStatusBadgeClass(status)}`}>
+                {status}
+              </span>
+              <div className="text-2xl font-bold text-slate-900 mt-3">{showNumbers ? countByStatus(status) : '—'}</div>
+              <div className="text-[11px] text-slate-500 mt-1">{hint}</div>
+            </button>
+          ))}
         </div>
 
         {/* Recent Orders Section */}
@@ -202,9 +194,9 @@ export const AdminDashboard: React.FC = () => {
                 onChange={e => setStatusFilter(e.target.value)}
                 className="w-full sm:w-auto text-xs border border-slate-300 rounded-md py-1.5 px-3 bg-white font-medium text-slate-700"
               >
-                <option value="ALL">All Statuses ({ALL_ORDER_STATUSES.length})</option>
-                {ALL_ORDER_STATUSES.map(st => (
-                  <option key={st} value={st}>{st}</option>
+                <option value="ALL">All Statuses</option>
+                {DASHBOARD_STATUSES.map(({ status: st }) => (
+                  <option key={st} value={st}>{st} ({countByStatus(st)})</option>
                 ))}
               </select>
             </div>
@@ -224,10 +216,16 @@ export const AdminDashboard: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-xs text-slate-700">
-                {paginatedOrders.length === 0 ? (
+                {loading && orders.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-12 text-center text-slate-400">
-                      No orders match your search criteria.
+                      Loading orders...
+                    </td>
+                  </tr>
+                ) : paginatedOrders.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-slate-400">
+                      {loadError ? 'Orders could not be loaded. Press Retry above.' : 'No orders match your search criteria.'}
                     </td>
                   </tr>
                 ) : (
@@ -258,7 +256,7 @@ export const AdminDashboard: React.FC = () => {
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <button
-                          onClick={() => setSelectedOrder(ord)}
+                          onClick={() => openFull(ord, setSelectedOrder)}
                           className="px-2.5 py-1 bg-[#711612]/10 hover:bg-[#711612] text-[#711612] hover:text-white rounded font-semibold text-[11px] transition inline-flex items-center gap-1"
                         >
                           <Eye className="w-3 h-3" />

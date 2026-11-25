@@ -18,6 +18,7 @@ import { useRealtimeOrders } from '../utils/realtime';
 import { useLanguage } from '../context/LanguageContext';
 import { accessErrorText } from '../utils/accessError';
 import { safeUrl } from '../utils/safeUrl';
+import { useFeature, useFeatureFlags } from '../context/FeatureFlagsContext';
 
 export const UserAccountPage: React.FC = () => {
   const { user, isAuthenticated, logout, linkCustomerId, loading, updateCurrentUser } = useAuth();
@@ -124,6 +125,10 @@ export const UserAccountPage: React.FC = () => {
 
   // Edit name and phone
   const [editingProfile, setEditingProfile] = useState(false);
+  // Switches: Admin -> Settings -> Website sections -> customerProfileEdit / addOrderByOrderId
+  const profileEditOn = useFeature('customerProfileEdit');
+  const { reload: reloadFeatureFlags } = useFeatureFlags();
+  const claimOn = useFeature('addOrderByOrderId');
   const [profileForm, setProfileForm] = useState({ name: '', phone: '' });
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState('');
@@ -165,6 +170,8 @@ export const UserAccountPage: React.FC = () => {
       setProfileSuccess('Your details have been saved.');
       setEditingProfile(false);
     } catch (err: any) {
+      // Switched off by the owner while this page was open: refresh the switches so the form closes
+      if (err?.code === 'FEATURE_DISABLED') { setEditingProfile(false); reloadFeatureFlags(); }
       setProfileError(err?.message || 'Could not save your details.');
     } finally {
       setProfileSaving(false);
@@ -243,6 +250,7 @@ export const UserAccountPage: React.FC = () => {
       setClaimId('');
       await fetchUserOrders(true);
     } catch (err: any) {
+      if (err?.code === 'FEATURE_DISABLED') reloadFeatureFlags();
       setClaimError(accessErrorText(err, t, 'Could not add this order'));
     } finally {
       setClaiming(false);
@@ -622,7 +630,7 @@ export const UserAccountPage: React.FC = () => {
                   <User className="w-4 h-4 text-[#711612]" />
                   <span>Personal Details</span>
                 </h2>
-                {user.role !== 'admin' && !editingProfile ? (
+                {user.role !== 'admin' && profileEditOn && !editingProfile ? (
                   <button
                     id="edit-profile-btn"
                     type="button"
@@ -646,7 +654,7 @@ export const UserAccountPage: React.FC = () => {
                 </div>
               )}
 
-              {editingProfile && (
+              {editingProfile && profileEditOn && (
                 <form id="profile-form" onSubmit={handleSaveProfile} className="space-y-3 p-4 rounded-xl border border-[#711612]/20 bg-amber-50/40">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -827,7 +835,7 @@ export const UserAccountPage: React.FC = () => {
                 })}
               </div>
               {/* Add order by Order ID (for orders not yet attached to this Customer ID) */}
-              <form onSubmit={handleClaimOrder} className="space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200" data-testid="claim-form">
+              {claimOn && <form onSubmit={handleClaimOrder} className="space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200" data-testid="claim-form">
                 <div>
                   <span className="block text-xs font-bold text-[#711612]">{t('claim.title')}</span>
                   <span className="block text-[11px] text-slate-500">{t('claim.hint')}</span>
@@ -873,7 +881,7 @@ export const UserAccountPage: React.FC = () => {
                     <span>{claimSuccess}</span>
                   </div>
                 )}
-              </form>
+              </form>}
 
               {loadingOrders ? (
                 <div className="p-8 text-center text-slate-400 text-xs">

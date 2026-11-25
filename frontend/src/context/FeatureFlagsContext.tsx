@@ -1,0 +1,161 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import axios from 'axios';
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+
+// Website sections the owner can switch on/off in Admin -> Settings -> Website sections.
+// Defaults must match backend/src/utils/featureFlags.ts. Labels: en, ku (Kurdish Sorani, ckb), ar.
+export interface FeatureFlagInfo {
+  name: string;
+  defaultOn: boolean;
+  label: { en: string; ku: string; ar: string };
+  hides: { en: string; ku: string; ar: string };
+}
+
+export const FEATURE_FLAGS: FeatureFlagInfo[] = [
+  {
+    name: 'customerLinkApproval',
+    defaultOn: true,
+    label: { en: 'Customer ID link approval', ku: 'پەسەندکردنی بەستنەوەی ناسنامەی کڕیار', ar: 'الموافقة على ربط رقم العميل' },
+    hides: {
+      en: 'When off, customers link their Customer ID without waiting for an admin to approve it.',
+      ku: 'کە کوژاوەیە، کڕیار ناسنامەی کڕیارەکەی دەبەستێتەوە بێ چاوەڕوانی پەسەندکردنی بەڕێوەبەر.',
+      ar: 'عند الإيقاف، يربط العميل رقم العميل دون انتظار موافقة المسؤول.',
+    },
+  },
+  {
+    name: 'addOrderByOrderId',
+    defaultOn: true,
+    label: { en: 'Add order by Order ID', ku: 'زیادکردنی داواکاری بە ژمارەی داواکاری', ar: 'إضافة طلب برقم الطلب' },
+    hides: {
+      en: 'Hides the "Add order by Order ID" form in My Account.',
+      ku: 'فۆرمی "زیادکردنی داواکاری بە ژمارەی داواکاری" لە هەژمارەکەم دەشارێتەوە.',
+      ar: 'يخفي نموذج "إضافة طلب برقم الطلب" في حسابي.',
+    },
+  },
+  {
+    name: 'customerProfileEdit',
+    defaultOn: true,
+    label: { en: 'Edit my profile', ku: 'دەستکاریکردنی پرۆفایل', ar: 'تعديل الملف الشخصي' },
+    hides: {
+      en: 'Hides the edit name and phone option in My Account.',
+      ku: 'هەڵبژاردەی گۆڕینی ناو و ژمارەی مۆبایل لە هەژمارەکەم دەشارێتەوە.',
+      ar: 'يخفي خيار تعديل الاسم ورقم الهاتف في حسابي.',
+    },
+  },
+  {
+    name: 'websiteContentHistory',
+    defaultOn: true,
+    label: { en: 'Website content history', ku: 'مێژووی ناوەڕۆکی ماڵپەڕ', ar: 'سجل محتوى الموقع' },
+    hides: {
+      en: 'Hides the version history tab in the website content editor.',
+      ku: 'بەشی مێژووی وەشانەکان لە دەستکاریکەری ناوەڕۆکی ماڵپەڕ دەشارێتەوە.',
+      ar: 'يخفي تبويب سجل النسخ في محرر محتوى الموقع.',
+    },
+  },
+  {
+    name: 'orderProgressStepper',
+    defaultOn: true,
+    label: { en: 'Order progress steps', ku: 'هەنگاوەکانی پێشکەوتنی داواکاری', ar: 'خطوات تقدم الطلب' },
+    hides: {
+      en: 'Hides the step-by-step order progress for customers; only the status badge is shown.',
+      ku: 'هەنگاوەکانی پێشکەوتنی داواکاری بۆ کڕیار دەشارێتەوە؛ تەنها باری داواکاری پیشان دەدرێت.',
+      ar: 'يخفي خطوات تقدم الطلب للعملاء؛ تظهر حالة الطلب فقط.',
+    },
+  },
+];
+
+const DEFAULT_FLAGS: Record<string, boolean> = Object.fromEntries(FEATURE_FLAGS.map(f => [f.name, f.defaultOn]));
+export const DEFAULT_USD_TO_IQD = 1500;
+const CACHE_KEY = 'ordercenter_public_settings_cache';
+
+interface PublicSettings {
+  featureFlags: Record<string, boolean>;
+  exchangeRate: { usdToIqd: number; updatedAt?: string | null };
+}
+
+interface FeatureFlagsContextType {
+  flags: Record<string, boolean>;
+  usdToIqd: number;
+  loaded: boolean;
+  reload: () => Promise<void>;
+  apply: (s: Partial<PublicSettings>) => void;
+}
+
+const readCache = (): PublicSettings | null => {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+};
+
+const FeatureFlagsContext = createContext<FeatureFlagsContextType>({
+  flags: DEFAULT_FLAGS,
+  usdToIqd: DEFAULT_USD_TO_IQD,
+  loaded: false,
+  reload: async () => {},
+  apply: () => {},
+});
+
+export const FeatureFlagsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Last known server values (cached only to avoid a flash on reload; the server always wins)
+  const cached = readCache();
+  const [flags, setFlags] = useState<Record<string, boolean>>({ ...DEFAULT_FLAGS, ...(cached?.featureFlags || {}) });
+  const [usdToIqd, setUsdToIqd] = useState<number>(Number(cached?.exchangeRate?.usdToIqd) > 0 ? Number(cached!.exchangeRate.usdToIqd) : DEFAULT_USD_TO_IQD);
+  const [loaded, setLoaded] = useState(false);
+
+  const apply = useCallback((s: Partial<PublicSettings>) => {
+    const nextFlags = { ...DEFAULT_FLAGS, ...(s.featureFlags || {}) };
+    const rate = Number(s.exchangeRate?.usdToIqd);
+    if (s.featureFlags) setFlags(nextFlags);
+    if (rate > 0) setUsdToIqd(rate);
+    try {
+      const prev = readCache() || { featureFlags: {}, exchangeRate: { usdToIqd: DEFAULT_USD_TO_IQD } };
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        featureFlags: s.featureFlags ? nextFlags : prev.featureFlags,
+        exchangeRate: rate > 0 ? { usdToIqd: rate } : prev.exchangeRate,
+      }));
+    } catch (e) {}
+  }, []);
+
+  const reload = useCallback(async () => {
+    try {
+      const res = await axios.get(`${API_BASE_URL}/settings/public`, { timeout: 15000 });
+      apply(res.data || {});
+    } catch (e) {
+      // Server unreachable: keep the last known values (defaults on first visit)
+    } finally {
+      setLoaded(true);
+    }
+  }, [apply]);
+
+  useEffect(() => {
+    reload();
+    // Another device may change the rate or a switch: refresh when the tab comes back and every minute
+    const onFocus = () => { if (document.visibilityState !== 'hidden') reload(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    const timer = window.setInterval(reload, 60000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+      window.clearInterval(timer);
+    };
+  }, [reload]);
+
+  return (
+    <FeatureFlagsContext.Provider value={{ flags, usdToIqd, loaded, reload, apply }}>
+      {children}
+    </FeatureFlagsContext.Provider>
+  );
+};
+
+export const useFeatureFlags = () => useContext(FeatureFlagsContext);
+
+// true when the named website section is switched on
+export const useFeature = (name: string): boolean => {
+  const { flags } = useContext(FeatureFlagsContext);
+  return name in flags ? flags[name] : (name in DEFAULT_FLAGS ? DEFAULT_FLAGS[name] : true);
+};

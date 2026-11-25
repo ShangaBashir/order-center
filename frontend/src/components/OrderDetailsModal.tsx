@@ -268,6 +268,11 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
                       : formatPriceWithIqd(order.totalPrice || 0).combinedStr
                     }
                   </span>
+                  {order.exchangeRate ? (
+                    <span className="text-[10px] text-slate-500 block mt-0.5" data-testid="order-exchange-rate">
+                      Rate saved with order: 1 USD = {order.exchangeRate.toLocaleString()} IQD
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </div>

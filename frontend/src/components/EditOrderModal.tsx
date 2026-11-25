@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { X, Save, RefreshCw, User, Package, Truck, ExternalLink } from 'lucide-react';
 import { AdminOrder, Customer, OrderStatus } from '../types';
-import { customerApi } from '../api';
+import { customerApi, orderApi } from '../api';
+import { useUnsavedChangesCheck } from '../context/NavigationGuardContext';
 import { useSettings } from '../context/SettingsContext';
 import { formatPhoneNumber } from '../utils/formatters';
 import { ProductPhotoInput } from './ProductPhotoInput';
@@ -61,10 +62,18 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // Customer picked in the directory whose contact details differ from the order's: ask before copying
+  const [copyOffer, setCopyOffer] = useState<Customer | null>(null);
+  // The order list leaves out uploaded photos: load the order's own photo before it can be saved
+  const [photoLoading, setPhotoLoading] = useState(false);
+  const [initialSnapshot, setInitialSnapshot] = useState<string>('');
+
+  useUnsavedChangesCheck(!!initialSnapshot && JSON.stringify(formData) !== initialSnapshot);
 
   useEffect(() => {
+    setCopyOffer(null);
     if (order) {
-      setFormData({
+      const initial = {
         customerId: order.customerId || '',
         status: (order.status || 'Purchased') as OrderStatus,
         customerName: order.customerName || '',
@@ -86,7 +95,30 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
         estimatedDelivery: toDateInputValue(order.estimatedDelivery),
         approximateDeliveryDate: toDateInputValue(order.approximateDeliveryDate),
         notes: order.notes || '',
-      });
+      };
+      setFormData(initial);
+      setInitialSnapshot(JSON.stringify(initial));
+    }
+
+    let cancelled = false;
+    if (order?.productImageOmitted && !order.productImage) {
+      setPhotoLoading(true);
+      orderApi.getOrder(order.orderId)
+        .then(full => {
+          if (cancelled) return;
+          const photo = full?.productImage || '';
+          // Only fill the photo if the admin has not chosen a new one meanwhile
+          setFormData(prev => (prev.productImage ? prev : { ...prev, productImage: photo }));
+          setInitialSnapshot(prev => {
+            try { const o = JSON.parse(prev); return JSON.stringify({ ...o, productImage: o.productImage || photo }); } catch (e) { return prev; }
+          });
+        })
+        .catch(() => {
+          if (!cancelled) setError('The product photo of this order could not be loaded. Close and open the order again before saving.');
+        })
+        .finally(() => { if (!cancelled) setPhotoLoading(false); });
+    } else {
+      setPhotoLoading(false);
     }
 
     const fetchCustomers = async () => {
@@ -101,6 +133,7 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
       }
     };
     fetchCustomers();
+    return () => { cancelled = true; };
   }, [order]);
 
   const handleSelectCustomer = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -114,16 +147,29 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
     }
 
     const selectedCust = customers.find(c => (c.customerId || '').trim().toUpperCase() === custId);
+    // Attaching the order to a Customer ID never silently overwrites the order's own contact details
+    setFormData(prev => ({ ...prev, customerId: selectedCust?.customerId || custId }));
     if (selectedCust) {
-      setFormData(prev => ({
-        ...prev,
-        customerId: selectedCust.customerId || custId,
-        customerName: selectedCust.name || '',
-        phone: formatPhoneNumber(selectedCust.phone || ''),
-        email: selectedCust.email || '',
-        address: selectedCust.address || '',
-      }));
+      const differs =
+        (selectedCust.name || '') !== formData.customerName ||
+        (selectedCust.phone || '').replace(/\D/g, '') !== formData.phone.replace(/\D/g, '') ||
+        (selectedCust.email || '') !== formData.email ||
+        (selectedCust.address || '') !== formData.address;
+      setCopyOffer(differs ? selectedCust : null);
+    } else {
+      setCopyOffer(null);
     }
+  };
+
+  const copyCustomerDetails = (cust: Customer) => {
+    setFormData(prev => ({
+      ...prev,
+      customerName: cust.name || prev.customerName,
+      phone: cust.phone ? formatPhoneNumber(cust.phone) : prev.phone,
+      email: cust.email || '',
+      address: cust.address || prev.address,
+    }));
+    setCopyOffer(null);
   };
 
   // The directory customer this order belongs to (the order keeps its own copy of the phone)
@@ -148,6 +194,10 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (photoLoading) {
+      setError('The product photo is still loading. Please wait a moment and save again.');
+      return;
+    }
     setSaving(true);
     setError('');
 
@@ -237,8 +287,12 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
         productPrice: convertedProductPrice,
         shippingFee: convertedShippingFee,
         totalPrice: totalPriceUsd,
-        currency: 'USD'
+        currency: 'USD',
+        // The USD->IQD rate in force when this edit was saved
+        exchangeRate: usdToIqdRate
       };
+      delete (updates as any).productCurrency;
+      delete (updates as any).shippingCurrency;
 
       await onSave(order.orderId, updates);
       onClose();
@@ -327,6 +381,30 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
                   </option>
                 ))}
               </select>
+              {copyOffer && (
+                <div data-testid="copy-contact-offer" className="mt-2 p-3 bg-white border border-[#D4AF37]/60 rounded-lg space-y-2">
+                  <p className="text-xs font-bold text-slate-800">Also copy this customer's contact details to the order?</p>
+                  <p className="text-[11px] text-slate-600">
+                    {copyOffer.name} · {formatPhoneNumber(copyOffer.phone || '')}{copyOffer.email ? ` · ${copyOffer.email}` : ''}{copyOffer.address ? ` · ${copyOffer.address}` : ''}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => copyCustomerDetails(copyOffer)}
+                      className="px-3 py-1.5 text-xs font-bold rounded-md bg-[#711612] text-white hover:bg-[#57100d]"
+                    >
+                      Yes, copy name, phone, email and address
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCopyOffer(null)}
+                      className="px-3 py-1.5 text-xs font-bold rounded-md border border-slate-300 text-slate-700 hover:bg-slate-50"
+                    >
+                      No, keep the order's details
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

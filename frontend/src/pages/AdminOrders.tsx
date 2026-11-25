@@ -12,6 +12,9 @@ import { ConfirmModal } from '../components/ConfirmModal';
 import { useSettings } from '../context/SettingsContext';
 import { useRealtimeOrders, broadcastLocalOrderEvent } from '../utils/realtime';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
+import { getStatusBadgeClass } from '../utils/orderStatus';
+import { LoadErrorBanner } from '../components/LoadErrorBanner';
+import { ImageIcon } from 'lucide-react';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -34,16 +37,39 @@ export const AdminOrders: React.FC = () => {
   const [deleteSecondConfirm, setDeleteSecondConfirm] = useState<AdminOrder | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
   const loadOrders = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
       const data = await orderApi.getOrders();
       setOrders(data);
-    } catch (err) {
+      setLoadError(null);
+    } catch (err: any) {
+      // Keep the orders already on screen and say the list is not up to date (never "0 orders")
       console.error('Error loading orders', err);
+      setLoadError(err?.message || 'Could not load orders.');
     } finally {
       if (!silent) setLoading(false);
     }
+  };
+
+  const retryLoad = async () => {
+    setRetrying(true);
+    await loadOrders(orders.length > 0);
+    setRetrying(false);
+  };
+
+  // The list leaves out uploaded photos: show details with the full order
+  const openDetails = async (ord: AdminOrder) => {
+    setSelectedOrder(ord);
+    if (!ord.productImageOmitted) return;
+    try {
+      const full = await orderApi.getOrder(ord.orderId);
+      setSelectedOrder(prev => (prev && prev.orderId === full.orderId ? full : prev));
+    } catch (e) {}
   };
 
   useEffect(() => {
@@ -67,7 +93,7 @@ export const AdminOrders: React.FC = () => {
         o => o.orderId.toLowerCase() === targetOrderId.toLowerCase() || o._id === targetOrderId
       );
       if (match && (!selectedOrder || selectedOrder.orderId !== match.orderId)) {
-        setSelectedOrder(match);
+        openDetails(match);
       }
     }
   }, [searchParams, orders, editOrder]);
@@ -146,8 +172,12 @@ export const AdminOrders: React.FC = () => {
   const handleDeleteOrder = async (orderId: string) => {
     broadcastLocalOrderEvent({ type: 'ORDER_DELETED', orderId });
     setIsDeleting(true);
+    setActionError(null);
     try {
       await orderApi.deleteOrder(orderId);
+      await loadOrders(true);
+    } catch (err: any) {
+      setActionError(err?.message || 'The order could not be deleted.');
       await loadOrders(true);
     } finally {
       setIsDeleting(false);
@@ -191,25 +221,7 @@ export const AdminOrders: React.FC = () => {
   const endIndex = Math.min(startIndex + ITEMS_PER_PAGE, totalOrders);
   const paginatedOrders = sortedOrders.slice(startIndex, endIndex);
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'Purchased':
-        return 'bg-amber-100 text-amber-900 border-amber-300';
-      case 'Received in Warehouse':
-      case 'In Office':
-        return 'bg-sky-100 text-sky-900 border-sky-300';
-      case 'Dispatched from Warehouse':
-        return 'bg-[#711612]/10 text-[#711612] border-[#711612]/30 font-bold';
-      case 'Arrived':
-        return 'bg-indigo-100 text-indigo-900 border-indigo-300';
-      case 'Done':
-        return 'bg-emerald-100 text-emerald-900 border-emerald-300';
-      case 'Canceled':
-        return 'bg-red-100 text-red-900 border-red-300';
-      default:
-        return 'bg-slate-100 text-slate-800 border-slate-300';
-    }
-  };
+  const getStatusBadge = (status: string) => getStatusBadgeClass(status);
 
   return (
     <AdminLayout title="Order Management">
@@ -218,7 +230,7 @@ export const AdminOrders: React.FC = () => {
         {/* Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-bold text-slate-800">All Customer Orders ({orders.length})</h2>
+            <h2 className="text-xl font-bold text-slate-800">All Customer Orders ({loadError && orders.length === 0 ? '—' : orders.length})</h2>
             <p className="text-xs text-slate-500 mt-0.5">Manage, update status, and track order lifecycles.</p>
           </div>
 
@@ -232,6 +244,14 @@ export const AdminOrders: React.FC = () => {
             </Link>
           </div>
         </div>
+
+        {loadError && <LoadErrorBanner message={loadError} onRetry={retryLoad} retrying={retrying || loading} />}
+        {actionError && (
+          <div role="alert" className="p-3 bg-red-50 border border-red-300 text-red-800 text-sm rounded-md flex items-center justify-between gap-3">
+            <span>{actionError}</span>
+            <button type="button" onClick={() => setActionError(null)} className="text-xs font-bold underline">Dismiss</button>
+          </div>
+        )}
 
         {/* Filter and Search Toolbar */}
         <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
@@ -316,7 +336,7 @@ export const AdminOrders: React.FC = () => {
                 ) : paginatedOrders.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-12 text-center text-slate-400">
-                      No orders found matching filter criteria.
+                      {loadError ? 'Orders could not be loaded. Press Retry above.' : 'No orders found matching filter criteria.'}
                     </td>
                   </tr>
                 ) : (
@@ -353,13 +373,17 @@ export const AdminOrders: React.FC = () => {
                       </td>
                       <td className="py-4 px-4 max-w-xs font-medium text-sm">
                         <div className="flex items-center gap-2.5">
-                          {ord.productImage && (
+                          {ord.productImage ? (
                             <img
                               src={ord.productImage}
                               alt=""
                               className="w-8 h-8 rounded-md object-cover border border-slate-200 bg-white flex-shrink-0 shadow-2xs"
                             />
-                          )}
+                          ) : ord.productImageOmitted ? (
+                            <span title="Uploaded photo: open the order to see it" className="w-8 h-8 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center flex-shrink-0">
+                              <ImageIcon className="w-4 h-4 text-slate-400" />
+                            </span>
+                          ) : null}
                           <span className="truncate">{ord.productName}</span>
                         </div>
                       </td>
@@ -387,7 +411,7 @@ export const AdminOrders: React.FC = () => {
                       <td className="py-4 px-4 text-right">
                         <div className="flex items-center justify-end gap-2">
                           <button
-                            onClick={() => setSelectedOrder(ord)}
+                            onClick={() => openDetails(ord)}
                             className="p-2 rounded bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
                             title="View Order Details & Timeline"
                           >

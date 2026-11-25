@@ -13,6 +13,7 @@ function normalizeOrderStatus(st: string): string {
 import fs from 'fs';
 import path from 'path';
 import { newCustomerIdCandidate } from './utils/customerId';
+import mongoose from 'mongoose';
 
 export interface OrderData {
   _id: string;
@@ -308,6 +309,9 @@ class MemoryStore {
   }
 
   public saveOrdersToFile(): void {
+    // With MongoDB connected (production) the database is the only store: never rewrite the
+    // JSON file of all orders on every order write.
+    if (mongoose.connection.readyState === 1) return;
     try {
       const dir = path.dirname(this.ordersFilePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });

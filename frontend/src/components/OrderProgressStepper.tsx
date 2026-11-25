@@ -3,6 +3,7 @@ import {
   ShoppingBag, Warehouse, Plane, MapPin, CheckCircle2, Check, XCircle, Clock,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { useFeature } from '../context/FeatureFlagsContext';
 import { StatusHistoryItem } from '../types';
 import { formatDateTime, formatDisplayDate } from '../utils/formatters';
 
@@ -40,6 +41,8 @@ export const OrderProgressStepper: React.FC<OrderProgressStepperProps> = ({
   estimatedDelivery,
 }) => {
   const { t, direction } = useLanguage();
+  // Switch: Admin -> Settings -> Website sections -> orderProgressStepper (off: status badge only)
+  const stepperOn = useFeature('orderProgressStepper');
   const isRtl = direction === 'rtl';
   const isFull = variant === 'full';
 
@@ -63,6 +66,19 @@ export const OrderProgressStepper: React.FC<OrderProgressStepperProps> = ({
   });
 
   const fullName = (i: number) => t(`progress.s${i + 1}`);
+
+  if (!stepperOn) {
+    const badgeClass = isCanceled
+      ? 'bg-red-100 text-red-800 border-red-300'
+      : isDone
+        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+        : 'bg-amber-100 text-amber-900 border-amber-300';
+    return (
+      <span data-testid="order-status-badge-only" className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border w-fit ${badgeClass}`}>
+        {isCanceled ? t('progress.canceled') : fullName(currentIndex)}
+      </span>
+    );
+  }
   const shortName = (i: number) => t(`progress.s${i + 1}.short`);
 
   const stepLine = t('progress.step')

@@ -4,6 +4,9 @@ import { AdminOrder, PublicTrackingData, AdminUser, OrderStatus, Customer } from
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
+// Fired on window when an admin request comes back 401 (expired or invalid admin session)
+export const ADMIN_SESSION_EXPIRED_EVENT = 'ordercenter:admin-session-expired';
+
 // The customer record a signed-in customer is linked to, as returned by /auth/me and /auth/profile
 export interface LinkedCustomer {
   customerId: string;
@@ -51,6 +54,11 @@ api.interceptors.response.use(
         // If an invalid or non-admin token was used on an admin route, clear admin storage
         localStorage.removeItem('ordercenter_admin_token');
         localStorage.removeItem('ordercenter_admin_user');
+        // Tell the app (AuthContext) so it resets the signed-in state and sends the admin to
+        // the login page with "Session expired" instead of leaving stale screens behind.
+        try {
+          window.dispatchEvent(new CustomEvent(ADMIN_SESSION_EXPIRED_EVENT));
+        } catch (e) {}
       }
     }
     return Promise.reject(error);
@@ -275,7 +283,9 @@ export const orderApi = {
       const res = await api.put('/auth/profile', data, { timeout: 10000 });
       return res.data;
     } catch (err: any) {
-      throw new Error(err.response?.data?.message || 'Could not save your details. Please check your connection and try again.');
+      const e: Error & { code?: string } = new Error(err.response?.data?.message || 'Could not save your details. Please check your connection and try again.');
+      if (err.response?.data?.code) e.code = err.response.data.code;
+      throw e;
     }
   },
 
@@ -2497,4 +2507,31 @@ export const linkRequestApi = {
       throw apiError(err, 'Could not reject the request.');
     }
   }
+};
+
+// Site settings: website section switches and the shared USD->IQD exchange rate
+export interface AdminSiteSettings {
+  featureFlags: Record<string, boolean>;
+  exchangeRate: { usdToIqd: number; updatedAt: string | null; updatedBy: string };
+  saved: boolean;
+  defaults?: Record<string, boolean>;
+}
+
+export const settingsApi = {
+  async getAdmin(): Promise<AdminSiteSettings> {
+    try {
+      const res = await api.get('/settings');
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not load settings.');
+    }
+  },
+  async save(patch: { featureFlags?: Record<string, boolean>; exchangeRate?: { usdToIqd: number } }): Promise<AdminSiteSettings> {
+    try {
+      const res = await api.put('/settings', patch);
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Settings could not be saved.');
+    }
+  },
 };
