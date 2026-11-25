@@ -74,13 +74,15 @@ export function JourneyStrip({ data }: { data: LandingContent }) {
         </ol>
 
         {data.stores.length > 0 && (
-          <Reveal className="mt-16 flex flex-wrap items-center gap-3 md:justify-center">
-            <span className="me-2 text-xs font-semibold uppercase tracking-[0.2em] text-white/45">{t('landing.journey.stores')}</span>
-            {data.stores.map((name) => (
-              <span key={name} dir="ltr" className="rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-sm font-semibold text-white/80">
-                {name}
-              </span>
-            ))}
+          <Reveal className="mt-16 border-t border-white/10 pt-8">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45 rtl:tracking-normal md:text-center">{t('landing.journey.stores')}</p>
+            <ul className="mt-5 flex flex-wrap items-center gap-x-10 gap-y-4 md:justify-center">
+              {data.stores.map((name) => (
+                <li key={name} dir="ltr" className="text-xl font-extrabold tracking-tight text-white/55 transition-colors hover:text-white sm:text-2xl">
+                  {name}
+                </li>
+              ))}
+            </ul>
           </Reveal>
         )}
       </div>
