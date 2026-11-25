@@ -14,7 +14,7 @@ import {
 } from '../components/landing/LandingSections';
 import LandingFooter from '../components/landing/LandingFooter';
 import { useLandingContent } from '../components/landing/useLandingContent';
-import { CursorGlow } from '../components/landing/kit';
+import { CursorGlow, hasObject } from '../components/landing/kit';
 import { ScrollTrigger, useCompact, usePageMotion, useReducedMotion, useRefreshOn, useScrollProgress, useSmoothScroll } from '../components/landing/motion';
 import '../components/landing/landing.css';
 
@@ -82,11 +82,12 @@ export default function NewLandingPage() {
         {/* Order follows PLAN-3D-LANDING.md: night road -> flight -> numbers -> services ->
             how it works -> daylight world -> ship -> stores -> CTA */}
         <LandingHero data={data} />
-        <FlightJourney />
+        {/* sections whose real 3D is not merged yet are not rendered at all */}
+        {hasObject('FlightJourney3D') && <FlightJourney />}
         <StatsSection data={data} />
         <ServicesStory />
         <HowItWorks />
-        <ExploreNetwork data={data} />
+        {hasObject('LogisticsWorld3D') && <ExploreNetwork data={data} />}
         <ShipSection />
         <StoreMarquee data={data} />
         <CtaFinale data={data} />

@@ -77,6 +77,7 @@ export default function LandingFooter({ data }: { data: LandingContent }) {
       <div className="border-t border-white/5">
         <p className="mx-auto max-w-7xl px-4 py-6 text-xs text-white/40 sm:px-6 lg:px-8">
           © <bdi dir="ltr">{year}</bdi> <span dir="ltr">Order Center</span>. {t('landing.footer.rights')}
+          <span className="mt-1 block text-white/30" data-testid="landing-model-credits">{t('landing.footer.credits')}</span>
         </p>
       </div>
     </footer>

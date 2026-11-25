@@ -612,3 +612,11 @@ html.lenis body {
     transform: none;
   }
 }
+
+/* loading state for a 3D slot: a subtle shimmer, never a drawing */
+.ln-object-shimmer {
+  background: linear-gradient(110deg, transparent 30%, rgba(240, 210, 122, 0.06) 50%, transparent 70%) 0 0 / 250% 100%, #070b16;
+  animation: ln-shimmer 1.8s linear infinite;
+}
+@keyframes ln-shimmer { to { background-position: -250% 0, 0 0; } }
+@media (prefers-reduced-motion: reduce) { .ln-object-shimmer { animation: none; } }

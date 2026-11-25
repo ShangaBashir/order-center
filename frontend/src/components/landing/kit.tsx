@@ -189,7 +189,7 @@ export function CursorGlow() {
 // ── Lazy 3D objects ──────────────────────────────────────────────────────────────────
 // The objects live in landing3d/objects/ (built separately). They are found with
 // import.meta.glob so the page still builds, and shows a still, when one is missing.
-export type ObjectName = 'CargoPlane3D' | 'ContainerShip3D' | 'ParcelStorm3D' | 'RouteGlobe3D' | 'FlightJourney3D' | 'LogisticsWorld3D';
+export type ObjectName = 'CargoPlane3D' | 'ContainerShip3D' | 'ParcelStorm3D' | 'RouteGlobe3D' | 'FlightJourney3D' | 'LogisticsWorld3D' | 'DeliveryTruck3D';
 export type ObjectProps = {
   progressRef?: React.MutableRefObject<number>;
   progress?: number;
@@ -209,6 +209,11 @@ const objectLoaders = {
   ...import.meta.glob<{ default: React.ComponentType<ObjectProps> }>('../landing3d/world/LogisticsWorld3D.tsx'),
 };
 const lazyCache = new Map<string, React.LazyExoticComponent<React.ComponentType<ObjectProps>>>();
+/** True when that 3D component's file exists in this build (sections whose 3D is not merged yet are hidden). */
+export function hasObject(name: ObjectName) {
+  return Boolean(objectLoaders[`../landing3d/objects/${name}.tsx`] || objectLoaders[`../landing3d/journey/${name}.tsx`] || objectLoaders[`../landing3d/world/${name}.tsx`]);
+}
+
 function lazyObject(name: ObjectName) {
   const loader = objectLoaders[`../landing3d/objects/${name}.tsx`] || objectLoaders[`../landing3d/journey/${name}.tsx`] || objectLoaders[`../landing3d/world/${name}.tsx`];
   if (!loader) return null;

@@ -2,7 +2,6 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, MessageCircle, Phone, Plane } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
-import Hero3DFallback from '../landing3d/Hero3DFallback';
 import type { LandingContent } from './useLandingContent';
 import { ClipReveal, CountUp, Eyebrow, Magnetic, Object3D, RevealHeading, type ObjectName } from './kit';
 import { range, scrollVelocity, useCompact, useReducedMotion, useRefreshOn, useScrollProgress, scrollToY } from './motion';
@@ -255,18 +254,17 @@ export function StatsSection({ data }: { data: LandingContent }) {
 }
 
 // ── 5. Services: sticky scroll-telling with a 3D object per service ──────────────────
-const SERVICES: { key: string; obj: ObjectName | null }[] = [
+const SERVICES: { key: string; obj: ObjectName }[] = [
   { key: 'landing.services.1', obj: 'CargoPlane3D' },
   { key: 'landing.services.2', obj: 'ParcelStorm3D' },
   { key: 'landing.services.3', obj: 'RouteGlobe3D' },
-  { key: 'landing.services.4', obj: null },
+  { key: 'landing.services.4', obj: 'DeliveryTruck3D' },
 ];
 
 function ServiceVisual({ i, progressRef, quality }: { i: number; progressRef: React.MutableRefObject<number>; quality: 'high' | 'low' }) {
   const { direction } = useLanguage();
   const s = SERVICES[i];
-  if (!s.obj) return <Hero3DFallback className="h-full w-full" dir={direction} />;
-  return <Object3D name={s.obj} progressRef={progressRef} quality={quality} className="absolute inset-0" />;
+  return <Object3D name={s.obj} progressRef={progressRef} quality={quality} dir={direction} className="absolute inset-0" still={<div className="ln-object-shimmer absolute inset-0" />} />;
 }
 
 export function ServicesStory() {
