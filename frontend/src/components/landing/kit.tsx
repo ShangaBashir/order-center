@@ -35,12 +35,14 @@ export function Words({ text, base = 0, step = 70, className = '' }: { text: str
   return (
     <>
       {words.map((w, i) => (
-        <span key={i} className={`ln-word ${className}`}>
-          <span className="ln-word-in" style={{ transitionDelay: `${base + i * step}ms`, animationDelay: `${base + i * step}ms` }}>
-            {w}
+        <React.Fragment key={i}>
+          <span className={`ln-word ${className}`}>
+            <span className="ln-word-in" style={{ transitionDelay: `${base + i * step}ms`, animationDelay: `${base + i * step}ms` }}>
+              {w}
+            </span>
           </span>
-          {i < words.length - 1 ? ' ' : ''}
-        </span>
+          {i < words.length - 1 ? ' ' : null}
+        </React.Fragment>
       ))}
     </>
   );
@@ -67,7 +69,7 @@ export function RevealHeading({
       const base = count * 60;
       count += l.split(/\s+/).length;
       return (
-        <span key={i} className={`block ${goldLast && i === lines.length - 1 ? 'ln-gold-text' : ''}`}>
+        <span key={i} className={`block ${goldLast && i === lines.length - 1 ? 'ln-gold-words' : ''}`}>
           <Words text={l} base={base} step={60} />
         </span>
       );
@@ -86,12 +88,15 @@ export function Eyebrow({ children, className = '' }: { children: ReactNode; cla
   );
 }
 
-/** Clip-path reveal (wipes open from the reading-start side). */
+/** Clip-path reveal (wipes open from the reading-start side). The observed box is the
+ *  unclipped outer element: Chrome's IntersectionObserver ignores fully clipped targets. */
 export function ClipReveal({ children, className = '', delay = 0 }: { children: ReactNode; className?: string; delay?: number }) {
   const [ref, inView] = useInView<HTMLDivElement>(0.15);
   return (
-    <div ref={ref} className={`ln-clip ${inView ? 'is-in' : ''} ${className}`} style={{ transitionDelay: `${delay}ms` }}>
-      {children}
+    <div ref={ref} className={`ln-clip-outer ${className}`}>
+      <div className={`ln-clip ${inView ? 'is-in' : ''}`} style={{ transitionDelay: `${delay}ms` }}>
+        {children}
+      </div>
     </div>
   );
 }
@@ -127,7 +132,7 @@ export function CountUp({ value }: { value: string }) {
       },
       { threshold: 0.4 }
     );
-    io.observe(el);
+    io.observe((el.closest('.ln-clip-outer') as HTMLElement) || el);
     return () => {
       io.disconnect();
       tween?.kill();

@@ -298,15 +298,23 @@ html.lenis body {
 
 /* Clip-path reveal from the reading-start side */
 .ln-clip {
-  clip-path: inset(0 100% 0 0);
+  clip-path: inset(-15% 100% -15% -2%);
   transition: clip-path 1.2s cubic-bezier(0.77, 0, 0.18, 1);
 }
 .ln-root[dir='rtl'] .ln-clip {
-  clip-path: inset(0 0 0 100%);
+  clip-path: inset(-15% -2% -15% 100%);
 }
 .ln-clip.is-in,
 .ln-root[dir='rtl'] .ln-clip.is-in {
-  clip-path: inset(0 0 0 0);
+  clip-path: inset(-15% -2% -15% -2%);
+}
+
+/* Gold gradient on split words (background-clip does not reach transformed children) */
+.ln-gold-words .ln-word-in {
+  background: linear-gradient(100deg, var(--ln-gold-2) 0%, var(--ln-gold) 55%, #c9762a 120%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 /* Outlined display type */
@@ -464,7 +472,6 @@ html.lenis body {
 
 /* Light island ("Explore our network"): soft fade from the night into a lit hall and back */
 .ln-light {
-  background: linear-gradient(180deg, #05070d 0, #dfe3ea 22vh, #f4f5f7 50%, #dfe3ea calc(100% - 22vh), #05070d 100%);
   color: #0a1122;
 }
 .ln-light .ln-eyebrow {

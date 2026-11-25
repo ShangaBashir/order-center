@@ -116,7 +116,7 @@ export default function LandingHero({ data }: { data: LandingContent }) {
               <span className="block">
                 <Words text={t('landing.hero.title1')} base={150} step={90} />
               </span>
-              <span className="ln-gold-text block">
+              <span className="ln-gold-words block">
                 <Words text={t('landing.hero.title2')} base={420} step={90} />
               </span>
             </h1>

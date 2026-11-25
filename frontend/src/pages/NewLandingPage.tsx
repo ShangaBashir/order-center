@@ -11,7 +11,6 @@ import {
   ShipSection,
   StatsSection,
   StoreMarquee,
-  WhySection,
 } from '../components/landing/LandingSections';
 import LandingFooter from '../components/landing/LandingFooter';
 import { useLandingContent } from '../components/landing/useLandingContent';
@@ -80,15 +79,16 @@ export default function NewLandingPage() {
       )}
       <LandingTopBar />
       <main>
+        {/* Order follows PLAN-3D-LANDING.md: night road -> flight -> numbers -> services ->
+            how it works -> daylight world -> ship -> stores -> CTA */}
         <LandingHero data={data} />
         <FlightJourney />
-        <StoreMarquee data={data} />
         <StatsSection data={data} />
         <ServicesStory />
-        <ExploreNetwork data={data} />
         <HowItWorks />
+        <ExploreNetwork data={data} />
         <ShipSection />
-        <WhySection />
+        <StoreMarquee data={data} />
         <CtaFinale data={data} />
       </main>
       <LandingFooter data={data} />
