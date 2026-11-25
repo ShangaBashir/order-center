@@ -105,6 +105,9 @@ function CustomsInner({ quality = 'high', label = 'CUSTOMS', ...props }: AssetPr
       <group position={[-12, 0, 15]}>
         <B p={[0, 2.4, 0]} s={[16, 4.8, 7]} c={C.white} r={0.3} q={q} />
         <B p={[0, 2.6, -3.52]} s={[14, 2, 0.05]} m={glassMat()} cast={false} />
+        <B p={[0, 2.6, 3.52]} s={[14, 2, 0.05]} m={glassMat()} cast={false} />
+        <B p={[8.02, 2.6, 0]} s={[0.05, 2, 5]} m={glassMat()} cast={false} />
+        <Logo size={2.2} position={[-6.2, 2.6, 3.56]} />
         <B p={[0, 4.95, 0]} s={[16.4, 0.3, 7.4]} c={C.red} />
         {q === 'high' && <B p={[4, 5.6, 0.5]} s={[3, 1, 2]} c={C.light} />}
       </group>
@@ -113,6 +116,10 @@ function CustomsInner({ quality = 'high', label = 'CUSTOMS', ...props }: AssetPr
         <B p={[0, 2.8, 0]} s={[14, 5.6, 8]} c={C.offWhite} r={0.3} q={q} />
         <B p={[0, 2.2, 4.02]} s={[4, 4, 0.05]} c={C.red} cast={false} />
         <B p={[-5, 2.2, 4.02]} s={[2.4, 4, 0.05]} c={C.grey} cast={false} />
+        {[3.5, 5.5].map((x) => (
+          <B key={x} p={[x, 4.2, 4.02]} s={[1.4, 0.9, 0.05]} m={glassMat()} cast={false} />
+        ))}
+        <B p={[7.02, 4.2, 0]} s={[0.05, 0.9, 6]} m={glassMat()} cast={false} />
       </group>
       {/* flag poles */}
       {[-20, -18, -16].map((x, i) => (
