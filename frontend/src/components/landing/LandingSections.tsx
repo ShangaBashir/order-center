@@ -553,7 +553,7 @@ export function HowItWorks() {
   if (phone) return <MobileHowCards steps={STEPS} />;
   if (!horizontal) {
     return (
-      <section ref={section} id="how" data-bg="#1d1520" className="relative scroll-mt-24 py-24">
+      <section ref={section} id="how" data-bg="#1d1520" className="ln-how-bg relative scroll-mt-24 py-24">
         <div className="mx-auto max-w-[1400px] px-5 sm:px-8">
           <Eyebrow>{t('landing.how.label')}</Eyebrow>
           <RevealHeading lines={[t('landing.how.title')]} className="ln-balance mt-5 text-[clamp(2rem,8vw,3rem)] rtl:text-[clamp(1.7rem,6.5vw,2.5rem)] text-white" />
@@ -579,7 +579,7 @@ export function HowItWorks() {
   }
 
   return (
-    <section ref={section} id="how" data-bg="#1d1520" className="relative scroll-mt-24" style={{ height: `calc(100svh + ${distance}px)` }}>
+    <section ref={section} id="how" data-bg="#1d1520" className="ln-how-bg relative scroll-mt-24" style={{ height: `calc(100svh + ${distance}px)` }}>
       <div className="sticky top-0 flex h-[100svh] items-center overflow-hidden">
         <div ref={track} className="flex w-max items-center will-change-transform" style={{ paddingInlineStart: 'max(24px, 5vw)' }}>
           <div className="flex w-[min(40vw,560px)] shrink-0 flex-col justify-center pe-16">

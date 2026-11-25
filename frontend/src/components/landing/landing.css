@@ -1164,3 +1164,20 @@ div.ln-skel:not(.ln-skel-light) {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* ── Tablets, landscape and desktop (tablet-fixer) ─────────────────────────────────── */
+/* How it works keeps its own dark ground at its end, so its white text never sits on the
+   light Network background once the page colour has crossfaded. */
+.ln-how-bg {
+  background: linear-gradient(180deg, rgba(29, 21, 32, 0) 0, #1d1520 60svh);
+}
+/* short landscape screens: a compact top bar */
+@media (orientation: landscape) and (max-height: 500px) {
+  [data-testid='landing-topbar'] > div:first-child {
+    height: 60px !important;
+  }
+  [data-testid='landing-topbar'] .ln-logo-img {
+    width: 42px !important;
+    height: 42px !important;
+  }
+}
