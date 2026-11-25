@@ -58,8 +58,9 @@ function CameraRig({ dir, animate }: { dir: 'ltr' | 'rtl'; animate: boolean }) {
     const py = smooth.current.y;
     const s = scroll.current;
     if (portrait) {
-      camera.position.set(m * (7.6 + drift + px * 0.6), 2.3 - py * 0.3 + s * 1.2, 21.5 + Math.cos(t * 0.13) * 0.3);
-      target.current.set(m * 0.1, 2.5 + s * 0.6, -0.5);
+      camera.position.set(m * (8.6 + drift * 0.5 + px * 0.4), 3.2 - py * 0.2 + s * 1.2, 30 + Math.cos(t * 0.13) * 0.3);
+      // portrait: truck centred in the lower half, headline space above
+      target.current.set(m * 1.2, 4.6 + s * 0.6, -2.5);
     } else {
       camera.position.set(m * (9.4 + drift + px * 1.0), 1.9 - py * 0.4 + s * 1.5, 17.5 + Math.cos(t * 0.13) * 0.4);
       // look to the text side of the truck so the truck sits on the opposite half

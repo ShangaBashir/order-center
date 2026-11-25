@@ -133,7 +133,7 @@ export function Lamps({ quality, speed, animate, mirror = false }: P & { mirror?
           {!mirror && (
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-side * 3.1, 0.02, 3]}>
             <planeGeometry args={[1.1, 16]} />
-            <meshBasicMaterial map={streak} transparent depthWrite={false} blending={THREE.AdditiveBlending} opacity={quality === 'high' ? 0.4 : 0.7} toneMapped={false} />
+            <meshBasicMaterial map={streak} transparent depthWrite={false} blending={THREE.AdditiveBlending} opacity={quality === 'high' ? 0.35 : 0.4} />
           </mesh>
           )}
           {light && !mirror && <pointLight position={[-side * 3.1, 8.2, 0]} color="#ffa24a" intensity={24} distance={22} decay={1.7} />}
