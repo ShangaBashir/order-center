@@ -24,6 +24,21 @@ const MODEL_FLIP = false;
 const CAB_FRONT = 6.0;
 const TRACTOR_LEN = 6.7; // cab front to fifth wheel, metres
 
+// Start loading the model and the logo once, at import time, so the hero does not rebuild
+// its canvas textures again and again while it starts up.
+useTexture.preload(LOGO_URL);
+useGLTF.preload(TRUCK_GLB_URL, false, true);
+
+/** Plain stand-in while the model loads (no textures, so nothing is decoded twice). */
+function LoadingRig() {
+  return (
+    <mesh position={[0, 1.9, CAB_FRONT - 8]}>
+      <boxGeometry args={[2.5, 3.8, 16]} />
+      <meshStandardMaterial color="#1a1d26" roughness={0.8} />
+    </mesh>
+  );
+}
+
 type Props = { quality: 'high' | 'low'; speed: number; animate: boolean; mirror?: boolean };
 
 let probe: Promise<boolean> | null = null;
@@ -116,10 +131,11 @@ export default function TruckModel(props: Props) {
     };
   }, []);
   const procedural = <Truck {...props} />;
+  if (hasModel === null) return <LoadingRig />;
   if (!hasModel) return procedural;
   return (
     <ModelBoundary fallback={procedural}>
-      <Suspense fallback={procedural}>
+      <Suspense fallback={<LoadingRig />}>
         <Truck {...props} tractor={<GlbTractor speed={props.speed} animate={props.animate} />} />
       </Suspense>
     </ModelBoundary>
