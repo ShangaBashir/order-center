@@ -32,6 +32,7 @@ export interface IOrder {
   status: string;
   statusHistory: IStatusHistory[];
   notes?: string;
+  exchangeRate?: number;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -80,6 +81,8 @@ const orderSchema = new mongoose.Schema({
   },
   statusHistory: [statusHistorySchema],
   notes: { type: String, default: '' },
+  // USD->IQD rate used when the order was saved (optional; older orders do not have it)
+  exchangeRate: { type: Number, min: 1 },
 }, { timestamps: true });
 
 export default mongoose.model<IOrder & mongoose.Document>('Order', orderSchema);

@@ -7,6 +7,7 @@ import orderRoutes from './routes/orders';
 import trackingRoutes from './routes/tracking';
 import customerRoutes from './routes/customers';
 import websiteContentRoutes from './routes/websiteContent';
+import settingsRoutes from './routes/settings';
 import { adminOnly } from './middleware/auth';
 
 dotenv.config();
@@ -39,6 +40,7 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/tracking', trackingRoutes);
 app.use('/api/customers', customerRoutes);
 app.use('/api/website-content', websiteContentRoutes);
+app.use('/api/settings', settingsRoutes);
 
 // Root health check
 app.get('/api/health', (req, res) => {
@@ -54,6 +56,7 @@ const buildBackup = async () => {
   // User accounts WITHOUT secrets: password hashes and reset codes never go into a backup file
   let users: any[] = [];
   let websiteContentHistory: any[] = [];
+  let settings: any = null;
 
   if (mongoose.connection.readyState === 1) {
     const Order = (await import('./models/Order')).default;
@@ -66,6 +69,8 @@ const buildBackup = async () => {
     websiteContent = await WebsiteContent.findOne({ contentKey: 'main_website_content' }).lean();
     users = await User.find().select('-password -resetPasswordCode -resetPasswordExpires').lean();
     websiteContentHistory = await WebsiteContentHistory.find().sort({ createdAt: -1 }).lean();
+    const Settings = (await import('./models/Settings')).default;
+    settings = await Settings.findOne({ key: 'main' }).lean();
   } else if (IS_PRODUCTION) {
     throw new Error('Database is not connected');
   } else {
@@ -88,7 +93,8 @@ const buildBackup = async () => {
     customers,
     users,
     websiteContent,
-    websiteContentHistory
+    websiteContentHistory,
+    settings
   };
 };
 

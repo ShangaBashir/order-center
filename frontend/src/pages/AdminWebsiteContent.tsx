@@ -7,7 +7,8 @@ import {
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { websiteContentApi, WebsiteContentVersion } from '../api';
-import { useNavigationGuard } from '../context/NavigationGuardContext';
+import { useNavigationGuard, useUnsavedChangesCheck } from '../context/NavigationGuardContext';
+import { useFeature } from '../context/FeatureFlagsContext';
 import { WebsiteContent } from '../types';
 
 import { HomeCMS, HomeSubTab } from './website-cms/HomeCMS';
@@ -38,6 +39,8 @@ export const AdminWebsiteContent: React.FC = () => {
   const [loadError, setLoadError] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [showHistory, setShowHistory] = useState(false);
+  // Switch: Admin -> Settings -> Website sections -> websiteContentHistory
+  const historyOn = useFeature('websiteContentHistory');
   const [history, setHistory] = useState<WebsiteContentVersion[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
@@ -62,6 +65,7 @@ export const AdminWebsiteContent: React.FC = () => {
 
   // Navigation Guard Context
   const { registerGuard } = useNavigationGuard();
+  useUnsavedChangesCheck(hasUnsavedChanges);
 
   useEffect(() => {
     fetchContent();
@@ -426,7 +430,7 @@ export const AdminWebsiteContent: React.FC = () => {
               </button>
             );
           })}
-          <button
+          {historyOn && <button
             type="button"
             onClick={toggleHistory}
             data-testid="cms-history-toggle"
@@ -436,7 +440,7 @@ export const AdminWebsiteContent: React.FC = () => {
           >
             <History className="w-4 h-4" />
             <span>Version history</span>
-          </button>
+          </button>}
         </div>
 
         {/* Save / restore / reset failure: stays until dismissed, so a failed save is never missed */}
@@ -450,7 +454,7 @@ export const AdminWebsiteContent: React.FC = () => {
           </div>
         )}
 
-        {showHistory && (
+        {showHistory && historyOn && (
           <div data-testid="cms-history" className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>

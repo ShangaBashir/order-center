@@ -7,6 +7,7 @@ import { authMiddleware, adminOnly, AuthRequest } from '../middleware/auth';
 import { memoryStore } from '../memoryStore';
 import { RateLimiter } from '../middleware/rateLimit';
 import { realtimeHub } from '../realtime';
+import { isFeatureOn, sendFeatureDisabled, getSettings } from '../utils/featureFlags';
 import {
   loadAccount,
   accountOwnsOrder,
@@ -38,6 +39,15 @@ const forCustomer = (order: any) => {
   return rest;
 };
 
+// Admin order list: photo links stay (small), uploaded photo data is replaced by a marker
+const forAdminList = (order: any) => {
+  const img = typeof order.productImage === 'string' ? order.productImage : '';
+  if (img.startsWith('data:')) {
+    return { ...order, productImage: '', productImageOmitted: true };
+  }
+  return order;
+};
+
 // Failed claim attempts: 20 per account per hour
 const claimFailures = new RateLimiter(20, 60 * 60 * 1000);
 
@@ -55,6 +65,16 @@ async function matchCustomerId(phone?: string, email?: string): Promise<string> 
   });
   const ids = Array.from(new Set(matched.map((c: any) => normId(c.customerId)).filter(Boolean)));
   return ids.length === 1 ? ids[0] : '';
+}
+
+async function resolveExchangeRate(sent: any): Promise<number> {
+  const n = Number(sent);
+  if (Number.isFinite(n) && n >= 1 && n <= 1000000) return n;
+  try {
+    return (await getSettings()).exchangeRate.usdToIqd;
+  } catch (e) {
+    return 0;
+  }
 }
 
 async function customerExists(customerId: string): Promise<boolean> {
@@ -169,6 +189,9 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       }
     }
 
+    // The USD->IQD rate in force when the order was saved (the form's rate, else the site rate)
+    const exchangeRateUsed = await resolveExchangeRate(req.body.exchangeRate);
+
     const orderId = await generateUniqueOrderId();
     const qty = Number(quantity) || 1;
     const price = Number(productPrice) || 0;
@@ -217,6 +240,7 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       status: initialStatus,
       statusHistory,
       notes: req.body.notes || '',
+      ...(exchangeRateUsed ? { exchangeRate: exchangeRateUsed } : {}),
       ...(clientRequestId ? { clientRequestId } : {})
     };
 
@@ -287,7 +311,9 @@ async function loadAllOrders(): Promise<any[]> {
 router.get('/', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     if (isAdminUser(req.user)) {
-      return res.json(await loadAllOrders());
+      // Uploaded photos (data: URLs, often hundreds of KB each) are left out of the list so it
+      // loads fast; the details/edit screens fetch the full order from GET /api/orders/:orderId.
+      return res.json((await loadAllOrders()).map(forAdminList));
     }
     const account = await loadAccount(req.user);
     // Standard users (no Customer ID connected) have no access to orders
@@ -320,6 +346,10 @@ router.post('/claim', authMiddleware, async (req: AuthRequest, res: Response) =>
     message: 'No order with this ID was found for your account. Please check the Order ID, and make sure your account uses the same phone number or email address as the order.'
   });
   try {
+    // Switch: Admin -> Settings -> Website sections -> addOrderByOrderId
+    if (!(await isFeatureOn('addOrderByOrderId'))) {
+      return sendFeatureDisabled(res, 'addOrderByOrderId');
+    }
     const raw = req.body?.orderId;
     if (typeof raw !== 'string' || !raw.trim()) {
       return res.status(400).json({ code: 'CLAIM_EMPTY', message: 'Please enter your Order ID.' });
@@ -483,6 +513,14 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'Delivery Address cannot be empty.' });
     }
 
+    // An uploaded photo that the list left out is never wiped by an edit form that did not load it
+    if (updates.productImageOmitted !== undefined) delete updates.productImageOmitted;
+    if (updates.exchangeRate !== undefined) {
+      const n = Number(updates.exchangeRate);
+      if (Number.isFinite(n) && n >= 1 && n <= 1000000) updates.exchangeRate = n;
+      else delete updates.exchangeRate;
+    }
+
     if (updates.quantity || updates.productPrice || updates.shippingFee) {
       const qty = Number(updates.quantity) || 1;
       const price = Number(updates.productPrice) || 0;
@@ -490,36 +528,39 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
       updates.totalPrice = qty * price + fee;
     }
 
-    let updatedOrder: any = null;
-    try {
-      const updateDoc: any = { $set: updates };
-      if (updates.status) {
-        const existingOrder = await Order.findOne(orderIdFilter(rawId));
-        if (existingOrder && existingOrder.status !== updates.status) {
-          updateDoc.$push = {
-            statusHistory: {
-              status: updates.status,
-              date: new Date(),
-              note: `Status updated to ${updates.status}`
-            }
-          };
+    let finalUpdated: any = null;
+    if (isDbConnected()) {
+      try {
+        const updateDoc: any = { $set: updates };
+        if (updates.status) {
+          const existingOrder = await Order.findOne(orderIdFilter(rawId)).select('status').lean();
+          if (existingOrder && (existingOrder as any).status !== updates.status) {
+            updateDoc.$push = {
+              statusHistory: {
+                status: updates.status,
+                date: new Date(),
+                note: `Status updated to ${updates.status}`
+              }
+            };
+          }
         }
-      }
-      updatedOrder = await Order.findOneAndUpdate(
-        orderIdFilter(rawId),
-        updateDoc,
-        { new: true }
-      ).lean();
-    } catch (e: any) {
-      // A database error must not be reported as "Order not found" (or silently ignored)
-      if (isDbConnected()) {
-        console.error('Order update failed:', e);
+        finalUpdated = await Order.findOneAndUpdate(
+          orderIdFilter(rawId),
+          updateDoc,
+          { new: true, runValidators: true }
+        ).lean();
+      } catch (e: any) {
+        // A database error must not be reported as "Order not found" (or silently ignored)
+        console.error('Order update failed:', e?.message || e);
+        if (e?.name === 'ValidationError' || e?.name === 'CastError') {
+          return res.status(400).json({ message: 'Order could not be saved: ' + (e?.errors ? Object.values(e.errors).map((x: any) => x.message).join(' ') : e.message) });
+        }
         return res.status(500).json({ message: 'The order could not be saved. Please try again.' });
       }
+    } else {
+      // Local development without MongoDB only. With Mongo connected the JSON file is not touched.
+      finalUpdated = memoryStore.updateOrder(rawId, updates);
     }
-
-    const memOrder = memoryStore.updateOrder(rawId, updates);
-    const finalUpdated = isDbConnected() ? updatedOrder : memOrder;
 
     if (!finalUpdated) {
       return res.status(404).json({ message: 'Order not found.' });
@@ -552,23 +593,32 @@ router.put('/:orderId/status', adminOnly, async (req: AuthRequest, res: Response
       return res.status(400).json({ message: 'Status is required.' });
     }
 
+    const VALID_STATUSES = ['Purchased', 'Received in Warehouse', 'In Office', 'Dispatched from Warehouse', 'Arrived', 'Done', 'Canceled'];
+    if (!VALID_STATUSES.includes(status)) {
+      return res.status(400).json({ message: `Unknown order status "${status}".` });
+    }
+
     const now = new Date();
     const historyItem = { status, date: now, note: note || `Status updated to ${status}` };
 
-    let dbOrder: any = null;
-    try {
-      dbOrder = await Order.findOneAndUpdate(
-        orderIdFilter(rawId),
-        {
-          $set: { status },
-          $push: { statusHistory: historyItem }
-        },
-        { new: true }
-      ).lean();
-    } catch (e) {}
-
-    const memOrder = memoryStore.updateOrderStatus(rawId, status, note);
-    const finalStatusOrder = isDbConnected() ? dbOrder : memOrder;
+    let finalStatusOrder: any = null;
+    if (isDbConnected()) {
+      try {
+        finalStatusOrder = await Order.findOneAndUpdate(
+          orderIdFilter(rawId),
+          {
+            $set: { status },
+            $push: { statusHistory: historyItem }
+          },
+          { new: true, runValidators: true }
+        ).lean();
+      } catch (e: any) {
+        console.error('Order status update failed:', e?.message || e);
+        return res.status(500).json({ message: 'The status could not be saved. Please try again.' });
+      }
+    } else {
+      finalStatusOrder = memoryStore.updateOrderStatus(rawId, status, note);
+    }
 
     if (!finalStatusOrder) {
       return res.status(404).json({ message: 'Order not found.' });
@@ -596,11 +646,22 @@ router.delete('/:orderId', adminOnly, async (req: AuthRequest, res: Response) =>
   try {
     const rawId = req.params.orderId.trim();
 
-    try {
-      await Order.deleteOne(orderIdFilter(rawId));
-    } catch (e) {}
-
-    memoryStore.deleteOrder(rawId);
+    if (isDbConnected()) {
+      let deletedCount = 0;
+      try {
+        deletedCount = (await Order.deleteOne(orderIdFilter(rawId))).deletedCount || 0;
+      } catch (e: any) {
+        console.error('Order delete failed:', e?.message || e);
+        return res.status(500).json({ message: 'The order could not be deleted. Please try again.' });
+      }
+      if (deletedCount === 0) {
+        return res.status(404).json({ message: 'Order not found.' });
+      }
+    } else {
+      const existed = !!memoryStore.findOrder(rawId);
+      if (!existed) return res.status(404).json({ message: 'Order not found.' });
+      memoryStore.deleteOrder(rawId);
+    }
 
     realtimeHub.broadcast({
       type: 'ORDER_DELETED',

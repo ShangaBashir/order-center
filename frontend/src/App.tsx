@@ -11,6 +11,7 @@ import ProductsPage from './pages/ProductsPage';
 import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider } from './context/AuthContext';
 import { SettingsProvider } from './context/SettingsContext';
+import { FeatureFlagsProvider } from './context/FeatureFlagsContext';
 import { NavigationGuardProvider } from './context/NavigationGuardContext';
 
 // Admin & Tracking pages
@@ -22,6 +23,7 @@ import { AdminTracking } from './pages/AdminTracking';
 import { AdminCustomers } from './pages/AdminCustomers';
 import { AddCustomerPage } from './pages/AddCustomerPage';
 import { AdminSettings } from './pages/AdminSettings';
+import { RequireAdmin } from './components/AdminLayout';
 import { AdminWebsiteContent } from './pages/AdminWebsiteContent';
 import { PublicTrackingPage } from './pages/PublicTrackingPage';
 
@@ -50,15 +52,15 @@ function MainLayout() {
         <Routes>
           {/* Admin Dashboard Routes */}
           <Route path="/admin/login" element={<AdminLogin />} />
-          <Route path="/admin" element={<AdminDashboard />} />
-          <Route path="/admin/orders" element={<AdminOrders />} />
-          <Route path="/admin/add-order" element={<AdminAddOrder />} />
-          <Route path="/admin/tracking" element={<AdminTracking />} />
-          <Route path="/admin/customers" element={<AdminCustomers />} />
-          <Route path="/admin/add-customer" element={<AddCustomerPage />} />
-          <Route path="/admin/website" element={<AdminWebsiteContent />} />
-          <Route path="/admin/website-content" element={<AdminWebsiteContent />} />
-          <Route path="/admin/settings" element={<AdminSettings />} />
+          <Route path="/admin" element={<RequireAdmin><AdminDashboard /></RequireAdmin>} />
+          <Route path="/admin/orders" element={<RequireAdmin><AdminOrders /></RequireAdmin>} />
+          <Route path="/admin/add-order" element={<RequireAdmin><AdminAddOrder /></RequireAdmin>} />
+          <Route path="/admin/tracking" element={<RequireAdmin><AdminTracking /></RequireAdmin>} />
+          <Route path="/admin/customers" element={<RequireAdmin><AdminCustomers /></RequireAdmin>} />
+          <Route path="/admin/add-customer" element={<RequireAdmin><AddCustomerPage /></RequireAdmin>} />
+          <Route path="/admin/website" element={<RequireAdmin><AdminWebsiteContent /></RequireAdmin>} />
+          <Route path="/admin/website-content" element={<RequireAdmin><AdminWebsiteContent /></RequireAdmin>} />
+          <Route path="/admin/settings" element={<RequireAdmin><AdminSettings /></RequireAdmin>} />
 
           {/* Public Customer Tracking Route */}
           <Route path="/track" element={<PublicTrackingPage />} />
@@ -103,6 +105,7 @@ function MainLayout() {
 function App() {
   return (
     <AuthProvider>
+      <FeatureFlagsProvider>
       <SettingsProvider>
         <LanguageProvider>
           <NavigationGuardProvider>
@@ -110,6 +113,7 @@ function App() {
           </NavigationGuardProvider>
         </LanguageProvider>
       </SettingsProvider>
+      </FeatureFlagsProvider>
     </AuthProvider>
   );
 }

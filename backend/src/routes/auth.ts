@@ -11,6 +11,7 @@ import { RESERVED_ADMIN_EMAILS } from '../middleware/auth';
 import mongoose from 'mongoose';
 // Last 10 digits (0770..., +964 770..., Arabic-Indic digits all compare equal), shared with the order routes
 import { phoneKey } from '../utils/orderAccess';
+import { isFeatureOn, sendFeatureDisabled } from '../utils/featureFlags';
 
 const router = Router();
 // Read at use time (index.ts refuses to start in production without a real JWT_SECRET)
@@ -380,6 +381,11 @@ router.put('/profile', async (req: Request, res: Response) => {
       decoded = jwt.verify(authHeader.split(' ')[1], jwtSecret());
     } catch (e) {
       return res.status(401).json({ message: 'Invalid or expired token' });
+    }
+
+    // Switch: Admin -> Settings -> Website sections -> customerProfileEdit
+    if (!(await isFeatureOn('customerProfileEdit'))) {
+      return sendFeatureDisabled(res, 'customerProfileEdit');
     }
 
     // The built-in admin login comes from server settings, it has no stored profile

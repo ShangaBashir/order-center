@@ -8,6 +8,7 @@ import { ProductPhotoInput } from '../components/ProductPhotoInput';
 import { orderApi, customerApi } from '../api';
 import { Customer, OrderStatus } from '../types';
 import { useSettings } from '../context/SettingsContext';
+import { useUnsavedChangesCheck } from '../context/NavigationGuardContext';
 import { formatPhoneNumber } from '../utils/formatters';
 
 export const AdminAddOrder: React.FC = () => {
@@ -16,7 +17,6 @@ export const AdminAddOrder: React.FC = () => {
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
-  const [nextOrderId, setNextOrderId] = useState<string>('');
 
   const [formData, setFormData] = useState({
     customerId: '',
@@ -48,6 +48,8 @@ export const AdminAddOrder: React.FC = () => {
 
   const [submitting, setSubmitting] = useState(false);
   const [createdResult, setCreatedResult] = useState<{ orderId: string; customerName: string } | null>(null);
+  // Unsaved typed data (used if the admin session expires while filling in the form)
+  useUnsavedChangesCheck(!createdResult && !!(formData.customerName || formData.phone || formData.productName || formData.productUrl || formData.address));
   const [copied, setCopied] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [photoProcessing, setPhotoProcessing] = useState(false);
@@ -61,12 +63,9 @@ export const AdminAddOrder: React.FC = () => {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [custs, id] = await Promise.all([
-          customerApi.getCustomers(),
-          orderApi.getNextOrderId()
-        ]);
+        // No "next Order ID" preview: the real ID is assigned by the server when the order is saved
+        const custs = await customerApi.getCustomers();
         setCustomers(custs);
-        setNextOrderId(id);
       } catch (err) {
         console.error('Failed to load initial order data:', err);
       }
@@ -167,6 +166,8 @@ export const AdminAddOrder: React.FC = () => {
         shippingFee: formData.shippingCurrency === 'IQD' ? rawShipFee / usdToIqdRate : rawShipFee,
         currency: 'USD',
         productImage: formData.productImage?.trim() || '',
+        // The USD->IQD rate in force when the order was saved
+        exchangeRate: usdToIqdRate,
         clientRequestId: requestIdRef.current
       };
       const res = await orderApi.createOrder(payload as any);
@@ -200,14 +201,12 @@ export const AdminAddOrder: React.FC = () => {
           <div>
             <div className="flex items-center gap-3">
               <h2 className="text-xl font-bold text-slate-800">Create New Customer Order</h2>
-              {nextOrderId && (
-                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-50 text-[#711612] border border-[#D4AF37]/50 text-xs font-mono font-bold shadow-sm">
-                  <Hash className="w-3.5 h-3.5 text-[#D4AF37]" />
-                  <span>Auto Order ID: {nextOrderId}</span>
-                </span>
-              )}
+              <span data-testid="order-id-note" className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-50 text-[#711612] border border-[#D4AF37]/50 text-xs font-bold shadow-sm">
+                <Hash className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <span>Order ID: assigned when saved</span>
+              </span>
             </div>
-            <p className="text-xs text-slate-500 mt-1">System will automatically assign the unique ID {nextOrderId || 'HB-2026-XXXXX'} upon saving.</p>
+            <p className="text-xs text-slate-500 mt-1">The unique Order ID is assigned when you save the order and is shown here right after.</p>
           </div>
           <button
             onClick={() => navigate('/admin/orders')}

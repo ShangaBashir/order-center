@@ -1,8 +1,23 @@
-import React, { useState } from 'react';
-import { Navigate } from 'react-router-dom';
-import { Menu } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { Menu, LogIn } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useNavigationGuard } from '../context/NavigationGuardContext';
+import { ADMIN_SESSION_EXPIRED_EVENT } from '../api';
 import { Sidebar } from './Sidebar';
+
+export const SESSION_EXPIRED_LOGIN_PATH = '/admin/login?expired=1';
+
+// Route guard: an admin page is only mounted (and only fetches data) with a signed-in admin.
+// Logged-out visitors go straight to the login page, before any request is sent.
+export const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthenticated, user, loading } = useAuth();
+  if (loading) return null;
+  if (!isAuthenticated || user?.role !== 'admin') {
+    return <Navigate to="/admin/login" replace />;
+  }
+  return <>{children}</>;
+};
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -10,8 +25,35 @@ interface AdminLayoutProps {
 }
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Dashboard' }) => {
-  const { isAuthenticated, user, loading } = useAuth();
+  const { isAuthenticated, user, loading, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const navigate = useNavigate();
+  const { hasUnsavedChanges } = useNavigationGuard();
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const expiredRef = useRef(false);
+
+  // A request came back 401: the admin session is over. Reset the signed-in state and go to the
+  // login page. If a form on this page has unsaved changes, ask first so they are not lost silently.
+  useEffect(() => {
+    const onExpired = () => {
+      if (expiredRef.current) return;
+      expiredRef.current = true;
+      if (hasUnsavedChanges()) {
+        setSessionExpired(true);
+        return;
+      }
+      navigate(SESSION_EXPIRED_LOGIN_PATH, { replace: true });
+      logout();
+    };
+    window.addEventListener(ADMIN_SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(ADMIN_SESSION_EXPIRED_EVENT, onExpired);
+  }, [hasUnsavedChanges, logout, navigate]);
+
+  const signInAgain = () => {
+    setSessionExpired(false);
+    navigate(SESSION_EXPIRED_LOGIN_PATH, { replace: true });
+    logout();
+  };
 
   if (loading) {
     return (
@@ -26,7 +68,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Das
 
   // Customer accounts can't open the admin dashboard
   if (!isAuthenticated || user?.role !== 'admin') {
-    return <Navigate to="/admin/login" replace />;
+    return <Navigate to={expiredRef.current ? SESSION_EXPIRED_LOGIN_PATH : '/admin/login'} replace />;
   }
 
   return (
@@ -63,6 +105,35 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Das
           {children}
         </main>
       </div>
+
+      {sessionExpired && (
+        <div className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" data-testid="session-expired-modal">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 space-y-4">
+            <h3 className="text-lg font-bold text-[#711612]">Session expired, please sign in again</h3>
+            <p className="text-sm text-slate-600">
+              You have unsaved changes on this page. They cannot be saved until you sign in again.
+              Copy anything you need first, then sign in again (unsaved changes on this page will be lost).
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => { setSessionExpired(false); expiredRef.current = false; }}
+                className="px-4 py-2 text-xs font-bold rounded-md border border-slate-300 text-slate-700 hover:bg-slate-50"
+              >
+                Stay on this page
+              </button>
+              <button
+                type="button"
+                onClick={signInAgain}
+                className="px-4 py-2 text-xs font-bold rounded-md bg-[#711612] text-white hover:bg-[#57100d] flex items-center justify-center gap-2"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Sign in again</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,24 +1,85 @@
-﻿import React, { useState } from 'react';
-import { Save, CheckCircle2, DollarSign, Calculator, Database, Download, AlertCircle, RefreshCw } from 'lucide-react';
+﻿import React, { useEffect, useState } from 'react';
+import { Save, CheckCircle2, DollarSign, Calculator, Database, Download, AlertCircle, RefreshCw, ToggleRight } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { useSettings } from '../context/SettingsContext';
+import { useFeatureFlags, FEATURE_FLAGS } from '../context/FeatureFlagsContext';
+import { settingsApi, AdminSiteSettings } from '../api';
 import axios from 'axios';
+
+// The rate this browser used before the rate was stored on the server (read only, never written)
+const OLD_LOCAL_RATE_KEY = 'ordercenter_setting_iqd_rate';
 
 export const AdminSettings: React.FC = () => {
   const { usdToIqdRate, saveSettings, idPrefix, defaultCurrency } = useSettings();
+  const { flags, apply } = useFeatureFlags();
 
   const [rateInput, setRateInput] = useState<number>(usdToIqdRate);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savingRate, setSavingRate] = useState(false);
+  const [serverSettings, setServerSettings] = useState<AdminSiteSettings | null>(null);
+  const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
+  const [flagSaving, setFlagSaving] = useState<string | null>(null);
+  const [flagError, setFlagError] = useState<string | null>(null);
+  const [rateTouched, setRateTouched] = useState(false);
+
+  let oldLocalRate = 0;
+  try { oldLocalRate = parseFloat(localStorage.getItem(OLD_LOCAL_RATE_KEY) || '') || 0; } catch (e) {}
+
+  const loadServerSettings = async () => {
+    setSettingsLoadError(null);
+    try {
+      const s = await settingsApi.getAdmin();
+      setServerSettings(s);
+      apply({ featureFlags: s.featureFlags, exchangeRate: { usdToIqd: s.exchangeRate.usdToIqd } });
+      if (!rateTouched) setRateInput(s.exchangeRate.usdToIqd);
+    } catch (err: any) {
+      setSettingsLoadError(err?.message || 'Could not load settings.');
+    }
+  };
+
+  useEffect(() => {
+    loadServerSettings();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const toggleFlag = async (name: string, on: boolean) => {
+    setFlagSaving(name);
+    setFlagError(null);
+    try {
+      const s = await settingsApi.save({ featureFlags: { [name]: on } });
+      setServerSettings(s);
+      apply({ featureFlags: s.featureFlags });
+    } catch (err: any) {
+      setFlagError(err?.message || 'The switch could not be saved.');
+    } finally {
+      setFlagSaving(null);
+    }
+  };
   const [isBackingUp, setIsBackingUp] = useState(false);
   const [backupSuccess, setBackupSuccess] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const validRate = Number(rateInput) > 0 ? Number(rateInput) : 1500;
-    saveSettings(validRate, idPrefix, defaultCurrency);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 3000);
+    const validRate = Number(rateInput);
+    if (!(validRate >= 1)) {
+      setSaveError('Please enter an exchange rate of at least 1 IQD per USD.');
+      return;
+    }
+    setSavingRate(true);
+    setSaveError(null);
+    try {
+      await saveSettings(validRate, idPrefix, defaultCurrency);
+      setRateTouched(false);
+      await loadServerSettings();
+      setSaved(true);
+      setTimeout(() => setSaved(false), 3000);
+    } catch (err: any) {
+      setSaveError(err?.message || 'The exchange rate could not be saved. Please try again.');
+    } finally {
+      setSavingRate(false);
+    }
   };
 
   const handleDownloadBackup = async () => {
@@ -70,10 +131,23 @@ export const AdminSettings: React.FC = () => {
           <p className="text-xs text-slate-500">Configure USD to IQD exchange rates, billing rules, and manage data backups.</p>
         </div>
 
+        {saveError && (
+          <div role="alert" className="p-4 bg-red-50 border border-red-300 text-red-800 text-xs font-bold rounded-md flex items-center gap-2 shadow-sm">
+            <AlertCircle className="w-5 h-5 text-red-600" />
+            <span>{saveError}</span>
+          </div>
+        )}
+        {settingsLoadError && (
+          <div role="alert" className="p-4 bg-red-50 border border-red-300 text-red-800 text-xs font-bold rounded-md flex items-center justify-between gap-2 shadow-sm">
+            <span className="flex items-center gap-2"><AlertCircle className="w-5 h-5 text-red-600" />Settings could not be loaded from the server. {settingsLoadError}</span>
+            <button type="button" onClick={loadServerSettings} className="underline">Retry</button>
+          </div>
+        )}
+
         {saved && (
           <div className="p-4 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-md flex items-center gap-2 shadow-sm animate-fade-in">
             <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-            <span>Exchange rate and system settings saved successfully.</span>
+            <span>Exchange rate saved on the server. Every device now uses it.</span>
           </div>
         )}
 
@@ -97,14 +171,29 @@ export const AdminSettings: React.FC = () => {
                     min="1"
                     required
                     value={rateInput}
-                    onChange={e => setRateInput(parseFloat(e.target.value) || 0)}
+                    data-testid="exchange-rate-input"
+                    onChange={e => { setRateTouched(true); setRateInput(parseFloat(e.target.value) || 0); }}
                     className="w-full text-base font-bold text-slate-900 border-slate-300 rounded-md py-2.5 px-3 border shadow-sm focus:border-[#711612] focus:ring-[#711612]"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 font-bold text-xs text-slate-400">IQD</span>
                 </div>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Changing this rate dynamically updates calculated order prices in Dinar across all pages.
+                  Saved on the server: every device and page uses this rate. New and edited orders also keep the rate used.
                 </p>
+                {serverSettings?.exchangeRate?.updatedAt && (
+                  <p className="text-[11px] text-slate-500 mt-1" data-testid="rate-updated">
+                    Last changed {new Date(serverSettings.exchangeRate.updatedAt).toLocaleString()}{serverSettings.exchangeRate.updatedBy ? ` by ${serverSettings.exchangeRate.updatedBy}` : ''}.
+                  </p>
+                )}
+                {serverSettings && !serverSettings.exchangeRate.updatedAt && oldLocalRate > 0 && oldLocalRate !== serverSettings.exchangeRate.usdToIqd && (
+                  <div className="mt-2 p-2.5 rounded-md bg-amber-50 border border-amber-300 text-amber-900 text-[11px]" data-testid="old-local-rate-note">
+                    This browser used a rate of <b>{oldLocalRate.toLocaleString()}</b> (saved only on this device before).
+                    The server has no rate saved yet and uses {serverSettings.exchangeRate.usdToIqd.toLocaleString()}.
+                    <button type="button" className="ml-1 font-bold underline" onClick={() => { setRateTouched(true); setRateInput(oldLocalRate); }}>
+                      Use {oldLocalRate.toLocaleString()}
+                    </button>{' '}then press Save to share it with every device.
+                  </div>
+                )}
               </div>
 
               {/* Live Preview Box */}
@@ -125,13 +214,58 @@ export const AdminSettings: React.FC = () => {
           <div className="pt-4 border-t border-slate-200 flex justify-end">
             <button
               type="submit"
-              className="px-6 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold uppercase tracking-wider rounded-md shadow flex items-center gap-2 border border-[#D4AF37]/30 transition"
+              disabled={savingRate}
+              data-testid="save-rate"
+              className="px-6 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold uppercase tracking-wider rounded-md shadow flex items-center gap-2 border border-[#D4AF37]/30 transition disabled:opacity-60"
             >
-              <Save className="w-4 h-4" />
-              <span>Save System Settings</span>
+              {savingRate ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              <span>{savingRate ? 'Saving...' : 'Save System Settings'}</span>
             </button>
           </div>
         </form>
+
+        {/* WEBSITE SECTIONS: owner on/off switches, no new release needed */}
+        <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-6 space-y-4" data-testid="website-sections">
+          <div className="border-b pb-2">
+            <h3 className="text-sm font-bold text-[#711612] uppercase tracking-wider flex items-center gap-2">
+              <ToggleRight className="w-4 h-4 text-[#D4AF37]" />
+              <span>Website sections</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-1">Switch a section off to hide it for everyone straight away. The page closes up with no gap; links to it show "not available".</p>
+          </div>
+          {flagError && (
+            <div role="alert" className="p-3 bg-red-50 border border-red-300 text-red-800 text-xs font-bold rounded-md">{flagError}</div>
+          )}
+          <ul className="divide-y divide-slate-100">
+            {FEATURE_FLAGS.map(f => {
+              const on = serverSettings ? !!serverSettings.featureFlags[f.name] : !!flags[f.name];
+              const busy = flagSaving === f.name;
+              return (
+                <li key={f.name} className="py-3 flex items-start justify-between gap-4" data-flag={f.name}>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-800">{f.label.en}</div>
+                    <div className="text-[11px] text-slate-600 mt-0.5">{f.hides.en}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5" dir="rtl" lang="ckb">{f.label.ku}: {f.hides.ku}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5" dir="rtl" lang="ar">{f.label.ar}: {f.hides.ar}</div>
+                    <div className="text-[10px] text-slate-400 font-mono mt-0.5">{f.name}</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={on}
+                    aria-label={`${f.label.en}: ${on ? 'on' : 'off'}`}
+                    disabled={busy || !serverSettings}
+                    onClick={() => toggleFlag(f.name, !on)}
+                    data-testid={`flag-${f.name}`}
+                    className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition disabled:opacity-50 ${on ? 'bg-emerald-600' : 'bg-slate-300'}`}
+                  >
+                    <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${on ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
 
         {/* SYSTEM BACKUP & DATA RECOVERY CARD */}
         <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-6 space-y-5">
