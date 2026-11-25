@@ -1,10 +1,22 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import LandingTopBar from '../components/landing/LandingTopBar';
 import LandingHero from '../components/landing/LandingHero';
-import { CtaBand, HowItWorks, JourneyStrip, ServicesSection, WhySection } from '../components/landing/LandingSections';
+import {
+  CtaFinale,
+  ExploreNetwork,
+  FlightJourney,
+  HowItWorks,
+  ServicesStory,
+  ShipSection,
+  StatsSection,
+  StoreMarquee,
+  WhySection,
+} from '../components/landing/LandingSections';
 import LandingFooter from '../components/landing/LandingFooter';
 import { useLandingContent } from '../components/landing/useLandingContent';
+import { CursorGlow } from '../components/landing/kit';
+import { ScrollTrigger, useCompact, usePageMotion, useReducedMotion, useRefreshOn, useScrollProgress, useSmoothScroll } from '../components/landing/motion';
 import '../components/landing/landing.css';
 
 const FONT_ID = 'ln-fonts';
@@ -13,9 +25,15 @@ const FONT_HREF =
 
 // The new dark "night logistics" landing page. Real numbers and contact details come from the
 // website content (CMS); texts live in context/landingStrings.ts (en / ku / ar).
+// Motion: one Lenis smooth scroll + GSAP ScrollTrigger clock drives every section.
+// With prefers-reduced-motion there is no smooth scrolling, no pinning and no parallax.
 export default function NewLandingPage() {
   const { direction, language } = useLanguage();
   const data = useLandingContent();
+  const reduced = useReducedMotion();
+  const compact = useCompact();
+  const root = useRef<HTMLDivElement>(null);
+  const pageLine = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (document.getElementById(FONT_ID)) return;
@@ -35,16 +53,43 @@ export default function NewLandingPage() {
     };
   }, []);
 
+  useSmoothScroll(!reduced);
+  usePageMotion(root, !reduced, [data.loaded, data.stats.length, data.stores.length, language, compact]);
+  useRefreshOn([data.loaded, data.stats.length, data.stores.length, language, compact]);
+  useEffect(() => {
+    const fonts = (document as Document & { fonts?: { ready: Promise<unknown> } }).fonts;
+    fonts?.ready.then(() => ScrollTrigger.refresh());
+  }, []);
+
+  // One gold line along the page edge that grows with the whole page, like a single route
+  useScrollProgress(
+    root,
+    (p) => {
+      if (pageLine.current) pageLine.current.style.transform = `scaleY(${p})`;
+    },
+    { start: 'top top', end: 'bottom bottom', enabled: !reduced }
+  );
+
   return (
-    <div data-testid="new-landing" className="ln-root" dir={direction} lang={language === 'ku' ? 'ckb' : language}>
+    <div ref={root} data-testid="new-landing" className="ln-root" dir={direction} lang={language === 'ku' ? 'ckb' : language}>
+      <CursorGlow />
+      {!reduced && (
+        <div className="ln-page-line" aria-hidden>
+          <div ref={pageLine} className="ln-page-line-fill" />
+        </div>
+      )}
       <LandingTopBar />
       <main>
         <LandingHero data={data} />
-        <JourneyStrip data={data} />
-        <ServicesSection />
+        <FlightJourney />
+        <StoreMarquee data={data} />
+        <StatsSection data={data} />
+        <ServicesStory />
+        <ExploreNetwork data={data} />
         <HowItWorks />
+        <ShipSection />
         <WhySection />
-        <CtaBand data={data} />
+        <CtaFinale data={data} />
       </main>
       <LandingFooter data={data} />
     </div>

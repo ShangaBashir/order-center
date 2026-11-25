@@ -1,167 +1,677 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  ArrowRight,
-  ArrowUpRight,
-  BadgeCheck,
-  FileCheck,
-  Headphones,
-  Link as LinkIcon,
-  MapPin,
-  MessageCircle,
-  PackageCheck,
-  Phone,
-  Plane,
-  Radar,
-  Receipt,
-  ShieldCheck,
-  ShoppingBag,
-  Tag,
-  Truck,
-} from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, MessageCircle, Phone, Plane } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
-import Reveal from './Reveal';
+import Hero3DFallback from '../landing3d/Hero3DFallback';
 import type { LandingContent } from './useLandingContent';
+import { ClipReveal, CountUp, Eyebrow, Magnetic, Object3D, RevealHeading, type ObjectName } from './kit';
+import { range, scrollVelocity, useCompact, useReducedMotion, useRefreshOn, useScrollProgress, scrollToY } from './motion';
 
-type Icon = LucideIcon;
+const pad = (n: number) => String(n).padStart(2, '0');
 
-function SectionHead({ label, title, center = false }: { label: string; title: string; center?: boolean }) {
+// ── 2. The order's journey: pinned flight, six stages ─────────────────────────────────
+const STAGES = [1, 2, 3, 4, 5, 6].map((n) => `landing.journey.s${n}`);
+
+export function FlightJourney() {
+  const { t, direction } = useLanguage();
+  const reduced = useReducedMotion();
+  const compact = useCompact();
+  const section = useRef<HTMLElement>(null);
+  const progressRef = useRef(0);
+  const fill = useRef<HTMLDivElement>(null);
+  const plane = useRef<HTMLDivElement>(null);
+  const [stage, setStage] = useState(0);
+  const stageRef = useRef(0);
+  const rtl = direction === 'rtl';
+
+  useScrollProgress(
+    section,
+    (p) => {
+      progressRef.current = p;
+      const s = Math.min(STAGES.length - 1, Math.floor(p * STAGES.length));
+      if (s !== stageRef.current) {
+        stageRef.current = s;
+        setStage(s);
+      }
+      if (fill.current) fill.current.style.transform = `scaleX(${p})`;
+      if (plane.current) plane.current.style.transform = `translate3d(${(rtl ? -p : p) * 100}%, 0, 0)`;
+    },
+    { enabled: !reduced, deps: [compact, rtl] }
+  );
+
+  if (reduced) {
+    return (
+      <section id="journey" className="relative scroll-mt-24 bg-[#060912] py-24">
+        <div className="mx-auto max-w-[1400px] px-5 sm:px-8 lg:px-12">
+          <Eyebrow>{t('landing.journey.kicker')}</Eyebrow>
+          <ol className="mt-12 grid gap-x-10 gap-y-12 md:grid-cols-2 lg:grid-cols-3">
+            {STAGES.map((k, i) => (
+              <li key={k} className="border-t border-white/15 pt-6">
+                <span className="ln-display text-5xl text-[#d4af37]">
+                  <bdi dir="ltr">{pad(i + 1)}</bdi>
+                </span>
+                <h3 className="ln-display mt-4 text-3xl text-white">{t(k)}</h3>
+                <p className="mt-3 text-white/65">{t(`${k}.desc`)}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+    );
+  }
+
+  const labels = STAGES.map((k) => t(k));
   return (
-    <Reveal className={center ? 'mx-auto max-w-3xl text-center' : 'max-w-3xl'}>
-      <span className="ln-label">{label}</span>
-      <h2 className="ln-display mt-4 text-[clamp(2.1rem,6vw,4.25rem)] rtl:text-[clamp(1.75rem,4.6vw,3.25rem)] text-white">{title}</h2>
-    </Reveal>
+    <section ref={section} id="journey" className="relative scroll-mt-24" style={{ height: compact ? '340svh' : '520svh' }}>
+      <div className="sticky top-0 h-[100svh] overflow-hidden bg-[#03050b]">
+        <Object3D
+          name="FlightJourney3D"
+          progressRef={progressRef}
+          dir={direction}
+          labels={labels}
+          quality={compact ? 'low' : 'high'}
+          className="absolute inset-0"
+          still={<div className="ln-journey-still absolute inset-0" />}
+        />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#03050b] via-transparent to-[#03050b]/90" aria-hidden />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#03050b]/80 via-transparent to-transparent rtl:bg-gradient-to-l" aria-hidden />
+
+        <div className="relative flex h-full flex-col justify-between px-5 pb-8 pt-28 sm:px-8 lg:px-12">
+          <div className="mx-auto flex w-full max-w-[1400px] items-start justify-between gap-6">
+            <p className="ln-eyebrow is-in">
+              <span className="ln-eyebrow-line" aria-hidden />
+              {t('landing.journey.kicker')}
+            </p>
+            <p className="ln-display text-lg text-white/50" aria-hidden>
+              <bdi dir="ltr">
+                <span className="text-[#d4af37]">{pad(stage + 1)}</span> / {pad(STAGES.length)}
+              </bdi>
+            </p>
+          </div>
+
+          {/* Big caption for the current stage */}
+          <div className="mx-auto w-full max-w-[1400px]" aria-live="polite">
+            <div key={`${stage}-${direction}`} className="max-w-4xl">
+              <span className="ln-display ln-stage-num block text-[clamp(4rem,13vw,11rem)] leading-none" aria-hidden>
+                <bdi dir="ltr">{pad(stage + 1)}</bdi>
+              </span>
+              <h2 className="ln-display ln-split-anim text-[clamp(2.4rem,7.5vw,6.5rem)] rtl:text-[clamp(1.9rem,5.5vw,4.5rem)] text-white">
+                {t(STAGES[stage])
+                  .split(/\s+/)
+                  .map((w, i) => (
+                    <span key={i} className="ln-word">
+                      <span className="ln-word-in" style={{ animationDelay: `${i * 80}ms` }}>
+                        {w}
+                      </span>{' '}
+                    </span>
+                  ))}
+              </h2>
+              <p className="ln-rise mt-4 max-w-md text-base text-white/70 sm:text-lg" style={{ ['--ln-delay' as string]: '250ms' } as React.CSSProperties}>
+                {t(`${STAGES[stage]}.desc`)}
+              </p>
+            </div>
+          </div>
+
+          {/* Flight progress: a gold route with a small plane on it */}
+          <div className="mx-auto w-full max-w-[1400px]" aria-hidden>
+            <div className="relative h-8">
+              <div className="absolute inset-x-0 top-1/2 h-px bg-white/15" />
+              <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-1/2 h-[2px] -translate-y-1/2" style={{ transform: 'scaleX(0)' }} />
+              <div className="absolute inset-x-0 top-1/2 flex -translate-y-1/2 justify-between">
+                {STAGES.map((k, i) => (
+                  <span key={k} className={`h-2 w-2 rounded-full transition-colors duration-500 ${i <= stage ? 'bg-[#d4af37]' : 'bg-white/25'}`} />
+                ))}
+              </div>
+              <div ref={plane} className="absolute inset-0 will-change-transform">
+                <span className="absolute start-0 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-[#d4af37] text-[#1b1405] shadow-[0_0_30px_rgba(212,175,55,0.6)] ltr:-translate-x-1/2 rtl:translate-x-1/2">
+                  <Plane className="ln-flip h-4 w-4 rotate-45" />
+                </span>
+              </div>
+            </div>
+            <div className="mt-3 hidden justify-between text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45 md:flex rtl:tracking-normal">
+              {labels.map((l, i) => (
+                <span key={l} className={i === stage ? 'text-[#f0d27a]' : ''}>
+                  {l}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 
-// ── 2. The journey: connected dots ───────────────────────────────────────────────
-const JOURNEY: { icon: Icon; key: string }[] = [
-  { icon: ShoppingBag, key: 'landing.journey.1' },
-  { icon: BadgeCheck, key: 'landing.journey.2' },
-  { icon: Plane, key: 'landing.journey.3' },
-  { icon: MapPin, key: 'landing.journey.4' },
-];
+// ── 3. Store names marquee (plain text, speeds up with scroll velocity) ──────────────
+export function StoreMarquee({ data }: { data: LandingContent }) {
+  const { t, direction } = useLanguage();
+  const reduced = useReducedMotion();
+  const track = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
 
-export function JourneyStrip({ data }: { data: LandingContent }) {
-  const { t } = useLanguage();
+  useEffect(() => {
+    const el = track.current;
+    const box = wrap.current;
+    if (!el || !box || reduced || data.stores.length === 0) return;
+    let x = 0;
+    let last = performance.now();
+    let raf = 0;
+    let visible = true;
+    const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting));
+    io.observe(box);
+    const sign = direction === 'rtl' ? 1 : -1;
+    const loop = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (visible) {
+        const half = el.scrollWidth / 2;
+        const speed = 60 + Math.min(1400, Math.abs(scrollVelocity.v) * 0.45);
+        x += sign * speed * dt;
+        if (Math.abs(x) >= half) x = 0;
+        el.style.transform = `translate3d(${x}px,0,0)`;
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(raf);
+      io.disconnect();
+    };
+  }, [reduced, data.stores.length, direction]);
+
+  if (data.stores.length === 0) return null;
+  const names = data.stores;
   return (
-    <section id="journey" className="relative scroll-mt-24 border-y border-white/5 bg-[#070b16] py-20 sm:py-24">
-      <div className="ln-grid-bg pointer-events-none absolute inset-0 opacity-60 [mask-image:radial-gradient(ellipse_at_center,black,transparent_75%)]" aria-hidden />
-      <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <SectionHead label={t('landing.journey.label')} title={t('landing.journey.title')} />
-
-        <ol className="relative mt-14 grid gap-10 md:grid-cols-4 md:gap-6">
-          {/* the line that connects the dots */}
-          <span className="ln-route-line absolute inset-x-[12.5%] top-[27px] hidden h-[2px] md:block" aria-hidden />
-          <span className="ln-route-line-v absolute bottom-8 start-[27px] top-8 w-[2px] md:hidden" aria-hidden />
-          {JOURNEY.map((s, i) => (
-            <Reveal as="li" key={s.key} delay={i * 120} className="relative flex items-start gap-5 md:flex-col md:items-center md:text-center">
-              <span
-                className={`relative z-10 flex h-14 w-14 shrink-0 items-center justify-center rounded-full border ${
-                  i === JOURNEY.length - 1
-                    ? 'ln-dot-pulse border-[#d4af37] bg-[#d4af37] text-[#1b1405]'
-                    : 'border-[#d4af37]/50 bg-[#0a1122] text-[#f0d27a]'
-                }`}
-              >
-                <s.icon className="h-6 w-6" aria-hidden />
-              </span>
-              <div className="pt-1 md:pt-3">
-                <h3 className="text-lg font-bold text-white">{t(s.key)}</h3>
-                <p className="mt-1 text-sm text-white/60">{t(`${s.key}.desc`)}</p>
-              </div>
-            </Reveal>
-          ))}
-        </ol>
-
-        {data.stores.length > 0 && (
-          <Reveal className="mt-16 border-t border-white/10 pt-8">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45 rtl:tracking-normal md:text-center">{t('landing.journey.stores')}</p>
-            <ul className="mt-5 flex flex-wrap items-center gap-x-10 gap-y-4 md:justify-center">
-              {data.stores.map((name) => (
-                <li key={name} dir="ltr" className="text-xl font-extrabold tracking-tight text-white/55 transition-colors hover:text-white sm:text-2xl">
-                  {name}
-                </li>
-              ))}
-            </ul>
-          </Reveal>
+    <section className="relative overflow-hidden border-y border-white/10 bg-[#05070d] py-10 sm:py-14" aria-label={t('landing.journey.stores')}>
+      <div className="mx-auto mb-6 max-w-[1400px] px-5 sm:px-8 lg:px-12">
+        <Eyebrow>{t('landing.journey.stores')}</Eyebrow>
+      </div>
+      <div ref={wrap} className="overflow-hidden" data-skew>
+        {reduced ? (
+          <ul className="flex flex-wrap gap-x-10 gap-y-3 px-5 sm:px-8 lg:px-12">
+            {names.map((n) => (
+              <li key={n} dir="ltr" className="ln-display text-4xl text-white/70">
+                {n}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div ref={track} className="flex w-max will-change-transform" dir="ltr">
+            {[0, 1].map((copy) => (
+              <ul key={copy} className="flex shrink-0 items-center" aria-hidden={copy === 1}>
+                {names.map((n, i) => (
+                  <li key={`${copy}-${n}`} className="flex items-center">
+                    <span className={`ln-display whitespace-nowrap px-6 text-[clamp(2.6rem,7vw,6.5rem)] sm:px-10 ${i % 2 ? 'ln-outline-text' : 'text-white'}`}>{n}</span>
+                    <span className="h-3 w-3 rotate-45 bg-[#d4af37]" aria-hidden />
+                  </li>
+                ))}
+              </ul>
+            ))}
+          </div>
         )}
       </div>
     </section>
   );
 }
 
-// ── 3. Services ─────────────────────────────────────────────────────────────────────
-const SERVICES: { icon: Icon; key: string; glow: string; to: string }[] = [
-  { icon: Plane, key: 'landing.services.1', glow: 'from-[#1d3a7a]/70 via-[#0e1830] to-[#05070d]', to: '/services' },
-  { icon: ShoppingBag, key: 'landing.services.2', glow: 'from-[#9a201a]/70 via-[#2a0b0a] to-[#05070d]', to: '/services' },
-  { icon: FileCheck, key: 'landing.services.3', glow: 'from-[#d4af37]/45 via-[#2a210a] to-[#05070d]', to: '/services' },
-  { icon: Truck, key: 'landing.services.4', glow: 'from-[#2b6f73]/60 via-[#0b2224] to-[#05070d]', to: '/services' },
-];
-
-export function ServicesSection() {
+// ── 4. Stats: real CMS numbers, counted up, on parallax layers ───────────────────────
+export function StatsSection({ data }: { data: LandingContent }) {
   const { t } = useLanguage();
+  if (data.stats.length === 0) return null;
   return (
-    <section id="services" className="relative scroll-mt-24 py-20 sm:py-28">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <SectionHead label={t('landing.services.label')} title={t('landing.services.title')} />
-        <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {SERVICES.map((s, i) => (
-            <Reveal key={s.key} delay={i * 100}>
-              <Link to={s.to} className="ln-card group flex h-full flex-col">
-                <div className={`relative h-44 overflow-hidden bg-gradient-to-br ${s.glow} rtl:bg-gradient-to-bl`}>
-                  <div className="ln-grid-bg absolute inset-0 opacity-70" aria-hidden />
-                  <div className="absolute -end-10 -top-10 h-40 w-40 rounded-full bg-white/10 blur-2xl" aria-hidden />
-                  <s.icon className="absolute bottom-5 start-5 h-14 w-14 text-white/90 transition-transform duration-500 group-hover:-translate-y-1 group-hover:scale-110" aria-hidden />
-                  <span className="ln-display absolute end-5 top-4 text-5xl text-white/15">
-                    <bdi dir="ltr">{String(i + 1).padStart(2, '0')}</bdi>
-                  </span>
+    <section data-parallax-root data-bg="#070b16" className="relative overflow-hidden py-24 sm:py-36">
+      {/* background layers at different speeds */}
+      <div className="pointer-events-none absolute inset-0" aria-hidden>
+        <div data-speed="-30" className="ln-grid-bg absolute inset-[-20%_0] opacity-50 [mask-image:radial-gradient(ellipse_at_center,black,transparent_70%)]" />
+        <div data-speed="20" className="absolute -end-40 top-0 h-[560px] w-[560px] rounded-full bg-[#711612]/35 blur-[140px]" />
+        <div data-speed="-15" className="ln-display ln-outline-text ln-outline-faint absolute -start-[5%] top-[8%] whitespace-nowrap text-[22vw] leading-none" dir="ltr">
+          ORDER CENTER
+        </div>
+      </div>
+      <div className="relative mx-auto max-w-[1400px] px-5 sm:px-8 lg:px-12">
+        <div className="grid gap-10 lg:grid-cols-12">
+          <div className="lg:col-span-4">
+            <Eyebrow>{t('landing.stats.label')}</Eyebrow>
+            <RevealHeading lines={[t('landing.stats.title')]} className="mt-5 text-[clamp(2.2rem,5vw,4.2rem)] rtl:text-[clamp(1.8rem,3.8vw,3rem)] text-white" />
+          </div>
+          <dl className="lg:col-span-8">
+            {data.stats.map((s, i) => (
+              <ClipReveal key={s.id} delay={i * 90} className={`border-t border-white/15 py-6 sm:py-8 ${i % 2 ? 'md:ps-[22%]' : ''}`}>
+                <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2" data-speed={i % 2 ? '8' : '-6'}>
+                  <dd className="ln-display ln-big-num text-[clamp(3.8rem,11vw,9.5rem)] leading-[0.85] text-white">
+                    <CountUp value={s.value} />
+                  </dd>
+                  <dt className="pb-2 text-sm font-semibold uppercase tracking-[0.2em] text-[#f0d27a] rtl:tracking-normal sm:text-base">{s.label}</dt>
                 </div>
-                <div className="flex flex-1 flex-col p-6">
-                  <h3 className="ln-display text-2xl text-white">{t(s.key)}</h3>
-                  <p className="mt-3 flex-1 text-sm leading-relaxed text-white/65">{t(`${s.key}.desc`)}</p>
-                  <ArrowUpRight className="ln-flip mt-5 h-5 w-5 text-[#d4af37] transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" aria-hidden />
-                </div>
-              </Link>
-            </Reveal>
-          ))}
+              </ClipReveal>
+            ))}
+          </dl>
         </div>
       </div>
     </section>
   );
 }
 
-// ── 4. How it works ──────────────────────────────────────────────────────────────
-const STEPS: { icon: Icon; key: string }[] = [
-  { icon: LinkIcon, key: 'landing.how.1' },
-  { icon: Receipt, key: 'landing.how.2' },
-  { icon: Plane, key: 'landing.how.3' },
-  { icon: PackageCheck, key: 'landing.how.4' },
+// ── 5. Services: sticky scroll-telling with a 3D object per service ──────────────────
+const SERVICES: { key: string; obj: ObjectName | null }[] = [
+  { key: 'landing.services.1', obj: 'CargoPlane3D' },
+  { key: 'landing.services.2', obj: 'ParcelStorm3D' },
+  { key: 'landing.services.3', obj: 'RouteGlobe3D' },
+  { key: 'landing.services.4', obj: null },
 ];
 
+function ServiceVisual({ i, progressRef, quality }: { i: number; progressRef: React.MutableRefObject<number>; quality: 'high' | 'low' }) {
+  const { direction } = useLanguage();
+  const s = SERVICES[i];
+  if (!s.obj) return <Hero3DFallback className="h-full w-full" dir={direction} />;
+  return <Object3D name={s.obj} progressRef={progressRef} quality={quality} className="absolute inset-0" />;
+}
+
+export function ServicesStory() {
+  const { t } = useLanguage();
+  const reduced = useReducedMotion();
+  const compact = useCompact();
+  const section = useRef<HTMLElement>(null);
+  const refs = [useRef(0), useRef(0), useRef(0), useRef(0)];
+  const [active, setActive] = useState(0);
+  const activeRef = useRef(0);
+  const line = useRef<HTMLDivElement>(null);
+  const stageBox = useRef<HTMLDivElement>(null);
+  const story = !reduced && !compact;
+
+  useScrollProgress(
+    section,
+    (p) => {
+      const n = SERVICES.length;
+      refs.forEach((r, i) => (r.current = range(p, i / n, (i + 1) / n)));
+      const a = Math.min(n - 1, Math.floor(p * n));
+      if (a !== activeRef.current) {
+        activeRef.current = a;
+        setActive(a);
+      }
+      if (line.current) line.current.style.transform = `scaleY(${p})`;
+      if (stageBox.current) {
+        const seg = refs[a].current;
+        stageBox.current.style.transform = `translate3d(0, ${(0.5 - seg) * 30}px, 0) scale(${0.96 + Math.sin(seg * Math.PI) * 0.04})`;
+      }
+    },
+    { enabled: story }
+  );
+
+  if (!story) {
+    return (
+      <section id="services" className="relative scroll-mt-24 py-24">
+        <div className="mx-auto max-w-[1400px] px-5 sm:px-8 lg:px-12">
+          <Eyebrow>{t('landing.services.label')}</Eyebrow>
+          <RevealHeading lines={[t('landing.services.title')]} className="mt-5 max-w-4xl text-[clamp(2.2rem,8vw,4.5rem)] rtl:text-[clamp(1.8rem,6vw,3.2rem)] text-white" />
+          <ol className="mt-14 grid gap-16">
+            {SERVICES.map((s, i) => (
+              <li key={s.key}>
+                <ClipReveal className="relative h-[300px] overflow-hidden rounded-sm bg-[#070b16] sm:h-[380px]">
+                  <ServiceVisual i={i} progressRef={refs[i]} quality="low" />
+                </ClipReveal>
+                <div className="mt-6 flex gap-5">
+                  <span className="ln-display text-2xl text-[#d4af37]">
+                    <bdi dir="ltr">{pad(i + 1)}</bdi>
+                  </span>
+                  <div>
+                    <h3 className="ln-display text-4xl text-white rtl:text-3xl">{t(s.key)}</h3>
+                    <p className="mt-3 max-w-xl text-white/65">{t(`${s.key}.desc`)}</p>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section ref={section} id="services" className="relative scroll-mt-24" style={{ height: `${SERVICES.length * 95}svh` }}>
+      <div className="sticky top-0 flex h-[100svh] items-center overflow-hidden">
+        <div className="mx-auto grid w-full max-w-[1400px] grid-cols-12 items-center gap-10 px-8 lg:px-12">
+          <div className="col-span-5 pt-16">
+            <Eyebrow>{t('landing.services.label')}</Eyebrow>
+            <div className="relative mt-10 ps-8">
+              <div className="absolute inset-y-0 start-0 w-px bg-white/10" aria-hidden />
+              <div ref={line} className="ln-progress-bar-v absolute inset-y-0 start-0 w-[2px]" style={{ transform: 'scaleY(0)' }} aria-hidden />
+              <ol className="grid gap-3">
+                {SERVICES.map((s, i) => (
+                  <li key={s.key}>
+                    <h3
+                      className={`ln-display text-[clamp(2.2rem,4.4vw,4.6rem)] rtl:text-[clamp(1.7rem,3.1vw,3.1rem)] transition-all duration-700 ${
+                        i === active ? 'text-white' : 'ln-outline-text ln-outline-dim'
+                      }`}
+                      style={{ transform: i === active ? 'translateX(0)' : undefined }}
+                    >
+                      <span className="me-4 align-top text-base text-[#d4af37]">
+                        <bdi dir="ltr">{pad(i + 1)}</bdi>
+                      </span>
+                      {t(s.key)}
+                    </h3>
+                  </li>
+                ))}
+              </ol>
+              <p key={active} className="ln-rise mt-8 max-w-md text-lg leading-relaxed text-white/70">
+                {t(`${SERVICES[active].key}.desc`)}
+              </p>
+              <Link to="/services" className="ln-link-line mt-8 inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold uppercase tracking-[0.16em] text-[#f0d27a] rtl:tracking-normal">
+                {t('landing.services.all')}
+                <ArrowUpRight className="ln-flip h-4 w-4" aria-hidden />
+              </Link>
+            </div>
+          </div>
+          <div className="col-span-7">
+            <div ref={stageBox} className="relative aspect-[5/4] max-h-[78svh] w-full will-change-transform">
+              <div className="ln-stage-frame absolute inset-0 overflow-hidden">
+                {SERVICES.map((s, i) =>
+                  Math.abs(i - active) <= 1 ? (
+                    <div
+                      key={s.key}
+                      className="absolute inset-0 transition-[opacity,transform] duration-700"
+                      style={{ opacity: i === active ? 1 : 0, transform: i === active ? 'scale(1)' : 'scale(1.06)' }}
+                    >
+                      <ServiceVisual i={i} progressRef={refs[i]} quality="high" />
+                    </div>
+                  ) : null
+                )}
+              </div>
+              <span className="ln-display pointer-events-none absolute -bottom-6 end-4 text-[9rem] leading-none text-white/[0.06]" aria-hidden>
+                <bdi dir="ltr">{pad(active + 1)}</bdi>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ── 6. How it works: pinned horizontal scroll ────────────────────────────────────────
+const STEPS = ['landing.how.1', 'landing.how.2', 'landing.how.3', 'landing.how.4'];
+
 export function HowItWorks() {
+  const { t, direction } = useLanguage();
+  const reduced = useReducedMotion();
+  const compact = useCompact();
+  const horizontal = !reduced && !compact;
+  const section = useRef<HTMLElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const fill = useRef<HTMLDivElement>(null);
+  const [distance, setDistance] = useState(0);
+  const rtl = direction === 'rtl';
+
+  useLayoutEffect(() => {
+    const el = track.current;
+    if (!el || !horizontal) return;
+    const measure = () => setDistance(Math.max(0, el.scrollWidth - window.innerWidth));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [horizontal, direction]);
+  useRefreshOn([distance]);
+
+  useScrollProgress(
+    section,
+    (p) => {
+      if (horizontal && track.current) track.current.style.transform = `translate3d(${(rtl ? 1 : -1) * p * distance}px,0,0)`;
+      if (fill.current) fill.current.style.transform = horizontal ? `scaleX(${p})` : `scaleY(${p})`;
+    },
+    horizontal ? { deps: [distance, rtl] } : { start: 'top 70%', end: 'bottom 70%', enabled: !reduced }
+  );
+
+  if (!horizontal) {
+    return (
+      <section ref={section} id="how" data-bg="#070b16" className="relative scroll-mt-24 py-24">
+        <div className="mx-auto max-w-[1400px] px-5 sm:px-8">
+          <Eyebrow>{t('landing.how.label')}</Eyebrow>
+          <RevealHeading lines={[t('landing.how.title')]} className="mt-5 text-[clamp(2.4rem,9vw,4rem)] rtl:text-[clamp(1.9rem,7vw,3rem)] text-white" />
+          <ol className="relative mt-12 grid gap-12 ps-8">
+            <span className="absolute inset-y-0 start-0 w-px bg-white/10" aria-hidden />
+            <span ref={fill} className="ln-progress-bar-v absolute inset-y-0 start-0 w-[2px]" style={{ transform: reduced ? 'none' : 'scaleY(0)' }} aria-hidden />
+            {STEPS.map((k, i) => (
+              <li key={k}>
+                <span className="ln-display ln-stage-num block text-[6.5rem] leading-none">
+                  <bdi dir="ltr">{pad(i + 1)}</bdi>
+                </span>
+                <h3 className="ln-display mt-2 text-3xl text-white">{t(k)}</h3>
+                <p className="mt-2 text-white/65">{t(`${k}.desc`)}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section ref={section} id="how" data-bg="#070b16" className="relative scroll-mt-24" style={{ height: `calc(100svh + ${distance}px)` }}>
+      <div className="sticky top-0 h-[100svh] overflow-hidden">
+        <div ref={track} className="flex h-full w-max items-center will-change-transform">
+          <div className="flex h-full w-[min(44vw,620px)] shrink-0 flex-col justify-center ps-12 pe-16">
+            <Eyebrow>{t('landing.how.label')}</Eyebrow>
+            <RevealHeading lines={[t('landing.how.title')]} className="mt-6 text-[clamp(3rem,6vw,6rem)] rtl:text-[clamp(2.2rem,4vw,4rem)] text-white" />
+          </div>
+          <div className="relative flex h-full items-center">
+            <div className="absolute inset-x-0 top-[22%] h-px bg-white/10" aria-hidden />
+            <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-[22%] h-[2px]" style={{ transform: 'scaleX(0)' }} aria-hidden />
+            {STEPS.map((k, i) => (
+              <article key={k} className="relative flex h-full w-[min(62vw,760px)] shrink-0 flex-col justify-center pe-[8vw]">
+                <span className="absolute start-0 top-[22%] h-3 w-3 -translate-y-1/2 rotate-45 bg-[#d4af37]" aria-hidden />
+                <span className="ln-display ln-stage-num block text-[clamp(9rem,19vw,17rem)] leading-[0.8]" aria-hidden>
+                  <bdi dir="ltr">{pad(i + 1)}</bdi>
+                </span>
+                <p className="mt-6 text-xs font-semibold uppercase tracking-[0.3em] text-[#d4af37] rtl:tracking-normal">
+                  {t('landing.how.step')} <bdi dir="ltr">{i + 1}</bdi>
+                </p>
+                <h3 className="ln-display mt-3 text-[clamp(2.4rem,4.4vw,4.4rem)] rtl:text-[clamp(1.9rem,3.2vw,3.2rem)] text-white">{t(k)}</h3>
+                <p className="mt-4 max-w-md text-lg leading-relaxed text-white/65">{t(`${k}.desc`)}</p>
+              </article>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ── 6b. Explore our network: the explorable logistics world (a light island) ─────────
+export const ZONES = ['air', 'sea', 'customs', 'warehouse', 'delivery'] as const;
+type Zone = (typeof ZONES)[number];
+
+export function ExploreNetwork({ data }: { data: LandingContent }) {
+  const { t, direction } = useLanguage();
+  const reduced = useReducedMotion();
+  const compact = useCompact();
+  const section = useRef<HTMLElement>(null);
+  const progressRef = useRef(0);
+  const fill = useRef<HTMLDivElement>(null);
+  const [zone, setZone] = useState<Zone>('air');
+  const zoneRef = useRef<Zone>('air');
+  const pinned = !reduced;
+  const n = ZONES.length;
+
+  const pick = (z: Zone) => {
+    zoneRef.current = z;
+    setZone(z);
+  };
+
+  useScrollProgress(
+    section,
+    (p) => {
+      progressRef.current = p;
+      const z = ZONES[Math.min(n - 1, Math.floor(p * n))];
+      if (z !== zoneRef.current) pick(z);
+      if (fill.current) fill.current.style.transform = `scaleX(${p})`;
+    },
+    { enabled: pinned, deps: [compact] }
+  );
+
+  // Zone buttons scroll to that zone's part of the pinned section (or just switch when static)
+  const goTo = (z: Zone) => {
+    const el = section.current;
+    pick(z);
+    if (!el || !pinned) return;
+    const top = el.getBoundingClientRect().top + window.scrollY;
+    const span = el.offsetHeight - window.innerHeight;
+    const i = ZONES.indexOf(z);
+    scrollToY(top + span * ((i + 0.5) / n));
+  };
+
+  const extra = {
+    zone,
+    onZoneChange: (z: string) => (ZONES as readonly string[]).includes(z) && pick(z as Zone),
+    onHotspot: (id: string) => {
+      const z = ZONES.find((x) => id.startsWith(x));
+      if (z) pick(z);
+    },
+  };
+
+  return (
+    <section
+      ref={section}
+      id="network"
+      className="ln-light relative scroll-mt-24"
+      style={{ height: pinned ? (compact ? '320svh' : '460svh') : undefined }}
+    >
+      <div className={`${pinned ? 'sticky top-0' : 'relative'} h-[100svh] min-h-[560px] overflow-hidden`}>
+        <Object3D
+          name="LogisticsWorld3D"
+          progressRef={progressRef}
+          dir={direction}
+          quality={compact ? 'low' : 'high'}
+          className="absolute inset-0"
+          extra={extra}
+          still={<div className="ln-world-still absolute inset-0" />}
+        />
+
+        {/* Title */}
+        <div className="pointer-events-none relative mx-auto max-w-[1400px] px-5 pt-24 sm:px-8 lg:px-12 lg:pt-28">
+          <Eyebrow>{t('landing.world.label')}</Eyebrow>
+          <h2 className="ln-display mt-3 max-w-3xl text-[clamp(2rem,5.4vw,4.8rem)] rtl:text-[clamp(1.6rem,3.8vw,3.4rem)] text-[#0a1122]">{t('landing.world.title')}</h2>
+        </div>
+
+        {/* Info card + zone nav */}
+        <div className="absolute inset-x-0 bottom-0 px-4 pb-4 sm:px-8 sm:pb-6 lg:px-12">
+          <div className="mx-auto flex max-w-[1400px] flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div key={`${zone}-${direction}`} className="ln-zone-card ln-rise w-full max-w-sm p-5 sm:p-6" aria-live="polite">
+              <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#9a201a] rtl:tracking-normal">
+                <bdi dir="ltr">{pad(ZONES.indexOf(zone) + 1)}</bdi> · {t(`landing.world.${zone}`)}
+              </p>
+              <h3 className="ln-display mt-2 text-2xl text-[#0a1122] sm:text-3xl">{t(`landing.world.${zone}.title`)}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#0a1122]/70">{t(`landing.world.${zone}.text`)}</p>
+              <a href={data.whatsappHref} target="_blank" rel="noopener noreferrer" className="ln-link-line mt-3 inline-flex min-h-[44px] items-center gap-2 text-sm font-bold text-[#9a201a]">
+                {t('landing.hero.cta1')}
+                <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
+              </a>
+            </div>
+            <nav aria-label={t('landing.world.label')} className="ln-zone-nav w-full lg:w-auto">
+              <div className="relative">
+                {pinned && <div ref={fill} className="ln-progress-bar absolute inset-x-0 top-0 h-[2px]" style={{ transform: 'scaleX(0)' }} aria-hidden />}
+                <ul className="grid grid-cols-5">
+                  {ZONES.map((z, i) => (
+                    <li key={z}>
+                      <button
+                        type="button"
+                        onClick={() => goTo(z)}
+                        aria-pressed={zone === z}
+                        className={`flex min-h-[56px] w-full flex-col items-center justify-center gap-0.5 px-2 text-center transition-colors lg:min-w-[112px] ${
+                          zone === z ? 'text-[#9a201a]' : 'text-[#0a1122]/60 hover:text-[#0a1122]'
+                        }`}
+                      >
+                        <span className="ln-display text-xs">
+                          <bdi dir="ltr">{pad(i + 1)}</bdi>
+                        </span>
+                        <span className="text-[11px] font-bold uppercase tracking-[0.08em] sm:text-xs rtl:tracking-normal">{t(`landing.world.${z}`)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </nav>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ── 7. Full-bleed container ship ─────────────────────────────────────────────────────
+export function ShipSection() {
+  const { t } = useLanguage();
+  const compact = useCompact();
+  const reduced = useReducedMotion();
+  const section = useRef<HTMLElement>(null);
+  const progressRef = useRef(0);
+  useScrollProgress(section, (p) => (progressRef.current = p), { start: 'top bottom', end: 'bottom top', enabled: !reduced });
+
+  return (
+    <section ref={section} data-curtain data-parallax-root data-bg="#03050a" className="relative isolate min-h-[110svh] overflow-hidden bg-[#03050a] sm:min-h-[130svh]">
+      <Object3D
+        name="ContainerShip3D"
+        progressRef={progressRef}
+        quality={compact ? 'low' : 'high'}
+        className="absolute inset-0 -z-10"
+        still={<div className="ln-ship-still absolute inset-0" />}
+      />
+      <div className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-[#03050a] via-transparent to-[#03050a]" aria-hidden />
+      <div className="flex min-h-[110svh] flex-col justify-center px-5 py-28 sm:min-h-[130svh] sm:px-8 lg:px-12">
+        <div className="mx-auto w-full max-w-[1400px]">
+          <Eyebrow>{t('landing.ship.label')}</Eyebrow>
+          <h2 className="ln-display mt-6 text-[clamp(3rem,12vw,11rem)] rtl:text-[clamp(2.2rem,8vw,7rem)] text-white">
+            <span data-speed="-18" className="block will-change-transform">
+              {t('landing.ship.title1')}
+            </span>
+            <span data-speed="22" className="ln-gold-text block ps-[8vw] will-change-transform">
+              {t('landing.ship.title2')}
+            </span>
+          </h2>
+          <p data-speed="10" className="mt-10 max-w-md text-lg text-white/75 will-change-transform sm:ms-[8vw]">
+            {t('landing.ship.sub')}
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ── 8. Why Order Center: editorial numbered rows ─────────────────────────────────────
+const WHY = ['landing.why.1', 'landing.why.2', 'landing.why.3', 'landing.why.4'];
+
+export function WhySection() {
   const { t } = useLanguage();
   return (
-    <section id="how" className="relative scroll-mt-24 overflow-hidden bg-[#070b16] py-20 sm:py-28">
-      <div className="pointer-events-none absolute -end-40 top-10 h-[480px] w-[480px] rounded-full bg-[#711612]/25 blur-[120px]" aria-hidden />
-      <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <SectionHead label={t('landing.how.label')} title={t('landing.how.title')} />
-        <ol className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {STEPS.map((s, i) => (
-            <Reveal as="li" key={s.key} delay={i * 110} className="ln-glass relative rounded-2xl p-6">
-              <div className="flex items-center justify-between">
-                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-[#9a201a] to-[#711612] text-white shadow-lg shadow-[#711612]/40">
-                  <s.icon className="h-5 w-5" aria-hidden />
+    <section data-bg="#05070d" className="relative py-24 sm:py-36">
+      <div className="mx-auto grid max-w-[1400px] gap-12 px-5 sm:px-8 lg:grid-cols-12 lg:px-12">
+        <div className="lg:col-span-5">
+          <div className="lg:sticky lg:top-32">
+            <Eyebrow>{t('landing.why.label')}</Eyebrow>
+            <RevealHeading lines={[t('landing.why.title')]} className="mt-5 text-[clamp(2.4rem,5.6vw,5rem)] rtl:text-[clamp(1.9rem,4vw,3.5rem)] text-white" />
+            <Link to="/about" className="ln-link-line mt-8 inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold uppercase tracking-[0.16em] text-[#f0d27a] rtl:tracking-normal">
+              {t('landing.nav.about')}
+              <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
+            </Link>
+          </div>
+        </div>
+        <ol className="lg:col-span-7">
+          {WHY.map((k, i) => (
+            <ClipReveal key={k} delay={i * 80} className="ln-why-row group border-t border-white/15 py-8 last:border-b sm:py-10">
+              <div className="grid grid-cols-[auto_1fr] gap-x-6 sm:gap-x-10" data-skew>
+                <span className="ln-display pt-1 text-xl text-[#d4af37]">
+                  <bdi dir="ltr">{pad(i + 1)}</bdi>
                 </span>
-                <span className="ln-display text-6xl text-white/10">
-                  <bdi dir="ltr">{String(i + 1).padStart(2, '0')}</bdi>
-                </span>
+                <div>
+                  <h3 className="ln-display text-[clamp(1.9rem,3.6vw,3.2rem)] rtl:text-[clamp(1.5rem,2.6vw,2.3rem)] text-white transition-colors duration-300 group-hover:text-[#f0d27a]">{t(k)}</h3>
+                  <p className="mt-3 max-w-lg text-base leading-relaxed text-white/60">{t(`${k}.desc`)}</p>
+                </div>
               </div>
-              <p className="mt-6 text-xs font-semibold uppercase tracking-[0.2em] text-[#d4af37]">
-                {t('landing.how.step')} <bdi dir="ltr">{i + 1}</bdi>
-              </p>
-              <h3 className="mt-2 text-xl font-bold text-white">{t(s.key)}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-white/65">{t(`${s.key}.desc`)}</p>
-            </Reveal>
+            </ClipReveal>
           ))}
         </ol>
       </div>
@@ -169,69 +679,54 @@ export function HowItWorks() {
   );
 }
 
-// ── 5. Why Order Center ───────────────────────────────────────────────────────────
-const WHY: { icon: Icon; key: string }[] = [
-  { icon: Tag, key: 'landing.why.1' },
-  { icon: Radar, key: 'landing.why.2' },
-  { icon: ShieldCheck, key: 'landing.why.3' },
-  { icon: Headphones, key: 'landing.why.4' },
-];
-
-export function WhySection() {
+// ── 9. CTA: the real logo as a big badge, a magnetic button, a light sweep ───────────
+export function CtaFinale({ data }: { data: LandingContent }) {
   const { t } = useLanguage();
-  return (
-    <section className="relative py-20 sm:py-28">
-      <div className="mx-auto grid max-w-7xl gap-12 px-4 sm:px-6 lg:grid-cols-[0.9fr_1.1fr] lg:items-center lg:px-8">
-        <div>
-          <SectionHead label={t('landing.why.label')} title={t('landing.why.title')} />
-          <Reveal delay={150} className="mt-8">
-            <Link to="/about" className="ln-btn ln-btn-ghost">
-              {t('landing.nav.about')}
-              <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
-            </Link>
-          </Reveal>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          {WHY.map((w, i) => (
-            <Reveal key={w.key} delay={i * 100} className={`ln-card p-6 ${i % 2 === 1 ? 'sm:translate-y-8' : ''}`}>
-              <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#d4af37]/40 bg-[#d4af37]/10 text-[#f0d27a]">
-                <w.icon className="h-5 w-5" aria-hidden />
-              </span>
-              <h3 className="mt-5 text-xl font-bold text-white">{t(w.key)}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-white/65">{t(`${w.key}.desc`)}</p>
-            </Reveal>
-          ))}
-        </div>
-      </div>
-    </section>
+  const reduced = useReducedMotion();
+  const section = useRef<HTMLElement>(null);
+  const badge = useRef<HTMLDivElement>(null);
+  useScrollProgress(
+    section,
+    (p) => {
+      if (badge.current) badge.current.style.transform = `rotate(${(p - 0.5) * 70}deg) scale(${0.86 + range(p, 0, 0.5) * 0.14})`;
+    },
+    { start: 'top bottom', end: 'bottom top', enabled: !reduced }
   );
-}
 
-// ── 6. Big CTA band ─────────────────────────────────────────────────────────────────
-export function CtaBand({ data }: { data: LandingContent }) {
-  const { t } = useLanguage();
   return (
-    <section className="px-4 pb-20 pt-6 sm:px-6 sm:pb-28 lg:px-8">
-      <Reveal className="relative mx-auto max-w-7xl overflow-hidden rounded-[28px] border border-white/10 bg-gradient-to-br from-[#9a201a] via-[#711612] to-[#2a0807] px-6 py-14 sm:px-12 sm:py-20 rtl:bg-gradient-to-bl">
-        <div className="ln-grid-bg pointer-events-none absolute inset-0 opacity-40" aria-hidden />
-        <div className="pointer-events-none absolute -end-24 -top-24 h-80 w-80 rounded-full bg-[#d4af37]/35 blur-[90px]" aria-hidden />
-        <Plane className="ln-flip pointer-events-none absolute -bottom-6 end-6 h-40 w-40 rotate-[-12deg] text-white/10 sm:h-56 sm:w-56" aria-hidden />
-        <div className="relative max-w-3xl">
-          <h2 className="ln-display text-[clamp(2.3rem,7vw,5rem)] rtl:text-[clamp(1.9rem,5.5vw,3.75rem)] text-white">{t('landing.cta.title')}</h2>
-          <p className="mt-5 max-w-xl text-base text-white/80 sm:text-lg">{t('landing.cta.sub')}</p>
-          <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-            <a href={data.whatsappHref} target="_blank" rel="noopener noreferrer" className="ln-btn ln-btn-gold">
-              <MessageCircle className="h-5 w-5" aria-hidden />
-              {t('landing.cta.whatsapp')}
-            </a>
-            <a href={data.telHref(data.phone)} className="ln-btn ln-btn-ghost !border-white/30">
-              <Phone className="h-5 w-5" aria-hidden />
-              <span>{t('landing.cta.call')}</span>
-              <bdi dir="ltr" className="font-semibold opacity-80">{data.phone}</bdi>
+    <section ref={section} data-curtain data-parallax-root className="ln-cta relative isolate overflow-hidden">
+      <div className="ln-sweep pointer-events-none absolute inset-0 -z-10" aria-hidden />
+      <div data-speed="-20" className="ln-grid-bg pointer-events-none absolute inset-[-15%_0] -z-10 opacity-30" aria-hidden />
+      <div className="mx-auto grid max-w-[1400px] items-center gap-14 px-5 py-24 sm:px-8 sm:py-32 lg:grid-cols-12 lg:px-12">
+        <div className="lg:col-span-7">
+          <Eyebrow className="!text-[#f0d27a]">{t('landing.cta.label')}</Eyebrow>
+          <RevealHeading lines={[t('landing.cta.title')]} className="mt-6 text-[clamp(2.8rem,8vw,7.5rem)] rtl:text-[clamp(2.1rem,5.6vw,5rem)] text-white" />
+          <p className="mt-6 max-w-xl text-lg text-white/80">{t('landing.cta.sub')}</p>
+          <div className="mt-12 flex flex-col items-start gap-8 sm:flex-row sm:items-center">
+            <Magnetic href={data.whatsappHref} target="_blank" rel="noopener noreferrer" strength={0.4} className="ln-orb">
+              <MessageCircle className="h-7 w-7" aria-hidden />
+              <span>{t('landing.cta.whatsapp')}</span>
+            </Magnetic>
+            <a href={data.telHref(data.phone)} className="ln-link-line inline-flex min-h-[48px] flex-col justify-center text-white">
+              <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.25em] text-white/70 rtl:tracking-normal">
+                <Phone className="h-4 w-4" aria-hidden />
+                {t('landing.cta.call')}
+              </span>
+              <bdi dir="ltr" className="ln-display mt-1 text-3xl sm:text-4xl">
+                {data.phone}
+              </bdi>
             </a>
           </div>
         </div>
-      </Reveal>
+        <div className="flex justify-center lg:col-span-5 lg:justify-end">
+          <div className="relative" data-speed="12">
+            <div className="ln-logo-halo absolute inset-[-18%] rounded-full" aria-hidden />
+            <div ref={badge} className="ln-logo-badge relative will-change-transform">
+              <img src="/logo.png" alt="Order Center" width={798} height={817} loading="lazy" className="h-full w-full object-contain" />
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
   );
 }

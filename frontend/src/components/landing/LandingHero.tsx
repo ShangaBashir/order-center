@@ -1,11 +1,23 @@
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, MessageCircle, Radar, ChevronDown } from 'lucide-react';
+import { ArrowRight, MessageCircle, Radar } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import Hero3DFallback from '../landing3d/Hero3DFallback';
 import type { LandingContent } from './useLandingContent';
+import { Magnetic, Words } from './kit';
+import { range, useCompact, useReducedMotion, useScrollProgress } from './motion';
 
-const Hero3DScene = React.lazy(() => import('../landing3d/Hero3DScene'));
+type HeroSceneProps = {
+  className?: string;
+  quality?: 'high' | 'low';
+  dir?: 'ltr' | 'rtl';
+  progressRef?: React.MutableRefObject<number>;
+  progress?: number;
+};
+// Hero3DScene reads progressRef (0..1) for its camera orbit and container lift.
+const Hero3DScene = React.lazy(() => import('../landing3d/Hero3DScene')) as unknown as React.LazyExoticComponent<
+  React.ComponentType<HeroSceneProps>
+>;
 
 // If WebGL or the 3D code fails, keep the still fallback instead of breaking the page.
 class SceneBoundary extends React.Component<{ fallback: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
@@ -30,82 +42,125 @@ function useSceneQuality(): 'high' | 'low' {
   return q;
 }
 
+/**
+ * Pinned hero: about 300vh of scroll (shorter on phones) drive the 3D camera orbit through
+ * progressRef. The text is its own layer: the words rise in, then the block lifts and fades,
+ * and the next line ("From any store to your door") takes over. Reduced motion: one still screen.
+ */
 export default function LandingHero({ data }: { data: LandingContent }) {
   const { t, direction } = useLanguage();
   const quality = useSceneQuality();
-  const heroStats = data.stats.slice(0, 4);
+  const reduced = useReducedMotion();
+  const compact = useCompact();
+  const section = useRef<HTMLElement>(null);
+  const progressRef = useRef(0);
+  const textLayer = useRef<HTMLDivElement>(null);
+  const nextLayer = useRef<HTMLDivElement>(null);
+  const cue = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const sceneLayer = useRef<HTMLDivElement>(null);
+
+  useScrollProgress(
+    section,
+    (p) => {
+      progressRef.current = p;
+      const out = range(p, 0.04, 0.42);
+      if (textLayer.current) {
+        textLayer.current.style.transform = `translate3d(0, ${-out * 28}vh, 0)`;
+        textLayer.current.style.opacity = String(1 - out);
+      }
+      if (nextLayer.current) {
+        const inn = range(p, 0.48, 0.7);
+        const leave = range(p, 0.9, 1);
+        nextLayer.current.style.opacity = String(inn * (1 - leave));
+        nextLayer.current.style.transform = `translate3d(0, ${(1 - inn) * 12 - leave * 10}vh, 0) scale(${0.94 + inn * 0.06})`;
+      }
+      if (cue.current) cue.current.style.opacity = String(1 - range(p, 0, 0.06));
+      if (bar.current) bar.current.style.transform = `scaleX(${p})`;
+      // the scene sinks a little and darkens at the very end, flowing into the next section
+      if (sceneLayer.current) sceneLayer.current.style.transform = `scale(${1 + range(p, 0.85, 1) * 0.06})`;
+    },
+    { enabled: !reduced, start: 'top top', end: 'bottom bottom', deps: [compact] }
+  );
+
+  const height = reduced ? '100svh' : compact ? '210svh' : '300svh';
 
   return (
-    <section className="relative isolate flex min-h-[100svh] flex-col overflow-hidden bg-[#04060c]">
-      {/* 3D scene, behind everything */}
-      <div data-testid="hero-3d" className="absolute inset-0 -z-20" aria-hidden>
-        <SceneBoundary fallback={<Hero3DFallback className="h-full w-full" />}>
-          <Suspense fallback={<Hero3DFallback className="h-full w-full" />}>
-            <Hero3DScene className="h-full w-full" quality={quality} dir={direction} />
-          </Suspense>
-        </SceneBoundary>
-      </div>
-
-      {/* Readability veils */}
-      <div className="pointer-events-none absolute inset-0 -z-10" aria-hidden>
-        <div className="absolute inset-0 bg-gradient-to-b from-[#04060c]/70 via-transparent to-[#05070d]" />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#04060c]/85 via-[#04060c]/35 to-transparent rtl:bg-gradient-to-l" />
-        <div className="absolute -bottom-40 start-[-10%] h-[520px] w-[520px] rounded-full bg-[#711612]/30 blur-[120px]" />
-      </div>
-
-      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center px-4 pb-10 pt-32 sm:px-6 lg:px-8 lg:pt-36">
-        <div className="max-w-5xl">
-          <p className="ln-rise flex items-center gap-3 text-[11px] font-bold uppercase tracking-[0.32em] text-[#d4af37] sm:text-xs rtl:tracking-normal">
-            <span className="h-px w-10 bg-[#d4af37]" aria-hidden />
-            {t('landing.hero.badge')}
-          </p>
-
-          <h1 className="ln-display ln-rise mt-6 text-[clamp(2.9rem,10.5vw,7.5rem)] rtl:text-[clamp(2.3rem,8.5vw,5.5rem)] text-white" style={{ ['--ln-delay' as string]: '120ms' } as React.CSSProperties}>
-            <span className="block">{t('landing.hero.title1')}</span>
-            <span className="ln-gold-text block">{t('landing.hero.title2')}</span>
-          </h1>
-
-          <p className="ln-rise mt-6 max-w-xl text-base leading-relaxed text-white/75 sm:text-lg" style={{ ['--ln-delay' as string]: '240ms' } as React.CSSProperties}>
-            {t('landing.hero.sub')}
-          </p>
-
-          <div className="ln-rise mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap" style={{ ['--ln-delay' as string]: '360ms' } as React.CSSProperties}>
-            <a href={data.whatsappHref} target="_blank" rel="noopener noreferrer" className="ln-btn ln-btn-primary">
-              <MessageCircle className="h-5 w-5" aria-hidden />
-              {t('landing.hero.cta1')}
-              <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
-            </a>
-            <Link to="/tracking" className="ln-btn ln-btn-ghost">
-              <Radar className="h-5 w-5" aria-hidden />
-              {t('landing.hero.cta2')}
-            </Link>
+    <section ref={section} className="ln-hero relative" style={{ height }} aria-label={t('landing.hero.badge')}>
+      <div className={`${reduced ? 'relative' : 'sticky top-0'} h-[100svh] overflow-hidden bg-[#04060c]`}>
+        {/* 3D scene, behind everything */}
+        <div ref={sceneLayer} className="absolute inset-0 will-change-transform" style={{ zIndex: 0 }}>
+          <div data-testid="hero-3d" className="absolute inset-0" aria-hidden>
+            <SceneBoundary fallback={<Hero3DFallback className="h-full w-full" dir={direction} />}>
+              <Suspense fallback={<Hero3DFallback className="h-full w-full" dir={direction} />}>
+                <Hero3DScene className="h-full w-full" quality={quality} dir={direction} progressRef={progressRef} />
+              </Suspense>
+            </SceneBoundary>
           </div>
         </div>
-      </div>
 
-      {/* Stats row: only the real numbers from the website content */}
-      {heroStats.length > 0 && (
-        <div className="relative mx-auto w-full max-w-7xl px-4 pb-8 sm:px-6 lg:px-8">
-          <dl className={`ln-glass ln-rise grid grid-cols-2 overflow-hidden rounded-2xl ${heroStats.length >= 4 ? 'md:grid-cols-4' : heroStats.length === 3 ? 'md:grid-cols-3' : ''}`} style={{ ['--ln-delay' as string]: '480ms' } as React.CSSProperties}>
-            {heroStats.map((s, i) => (
-              <div
-                key={s.id}
-                className={`flex flex-col gap-1 px-4 py-4 sm:px-6 sm:py-5 ${i % 2 === 1 ? 'border-s border-white/10' : ''} ${i >= 2 ? 'border-t border-white/10 md:border-t-0' : ''} ${i === 2 ? 'md:border-s' : ''}`}
-              >
-                <dt className="order-2 text-xs font-medium text-white/60 sm:text-sm">{s.label}</dt>
-                <dd className="ln-display order-1 text-3xl text-white sm:text-4xl">
-                  <bdi dir="ltr">{s.value}</bdi>
-                </dd>
-              </div>
-            ))}
-          </dl>
+        {/* Readability veils */}
+        <div className="pointer-events-none absolute inset-0" style={{ zIndex: 1 }} aria-hidden>
+          <div className="absolute inset-0 bg-gradient-to-b from-[#04060c]/75 via-transparent to-[#05070d]" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#04060c]/90 via-[#04060c]/30 to-transparent rtl:bg-gradient-to-l" />
         </div>
-      )}
 
-      <a href="#journey" className="mx-auto mb-5 hidden min-h-[44px] flex-col items-center gap-1 text-[11px] font-medium uppercase tracking-[0.2em] text-white/45 hover:text-white/80 md:flex">
-        {t('landing.hero.scroll')}
-        <ChevronDown className="h-4 w-4 animate-bounce" aria-hidden />
-      </a>
+        {/* Text layer */}
+        <div ref={textLayer} className="relative flex h-full items-center will-change-transform" style={{ zIndex: 2 }}>
+          <div className="mx-auto w-full max-w-[1400px] px-5 pt-20 sm:px-8 lg:px-12">
+            <p className="ln-eyebrow is-in">
+              <span className="ln-eyebrow-line" aria-hidden />
+              {t('landing.hero.badge')}
+            </p>
+            <h1 className="ln-display ln-split ln-hero-title is-in mt-6 text-white">
+              <span className="block">
+                <Words text={t('landing.hero.title1')} base={150} step={90} />
+              </span>
+              <span className="ln-gold-text block">
+                <Words text={t('landing.hero.title2')} base={420} step={90} />
+              </span>
+            </h1>
+            <p className="ln-rise mt-7 max-w-lg text-base leading-relaxed text-white/70 sm:text-lg" style={{ ['--ln-delay' as string]: '800ms' } as React.CSSProperties}>
+              {t('landing.hero.sub')}
+            </p>
+            <div className="ln-rise mt-9 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5" style={{ ['--ln-delay' as string]: '950ms' } as React.CSSProperties}>
+              <Magnetic href={data.whatsappHref} target="_blank" rel="noopener noreferrer" className="ln-btn ln-btn-primary">
+                <MessageCircle className="h-5 w-5" aria-hidden />
+                {t('landing.hero.cta1')}
+                <ArrowRight className="ln-flip h-4 w-4" aria-hidden />
+              </Magnetic>
+              <Link to="/tracking" className="ln-link-line inline-flex min-h-[48px] items-center gap-2 px-1 text-sm font-semibold uppercase tracking-[0.14em] text-white/85 rtl:tracking-normal">
+                <Radar className="h-4 w-4 text-[#d4af37]" aria-hidden />
+                {t('landing.hero.cta2')}
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        {/* The line that takes over while the truck turns */}
+        {!reduced && (
+          <div ref={nextLayer} className="pointer-events-none absolute inset-0 flex items-end will-change-transform" style={{ zIndex: 2, opacity: 0 }} aria-hidden>
+            <div className="mx-auto w-full max-w-[1400px] px-5 pb-[14vh] sm:px-8 lg:px-12">
+              <p className="ln-display ln-outline-text max-w-5xl text-[clamp(2.6rem,9vw,8.5rem)] rtl:text-[clamp(2rem,6.5vw,5.5rem)]">
+                {t('landing.hero.next')}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Scroll cue + gold progress line */}
+        {!reduced && (
+          <>
+            <div ref={cue} className="pointer-events-none absolute bottom-8 start-1/2 flex -translate-x-1/2 flex-col items-center gap-3 rtl:translate-x-1/2" style={{ zIndex: 3 }} aria-hidden>
+              <span className="text-[10px] font-semibold uppercase tracking-[0.35em] text-white/50 rtl:tracking-normal">{t('landing.hero.scroll')}</span>
+              <span className="ln-scroll-cue" />
+            </div>
+            <div className="absolute inset-x-0 bottom-0 h-[2px] bg-white/10" style={{ zIndex: 3 }} aria-hidden>
+              <div ref={bar} className="ln-progress-bar h-full" style={{ transform: 'scaleX(0)' }} />
+            </div>
+          </>
+        )}
+      </div>
     </section>
   );
 }

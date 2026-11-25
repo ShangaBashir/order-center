@@ -11,12 +11,12 @@ export default function LandingFooter({ data }: { data: LandingContent }) {
   const phones = [data.phone, data.secondaryPhone].filter(Boolean);
 
   return (
-    <footer className="border-t border-white/10 bg-[#03050a]">
+    <footer className="relative border-t border-white/10 bg-[#03050a]">
       <div className="mx-auto grid max-w-7xl gap-10 px-4 py-16 sm:px-6 md:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1.2fr] lg:px-8">
         <div>
-          <Link to="/" className="inline-flex min-h-[44px] items-center gap-3">
-            <img src="/logo.png" alt="Order Center" className="h-12 w-12 rounded-xl bg-white object-contain p-1" />
-            <span className="text-lg font-bold text-white" dir="ltr">Order Center</span>
+          <Link to="/" className="inline-flex min-h-[44px] items-center gap-4">
+            <img src="/logo.png" alt="Order Center" width={798} height={817} loading="lazy" className="ln-logo-img h-20 w-20 object-contain sm:h-24 sm:w-24" />
+            <span className="ln-display text-3xl text-white" dir="ltr">Order Center</span>
           </Link>
           <p className="mt-5 max-w-sm text-sm leading-relaxed text-white/55">{data.footerText}</p>
           <LanguageSwitch className="mt-6" />
