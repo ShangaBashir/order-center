@@ -230,8 +230,9 @@ const Header: React.FC = () => {
                 <button
                   id="header-lang-btn"
                   onClick={() => setLangOpen(!langOpen)}
-                  title={t('pub.hdr.lang')}
-                  aria-label={t('pub.hdr.lang')}
+                  // Always also says "Language", so a visitor who cannot read the current language finds it
+                  title={language === 'en' ? 'Language' : `${t('pub.hdr.lang')} · Language`}
+                  aria-label={language === 'en' ? 'Language' : `${t('pub.hdr.lang')} · Language`}
                   className="w-10 h-10 lg:w-11 lg:h-11 flex items-center justify-center rounded-sm text-charcoal-light hover:text-brand hover:bg-brand/8 transition-all duration-200"
                 >
                   <Globe className="w-[18px] h-[18px]" />
