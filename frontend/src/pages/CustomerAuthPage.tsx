@@ -343,7 +343,7 @@ export const CustomerAuthPage: React.FC = () => {
                     {t('auth.email')} <span className="text-red-500">*</span>
                   </label>
                   <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Mail className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="email"
                       required
@@ -351,7 +351,7 @@ export const CustomerAuthPage: React.FC = () => {
                       value={forgotEmail}
                       onChange={e => setForgotEmail(e.target.value)}
                       placeholder={t('auth.email.example')}
-                      className="w-full pl-9 pr-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
+                      className="w-full ps-9 pe-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                     />
                   </div>
                 </div>
@@ -422,7 +422,7 @@ export const CustomerAuthPage: React.FC = () => {
                     </button>
                   </div>
                   <div className="relative">
-                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <KeyRound className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       required
@@ -432,7 +432,7 @@ export const CustomerAuthPage: React.FC = () => {
                       onChange={e => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       placeholder=""
                       disabled={countdown === 0}
-                      className="w-full pl-9 pr-4 py-2.5 text-lg tracking-[0.35em] font-mono font-bold border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition text-center disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                      className="w-full ps-9 pe-4 py-2.5 text-lg tracking-[0.35em] font-mono font-bold border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition text-center disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                   </div>
                   <div className="flex items-center justify-between mt-1.5 text-[11px]">
@@ -459,7 +459,7 @@ export const CustomerAuthPage: React.FC = () => {
                     {t('auth.newPassword')} <span className="text-red-500">*</span>
                   </label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Lock className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
                     <input
                       type={showNewPassword ? 'text' : 'password'}
                       required
@@ -467,12 +467,12 @@ export const CustomerAuthPage: React.FC = () => {
                       value={newPassword}
                       onChange={e => setNewPassword(e.target.value)}
                       placeholder={t('auth.newPassword.ph')}
-                      className="w-full pl-9 pr-10 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
+                      className="w-full ps-9 pe-10 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                     />
                     <button
                       type="button"
                       onClick={() => setShowNewPassword(!showNewPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                      className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
                     >
                       {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -485,7 +485,7 @@ export const CustomerAuthPage: React.FC = () => {
                     {t('auth.confirmPassword')} <span className="text-red-500">*</span>
                   </label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Lock className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
                     <input
                       type={showConfirmPassword ? 'text' : 'password'}
                       required
@@ -493,12 +493,12 @@ export const CustomerAuthPage: React.FC = () => {
                       value={confirmNewPassword}
                       onChange={e => setConfirmNewPassword(e.target.value)}
                       placeholder={t('auth.confirmPassword.ph')}
-                      className="w-full pl-9 pr-10 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
+                      className="w-full ps-9 pe-10 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                     />
                     <button
                       type="button"
                       onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                      className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
                     >
                       {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -570,7 +570,7 @@ export const CustomerAuthPage: React.FC = () => {
                   {t('auth.name')} <span className="text-red-500">*</span>
                 </label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <User className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     required
@@ -578,7 +578,7 @@ export const CustomerAuthPage: React.FC = () => {
                     value={name}
                     onChange={e => setName(e.target.value)}
                     placeholder={t('auth.name.ph')}
-                    className="w-full pl-9 pr-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
+                    className="w-full ps-9 pe-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                   />
                 </div>
               </div>
@@ -590,7 +590,7 @@ export const CustomerAuthPage: React.FC = () => {
                 {t('auth.email')} <span className="text-red-500">*</span>
               </label>
               <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Mail className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="email"
                   required
@@ -598,7 +598,7 @@ export const CustomerAuthPage: React.FC = () => {
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   placeholder={t('auth.email.ph')}
-                  className="w-full pl-9 pr-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
+                  className="w-full ps-9 pe-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                 />
               </div>
             </div>
@@ -610,7 +610,7 @@ export const CustomerAuthPage: React.FC = () => {
                   {t('auth.phone')} <span className="text-red-500">*</span>
                 </label>
                 <div className="relative">
-                  <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Phone className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="tel"
                     required
@@ -618,7 +618,7 @@ export const CustomerAuthPage: React.FC = () => {
                     value={phone}
                     onChange={e => setPhone(formatPhoneNumber(e.target.value))}
                     placeholder="0770 123 4567"
-                    className="w-full pl-9 pr-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border font-mono transition"
+                    className="w-full ps-9 pe-4 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border font-mono transition"
                   />
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">
@@ -644,7 +644,7 @@ export const CustomerAuthPage: React.FC = () => {
                 )}
               </div>
               <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Lock className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
@@ -652,12 +652,12 @@ export const CustomerAuthPage: React.FC = () => {
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   placeholder={t('auth.password.ph')}
-                  className="w-full pl-9 pr-10 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
+                  className="w-full ps-9 pe-10 py-2.5 text-sm border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 border transition"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                  className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
