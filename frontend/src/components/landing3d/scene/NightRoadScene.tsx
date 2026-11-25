@@ -2,7 +2,8 @@ import { Suspense, useEffect, useMemo, useRef, type MutableRefObject } from 'rea
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
-import Truck, { CONT_CZ, CONT_TOP } from './Truck';
+import { CONT_CZ, CONT_TOP } from './Truck';
+import TruckModel from './TruckModel';
 import Crane from './Crane';
 import { clamp01, easeInOut, LIFT_END, LIFT_START, liftFor, ORBIT_END, ORBIT_START, seg, smooth, speedFor, story } from './story';
 import { City, ContainerYard, Lamps, Rain, Road, Sky } from './World';
@@ -116,7 +117,7 @@ function CameraRig({ dir, animate }: { dir: 'ltr' | 'rtl'; animate: boolean }) {
     const lift = easeInOut(seg(p, LIFT_START, LIFT_END - 0.04));
     const theta = th0 + o * Math.PI * 2 + lift * 0.35;
     const bump = Math.sin(o * Math.PI);
-    const rOrbit = r0 * (1 - 0.18 * bump);
+    const rOrbit = r0 * (1 + (portrait ? 0.32 : -0.18) * bump);
     // --- 3. crane angle: closer and high above ---
     const r = rOrbit + ((portrait ? 22 : 15) - rOrbit) * lift;
     const y = baseY + bump * 3.2 + Math.sin(o * Math.PI * 2) * 0.8 + lift * ((portrait ? 30 : 22) - baseY);
@@ -216,14 +217,14 @@ export default function NightRoadScene({ quality, dir, running, animate, progres
       <City quality={quality} />
       <ContainerYard />
       <Suspense fallback={null}>
-        <Truck quality={quality} speed={SPEED} animate={animate} />
+        <TruckModel quality={quality} speed={SPEED} animate={animate} />
       </Suspense>
       <Crane quality={quality} />
       {high && (
         // wet-road reflection: the truck and lamps drawn upside-down under the semi-transparent road
         <group scale={[1, -1, 1]}>
           <Suspense fallback={null}>
-            <Truck quality={quality} speed={SPEED} animate={animate} mirror />
+            <TruckModel quality={quality} speed={SPEED} animate={animate} mirror />
           </Suspense>
           <Lamps quality={quality} speed={SPEED} animate={animate} mirror />
         </group>

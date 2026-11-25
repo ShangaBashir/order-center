@@ -56,8 +56,8 @@ export function Road({ quality, speed, animate }: P) {
       </mesh>
       {/* shoulders / ground */}
       {[-1, 1].map((s) => (
-        <mesh key={s} rotation={[-Math.PI / 2, 0, 0]} position={[s * (ROAD_W / 2 + 30), -0.02, ROAD_START - ROAD_LEN / 2]}>
-          <planeGeometry args={[60, ROAD_LEN]} />
+        <mesh key={s} rotation={[-Math.PI / 2, 0, 0]} position={[s * (ROAD_W / 2 + 200), -0.02, ROAD_START - ROAD_LEN / 2]}>
+          <planeGeometry args={[400, ROAD_LEN]} />
           <meshStandardMaterial color="#0c0c0f" roughness={0.95} />
         </mesh>
       ))}

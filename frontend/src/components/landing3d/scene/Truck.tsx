@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { RoundedBox, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
@@ -24,7 +24,14 @@ const CONT_H = 2.7;
 export const CONT_TOP = CONT_BOTTOM + CONT_H;
 export const CONT_CZ = CONT_FRONT - CONT_LEN / 2;
 
-type Props = { quality: 'high' | 'low'; speed: number; animate: boolean; mirror?: boolean };
+type Props = {
+  quality: 'high' | 'low';
+  speed: number;
+  animate: boolean;
+  mirror?: boolean;
+  /** replaces the built-in tractor (cab, chassis, front axles), e.g. a loaded GLB model; the trailer and container stay */
+  tractor?: ReactNode;
+};
 
 function useMaterials() {
   return useMemo(() => {
@@ -162,7 +169,8 @@ function Beam({ position }: { position: [number, number, number] }) {
   );
 }
 
-export default function Truck({ quality, speed, animate, mirror = false }: Props) {
+export default function Truck({ quality, speed, animate, mirror = false, tractor }: Props) {
+  const own = !tractor;
   const m = useMaterials();
   const wheels = useRef<THREE.Object3D[]>([]);
   const body = useRef<THREE.Group>(null);
@@ -248,15 +256,17 @@ export default function Truck({ quality, speed, animate, mirror = false }: Props
       {/* wheels (outside the suspension group so they stay on the road) */}
       {[-1, 1].map((s) => (
         <group key={s}>
-          <Wheel x={s * wheelX} z={CAB_FRONT - 0.85} m={m} wheelsRef={wheels} />
-          <Wheel x={s * (wheelX - 0.12)} z={1.45} dual m={m} wheelsRef={wheels} />
-          <Wheel x={s * (wheelX - 0.12)} z={0.25} dual m={m} wheelsRef={wheels} />
+          {own && <Wheel x={s * wheelX} z={CAB_FRONT - 0.85} m={m} wheelsRef={wheels} />}
+          {own && <Wheel x={s * (wheelX - 0.12)} z={1.45} dual m={m} wheelsRef={wheels} />}
+          {own && <Wheel x={s * (wheelX - 0.12)} z={0.25} dual m={m} wheelsRef={wheels} />}
           <Wheel x={s * (wheelX - 0.12)} z={CONT_FRONT - CONT_LEN + 2.6} dual m={m} wheelsRef={wheels} />
           <Wheel x={s * (wheelX - 0.12)} z={CONT_FRONT - CONT_LEN + 1.4} dual m={m} wheelsRef={wheels} />
         </group>
       ))}
 
       <group ref={body}>
+        {own && (
+          <>
         {/* ---------- chassis ---------- */}
         <mesh position={[0, 0.85, (CAB_FRONT + -0.6) / 2]} material={m.black}>
           <boxGeometry args={[1.0, 0.28, CAB_FRONT + 0.6]} />
@@ -267,6 +277,8 @@ export default function Truck({ quality, speed, animate, mirror = false }: Props
             <cylinderGeometry args={[0.3, 0.3, 1.05, 24]} />
           </mesh>
         ))}
+          </>
+        )}
         {/* trailer under-frame + side guards */}
         <mesh position={[0, CONT_BOTTOM - 0.12, CONT_FRONT - CONT_LEN / 2]} material={m.black}>
           <boxGeometry args={[CONT_W - 0.1, 0.24, CONT_LEN - 0.1]} />
@@ -276,6 +288,9 @@ export default function Truck({ quality, speed, animate, mirror = false }: Props
             <boxGeometry args={[0.04, 0.42, 5.8]} />
           </mesh>
         ))}
+        {tractor}
+        {own && (
+          <>
         {/* mud flaps */}
         {[-1, 1].map((s) => (
           <mesh key={s} position={[s * 0.95, 0.55, -0.55]} material={m.black}>
@@ -399,6 +414,8 @@ export default function Truck({ quality, speed, animate, mirror = false }: Props
           </mesh>
         ))}
 
+          </>
+        )}
         {/* the container hangs from its roof centre so the crane can lift and swing it */}
         <group ref={lift} position={[0, CONT_TOP, CONT_CZ]}>
           <group position={[0, -CONT_TOP, -CONT_CZ]}>
