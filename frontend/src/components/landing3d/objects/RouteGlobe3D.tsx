@@ -225,7 +225,7 @@ function Arc({ from, offset }: { from: { lat: number; lon: number }; offset: num
     const a = latLonToVec(from.lat, from.lon, R);
     const b = latLonToVec(HUB.lat, HUB.lon, R);
     const dist = a.angleTo(b); // radians
-    const lift = R * (1 + 0.12 + dist * 0.22);
+    const lift = R * (1 + 0.1 + dist * 0.38);
     const mid = a.clone().add(b).normalize().multiplyScalar(lift);
     const c1 = a.clone().lerp(mid, 0.6).normalize().multiplyScalar(lift * 0.96);
     const c2 = b.clone().lerp(mid, 0.6).normalize().multiplyScalar(lift * 0.96);
