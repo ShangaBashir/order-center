@@ -2328,65 +2328,89 @@ export const websiteContentApi = {
     return DEFAULT_WEBSITE_CONTENT;
   },
 
-  async updateContent(data: Partial<WebsiteContent>): Promise<WebsiteContent> {
+  // Admin editor only: the real saved content or an error. Never the cache or the defaults, so the
+  // editor can never load (and then save) placeholder content over the live website.
+  async getContentStrict(): Promise<WebsiteContent> {
     try {
-      const res = await api.put('/website-content', data);
-      if (res.data && res.data.data) {
-        localStorage.setItem(WEBSITE_CONTENT_STORAGE_KEY, JSON.stringify(res.data.data));
-        window.dispatchEvent(new Event('ordercenter_content_updated'));
+      const res = await api.get('/website-content', { timeout: 30000 });
+      if (res.data && res.data.success && res.data.data) {
         return res.data.data;
       }
-    } catch (err) {
-      console.warn('Backend update failed, saving to local cache', err);
+    } catch (err: any) {
+      throw contentError(err, 'Could not load the live content');
     }
-
-    const current = await this.getContent();
-    const updated = {
-      ...current,
-      ...data,
-      home: {
-        ...current.home,
-        ...(data.home || {})
-      },
-      about: {
-        ...current.about,
-        ...(data.about || {})
-      },
-      services: {
-        ...current.services,
-        ...(data.services || {})
-      },
-      offers: {
-        ...current.offers,
-        ...(data.offers || {})
-      },
-      contact: {
-        ...current.contact,
-        ...(data.contact || {})
-      },
-      general: {
-        ...current.general,
-        ...(data.general || {})
-      }
-    };
-    localStorage.setItem(WEBSITE_CONTENT_STORAGE_KEY, JSON.stringify(updated));
-    window.dispatchEvent(new Event('ordercenter_content_updated'));
-    return updated;
+    throw new Error('Could not load the live content: the server sent no content');
   },
 
-  async resetContent(): Promise<WebsiteContent> {
+  // Saves only when the server confirms it. On any failure this throws and nothing is cached.
+  async updateContent(data: Partial<WebsiteContent>): Promise<WebsiteContent> {
+    let res;
     try {
-      const res = await api.post('/website-content/reset');
-      if (res.data && res.data.data) {
-        localStorage.setItem(WEBSITE_CONTENT_STORAGE_KEY, JSON.stringify(res.data.data));
-        window.dispatchEvent(new Event('ordercenter_content_updated'));
-        return res.data.data;
-      }
-    } catch (err) {
-      console.warn('Backend reset failed, resetting local cache', err);
+      res = await api.put('/website-content', data, { timeout: 60000 });
+    } catch (err: any) {
+      throw contentError(err, 'Not saved: the server did not accept the change');
     }
-    localStorage.removeItem(WEBSITE_CONTENT_STORAGE_KEY);
+    if (!res.data || !res.data.success || !res.data.data) {
+      throw new Error('Not saved: the server did not confirm the save');
+    }
+    localStorage.setItem(WEBSITE_CONTENT_STORAGE_KEY, JSON.stringify(res.data.data));
     window.dispatchEvent(new Event('ordercenter_content_updated'));
-    return this.getContent();
+    return res.data.data;
+  },
+
+  // Factory reset. The caller must have asked the admin "are you sure" first.
+  async resetContent(): Promise<WebsiteContent> {
+    let res;
+    try {
+      res = await api.post('/website-content/reset', { confirm: 'RESET' }, { timeout: 30000 });
+    } catch (err: any) {
+      throw contentError(err, 'Not reset: the server did not accept the reset');
+    }
+    if (!res.data || !res.data.success || !res.data.data) {
+      throw new Error('Not reset: the server did not confirm the reset');
+    }
+    localStorage.setItem(WEBSITE_CONTENT_STORAGE_KEY, JSON.stringify(res.data.data));
+    window.dispatchEvent(new Event('ordercenter_content_updated'));
+    return res.data.data;
+  },
+
+  async getHistory(): Promise<WebsiteContentVersion[]> {
+    try {
+      const res = await api.get('/website-content/history', { timeout: 30000 });
+      return res.data?.data || [];
+    } catch (err: any) {
+      throw contentError(err, 'Could not load the version history');
+    }
+  },
+
+  async restoreVersion(id: string): Promise<WebsiteContent> {
+    let res;
+    try {
+      res = await api.post(`/website-content/restore/${encodeURIComponent(id)}`, {}, { timeout: 60000 });
+    } catch (err: any) {
+      throw contentError(err, 'Not restored: the server did not accept the restore');
+    }
+    if (!res.data || !res.data.success || !res.data.data) {
+      throw new Error('Not restored: the server did not confirm the restore');
+    }
+    localStorage.setItem(WEBSITE_CONTENT_STORAGE_KEY, JSON.stringify(res.data.data));
+    window.dispatchEvent(new Event('ordercenter_content_updated'));
+    return res.data.data;
   }
 };
+
+export interface WebsiteContentVersion {
+  _id: string;
+  createdAt: string;
+  action: string;
+  adminEmail: string;
+}
+
+// A clear message for content errors: the server's own message, or why the server could not be reached
+function contentError(err: any, prefix: string): Error {
+  const serverMsg = err?.response?.data?.message;
+  if (serverMsg) return new Error(`${prefix}: ${serverMsg}`);
+  if (err?.response?.status) return new Error(`${prefix} (server error ${err.response.status})`);
+  if (err?.code === 'ECONNABORTED') return new Error(`${prefix}: the server took too long to answer`);
+  return new Error(`${prefix}: the server could not be reached`);
+}
