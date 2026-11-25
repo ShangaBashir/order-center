@@ -228,7 +228,7 @@ function Storm() {
       m.scale.lerpVectors(it.size, UNIT, k);
     });
     // pallet fades / rises in as the stack forms
-    const pk = smoothstep(0.35, 0.8, p);
+    const pk = smoothstep(0.55, 0.9, p);
     if (pallet.current) {
       pallet.current.position.y = baseY - 0.09 - (1 - pk) * 0.4;
       pallet.current.visible = pk > 0.01;
@@ -296,7 +296,7 @@ export default function ParcelStorm3D(props: ObjectProps) {
       <directionalLight position={[3, 6, 5]} intensity={2.1} color="#fff4e2" />
       <directionalLight position={[-5, 1, -3]} intensity={1.1} color={BRAND.gold} />
       <pointLight position={[0, -3, 3]} intensity={6} distance={12} color={BRAND.redBright} />
-      <FitGroup baseAspect={1.5}>
+      <FitGroup baseAspect={1.5} strength={0.55}>
         <Storm />
       </FitGroup>
     </ObjectCanvas>

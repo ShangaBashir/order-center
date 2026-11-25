@@ -320,13 +320,13 @@ const oceanFrag = /* glsl */ `
     vec2 q = vWorld.xz / vec2(${(HULL_LEN / 2 + 0.25).toFixed(2)}, ${(BEAM / 2 + 0.12).toFixed(2)});
     float d = length(q);
     float foamN = noise(vWorld.xz * 9.0 + vec2(uTime * 0.6, 0.0));
-    float foam = smoothstep(1.35, 1.0, d) * smoothstep(0.55, 0.85, foamN);
+    float foam = smoothstep(1.35, 1.0, d) * smoothstep(0.68, 0.95, foamN);
     float wakeZ = abs(vWorld.z) - 0.05 - max(0.0, -vWorld.x - ${(HULL_LEN / 2).toFixed(2)}) * 0.22;
     float wake = (vWorld.x < -${(HULL_LEN / 2 - 0.2).toFixed(2)} ? 1.0 : 0.0) * smoothstep(0.35, 0.0, abs(wakeZ)) *
       smoothstep(9.0, 0.0, -vWorld.x) * smoothstep(0.45, 0.8, noise(vWorld.xz * 7.0 - vec2(uTime, 0.0)));
     col = mix(col, vec3(0.85, 0.9, 0.96), clamp(foam * 0.45 + wake * 0.35, 0.0, 1.0));
     float r = length(vWorld.xz);
-    float alpha = smoothstep(uRadius, uRadius * 0.45, r);
+    float alpha = smoothstep(uRadius, uRadius * 0.2, r);
     gl_FragColor = vec4(col, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -336,7 +336,7 @@ const oceanFrag = /* glsl */ `
 function Ocean() {
   const { quality } = useScene();
   const clock = useIdleClock();
-  const seg = quality === 'high' ? 160 : 80;
+  const seg = quality === 'high' ? 140 : 70;
   const R = 16;
   const mat = useMemo(
     () =>
@@ -361,7 +361,7 @@ function Ocean() {
   });
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} material={mat}>
-      <circleGeometry args={[R, seg]} />
+      <planeGeometry args={[R * 2, R * 2, seg, seg]} />
     </mesh>
   );
 }
@@ -408,7 +408,7 @@ export default function ContainerShip3D(props: ObjectProps) {
       <directionalLight position={[-6, 4, -5]} intensity={2.0} color={BRAND.gold} />
       <directionalLight position={[5, 6, 6]} intensity={1.4} color="#e8eeff" />
       <CameraRig />
-      <FitGroup baseAspect={1.4}>
+      <FitGroup baseAspect={1.4} strength={0.62}>
         <Ocean />
         <Ship />
       </FitGroup>

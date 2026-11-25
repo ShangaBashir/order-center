@@ -399,7 +399,7 @@ export default function CargoPlane3D(props: ObjectProps) {
       <hemisphereLight args={['#dfe6ff', '#2a0d0b', 0.7]} />
       <directionalLight position={[4, 6, 5]} intensity={2.2} color="#fff6e6" />
       <directionalLight position={[-6, -1, -4]} intensity={1.1} color={BRAND.gold} />
-      <FitGroup baseAspect={1.45}>
+      <FitGroup baseAspect={1.45} strength={0.75}>
         <Wisps />
         <Flight />
       </FitGroup>

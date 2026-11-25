@@ -109,10 +109,19 @@ function ProgressDriver({
 }
 
 /** Scales its children down on narrow (portrait) canvases so nothing gets cut off. */
-export function FitGroup({ baseAspect = 1.5, children }: { baseAspect?: number; children: ReactNode }) {
+export function FitGroup({
+  baseAspect = 1.5,
+  strength = 0.85,
+  children,
+}: {
+  baseAspect?: number;
+  /** 1 = fit the width exactly; lower keeps objects bigger (edges may crop) on narrow screens. */
+  strength?: number;
+  children: ReactNode;
+}) {
   const size = useThree((s) => s.size);
   const aspect = size.width / Math.max(1, size.height);
-  const s = Math.min(1, Math.pow(aspect / baseAspect, 0.85));
+  const s = Math.min(1, Math.pow(aspect / baseAspect, strength));
   return <group scale={s}>{children}</group>;
 }
 
