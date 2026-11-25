@@ -156,7 +156,7 @@ function CameraRig({ dir, animate }: { dir: 'ltr' | 'rtl'; animate: boolean }) {
 
     // lens shift: intro framing beside the headline, easing back to centre for the orbit
     const shiftK = 1 - w;
-    const sx = (portrait ? 0 : m * 0.42) * shiftK;
+    const sx = (portrait ? m * 0.08 : m * 0.42) * shiftK;
     const sy = (portrait ? -0.52 : -0.08) * shiftK;
     const cam = camera as THREE.PerspectiveCamera;
     cam.updateProjectionMatrix();

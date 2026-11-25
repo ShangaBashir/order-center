@@ -266,11 +266,16 @@ export function makeWetRoughnessTexture() {
   ctx.fillRect(0, 0, S, S);
   let s = 23;
   const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  // matte grit
-  for (let i = 0; i < 2600; i++) {
-    const v = 90 + Math.floor(r() * 120);
-    ctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
-    ctx.fillRect(r() * S, r() * S, 1 + r() * 3, 1 + r() * 3);
+  // soft matte patches (no fine grit: it aliases into hard steps under the headlights)
+  for (let i = 0; i < 30; i++) {
+    const x = r() * S;
+    const y = r() * S;
+    const rad = 30 + r() * 80;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, 'rgba(190,190,190,0.5)');
+    g.addColorStop(1, 'rgba(190,190,190,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
   }
   // puddles (near-mirror)
   for (let i = 0; i < 14; i++) {
