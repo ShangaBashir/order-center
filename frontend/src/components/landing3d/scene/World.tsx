@@ -2,14 +2,17 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { makeAsphaltTexture, makeGlowTexture, makeStreakTexture } from './textures';
+import { story } from './story';
 
 /** Road, lane markings, street lamps, skyline bokeh, rain. Everything that scrolls uses modulo offsets. */
 
 const ROAD_W = 16;
-const ROAD_LEN = 260;
+const ROAD_LEN = 420;
+const ROAD_START = 210; // road runs from z = +210 (ahead of the truck) to -210 (behind)
 const DASH_PERIOD = 9;
 const LAMP_PERIOD = 26;
-const LAMP_COUNT = 10;
+const LAMP_COUNT = 16;
+const LAMP_AHEAD = 6; // lamps placed ahead of the truck (seen during the 360 orbit)
 const LAMP_X = ROAD_W / 2 + 2.4;
 
 type P = { quality: 'high' | 'low'; speed: number; animate: boolean };
@@ -24,7 +27,7 @@ export function Road({ quality, speed, animate }: P) {
 
   useFrame((_, dt) => {
     if (!animate) return;
-    const d = Math.min(dt, 0.05) * speed;
+    const d = Math.min(dt, 0.05) * speed * story.speedK;
     if (dashes.current) {
       dashes.current.position.z -= d;
       if (dashes.current.position.z < -DASH_PERIOD) dashes.current.position.z += DASH_PERIOD;
@@ -32,13 +35,13 @@ export function Road({ quality, speed, animate }: P) {
     asphalt.offset.y -= d / 4;
   });
 
-  const dashZ = useMemo(() => Array.from({ length: Math.ceil(ROAD_LEN / DASH_PERIOD) }, (_, i) => 60 - i * DASH_PERIOD), []);
+  const dashZ = useMemo(() => Array.from({ length: Math.ceil(ROAD_LEN / DASH_PERIOD) }, (_, i) => ROAD_START - i * DASH_PERIOD), []);
   const lineMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#e9e4d8', roughness: 0.4, emissive: '#3a3020', emissiveIntensity: 0.3 }), []);
   const yellowMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#d9a531', roughness: 0.4, emissive: '#3a2a08', emissiveIntensity: 0.4 }), []);
 
   return (
     <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 60 - ROAD_LEN / 2]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, ROAD_START - ROAD_LEN / 2]}>
         <planeGeometry args={[ROAD_W, ROAD_LEN]} />
         <meshStandardMaterial
           map={asphalt}
@@ -53,14 +56,14 @@ export function Road({ quality, speed, animate }: P) {
       </mesh>
       {/* shoulders / ground */}
       {[-1, 1].map((s) => (
-        <mesh key={s} rotation={[-Math.PI / 2, 0, 0]} position={[s * (ROAD_W / 2 + 30), -0.02, 60 - ROAD_LEN / 2]}>
+        <mesh key={s} rotation={[-Math.PI / 2, 0, 0]} position={[s * (ROAD_W / 2 + 30), -0.02, ROAD_START - ROAD_LEN / 2]}>
           <planeGeometry args={[60, ROAD_LEN]} />
           <meshStandardMaterial color="#0c0c0f" roughness={0.95} />
         </mesh>
       ))}
       {/* solid edge lines (static: no visible motion along a solid line) */}
       {[-1, 1].map((s) => (
-        <mesh key={s} rotation={[-Math.PI / 2, 0, 0]} position={[s * (ROAD_W / 2 - 0.5), 0.01, 60 - ROAD_LEN / 2]} material={s < 0 ? yellowMat : lineMat}>
+        <mesh key={s} rotation={[-Math.PI / 2, 0, 0]} position={[s * (ROAD_W / 2 - 0.5), 0.01, ROAD_START - ROAD_LEN / 2]} material={s < 0 ? yellowMat : lineMat}>
           <planeGeometry args={[0.18, ROAD_LEN]} />
         </mesh>
       ))}
@@ -76,7 +79,7 @@ export function Road({ quality, speed, animate }: P) {
       </group>
       {/* curbs */}
       {[-1, 1].map((s) => (
-        <mesh key={s} position={[s * (ROAD_W / 2 + 0.15), 0.08, 60 - ROAD_LEN / 2]}>
+        <mesh key={s} position={[s * (ROAD_W / 2 + 0.15), 0.08, ROAD_START - ROAD_LEN / 2]}>
           <boxGeometry args={[0.3, 0.16, ROAD_LEN]} />
           <meshStandardMaterial color="#2b2b30" roughness={0.7} />
         </mesh>
@@ -96,16 +99,17 @@ export function Lamps({ quality, speed, animate, mirror = false }: P & { mirror?
 
   useFrame((_, dt) => {
     if (!animate || !group.current) return;
-    group.current.position.z -= Math.min(dt, 0.05) * speed;
+    group.current.position.z -= Math.min(dt, 0.05) * speed * story.speedK;
     if (group.current.position.z < -LAMP_PERIOD) group.current.position.z += LAMP_PERIOD;
   });
 
   const lamps = useMemo(() => {
     const out: { x: number; z: number; side: number; light: boolean }[] = [];
     for (let i = 0; i < LAMP_COUNT; i++) {
-      const z = 40 - i * LAMP_PERIOD;
-      out.push({ x: LAMP_X, z, side: 1, light: i < lit });
-      out.push({ x: -LAMP_X, z: z - LAMP_PERIOD / 2, side: -1, light: i < lit });
+      const z = 40 + LAMP_AHEAD * LAMP_PERIOD - i * LAMP_PERIOD;
+      const light = i >= LAMP_AHEAD - 1 && i < LAMP_AHEAD - 1 + lit;
+      out.push({ x: LAMP_X, z, side: 1, light });
+      out.push({ x: -LAMP_X, z: z - LAMP_PERIOD / 2, side: -1, light });
     }
     return out;
   }, [lit]);
@@ -191,7 +195,7 @@ export function City({ quality }: { quality: 'high' | 'low' }) {
       const side = r() < 0.5 ? -1 : 1;
       pos[i * 3] = side * (14 + r() * 90);
       pos[i * 3 + 1] = 0.5 + Math.pow(r(), 2.5) * 12;
-      pos[i * 3 + 2] = -40 - r() * 190;
+      pos[i * 3 + 2] = (i % 3 === 0 ? 1 : -1) * (40 + r() * 190); // most ahead in the first view, some behind for the orbit
       const c = palette[Math.floor(r() * palette.length)];
       col[i * 3] = c.r;
       col[i * 3 + 1] = c.g;
@@ -235,7 +239,7 @@ export function City({ quality }: { quality: 'high' | 'low' }) {
     const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < 46; i++) {
       const side = i % 2 ? -1 : 1;
-      out.push({ x: side * (26 + r() * 90), z: -150 - r() * 160, w: 8 + r() * 18, h: 8 + Math.pow(r(), 1.6) * 34, d: 6 + r() * 10 });
+      out.push({ x: side * (26 + r() * 90), z: (i % 4 === 0 ? 1 : -1) * (150 + r() * 160), w: 8 + r() * 18, h: 8 + Math.pow(r(), 1.6) * 34, d: 6 + r() * 10 });
     }
     return out;
   }, []);

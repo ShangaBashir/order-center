@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-/** All textures are drawn on a canvas at runtime: no image files, no network. */
+/** Textures are drawn on a canvas at runtime; only the company logo comes from /logo.png. */
 
 function canvas(w: number, h: number) {
   const c = document.createElement('canvas');
@@ -86,61 +86,84 @@ export function makeAsphaltTexture() {
   return t;
 }
 
-/** Brand plate for the container side: gold "ORDER CENTER" word mark on transparent. */
-export function makeBrandTexture() {
-  const W = 1024;
-  const H = 256;
-  const { c, ctx } = canvas(W, H);
-  ctx.clearRect(0, 0, W, H);
-  const gold = ctx.createLinearGradient(0, 40, 0, 220);
-  gold.addColorStop(0, '#f3d98a');
-  gold.addColorStop(0.5, '#d4af37');
-  gold.addColorStop(1, '#9c7a1c');
-  // logo mark: rounded square with an arrow / box glyph
+/**
+ * The company logo (public/logo.png: red Sorani wordmark in a light grey circle).
+ * Round badge as-is: everything outside the circle is made transparent.
+ */
+export function makeLogoBadgeTexture(img: HTMLImageElement | ImageBitmap) {
+  const S = 1024;
+  const { c, ctx } = canvas(S, S);
   ctx.save();
-  ctx.translate(70, 128);
-  ctx.strokeStyle = gold;
-  ctx.lineWidth = 12;
   ctx.beginPath();
-  ctx.moveTo(-48, -22);
-  ctx.lineTo(0, -50);
-  ctx.lineTo(48, -22);
-  ctx.lineTo(48, 30);
-  ctx.lineTo(0, 56);
-  ctx.lineTo(-48, 30);
-  ctx.closePath();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-48, -22);
-  ctx.lineTo(0, 4);
-  ctx.lineTo(48, -22);
-  ctx.moveTo(0, 4);
-  ctx.lineTo(0, 56);
-  ctx.stroke();
+  ctx.arc(S / 2, S / 2, S * 0.475, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.drawImage(img, 0, 0, S, S);
   ctx.restore();
-  ctx.fillStyle = gold;
-  ctx.textBaseline = 'middle';
-  ctx.font = '900 112px "Inter", "Helvetica Neue", Arial, sans-serif';
-  ctx.fillText('ORDER CENTER', 150, 112);
-  ctx.font = '600 34px "Inter", "Helvetica Neue", Arial, sans-serif';
-  ctx.fillStyle = 'rgba(240,220,170,0.85)';
-  ctx.fillText('S H I P P I N G   ·   L O G I S T I C S', 156, 196);
+  // thin gold ring around the badge
+  ctx.strokeStyle = '#d4af37';
+  ctx.lineWidth = S * 0.012;
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, S * 0.475 - S * 0.006, 0, Math.PI * 2);
+  ctx.stroke();
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   return t;
 }
 
-/** Small gold plate for the cab grille. */
-export function makeBadgeTexture() {
-  const { c, ctx } = canvas(256, 64);
-  ctx.fillStyle = '#1a1a1d';
-  ctx.fillRect(0, 0, 256, 64);
-  ctx.fillStyle = '#d4af37';
-  ctx.font = '900 29px "Inter", Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('ORDER CENTER', 128, 34);
+/**
+ * Same logo for the red container: the grey circle becomes transparent and the red
+ * wordmark is recoloured warm gold, inside a gold ring, so it reads on red paint.
+ */
+export function makeLogoGoldTexture(img: HTMLImageElement | ImageBitmap) {
+  const S = 1024;
+  const { c, ctx } = canvas(S, S);
+  ctx.drawImage(img, 0, 0, S, S);
+  const data = ctx.getImageData(0, 0, S, S);
+  const d = data.data;
+  const R = S * 0.475;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const i = (y * S + x) * 4;
+      const inside = Math.hypot(x - S / 2, y - S / 2) < R - 4;
+      // red ink is far from grey: r much larger than g
+      const ink = inside ? Math.min(1, Math.max(0, (d[i] - d[i + 1] - 18) / 60)) * (d[i + 3] / 255) : 0;
+      // vertical gold gradient
+      const g = y / S;
+      d[i] = 246 - g * 50;
+      d[i + 1] = 214 - g * 60;
+      d[i + 2] = 120 - g * 70;
+      d[i + 3] = Math.round(ink * 255);
+    }
+  }
+  ctx.putImageData(data, 0, 0);
+  ctx.strokeStyle = '#d4af37';
+  ctx.lineWidth = S * 0.014;
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, R - S * 0.01, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = S * 0.004;
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, R - S * 0.04, 0, Math.PI * 2);
+  ctx.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Horizontal anamorphic lens-flare streak (headlights). */
+export function makeFlareStreakTexture() {
+  const { c, ctx } = canvas(512, 64);
+  const g = ctx.createLinearGradient(0, 0, 512, 0);
+  g.addColorStop(0, 'rgba(120,160,255,0)');
+  g.addColorStop(0.5, 'rgba(220,235,255,1)');
+  g.addColorStop(1, 'rgba(120,160,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 28, 512, 8);
+  ctx.globalAlpha = 0.35;
+  ctx.fillRect(0, 22, 512, 20);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
