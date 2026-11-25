@@ -82,7 +82,7 @@ export function FlightJourney() {
               <span className="ln-eyebrow-line" aria-hidden />
               {t('landing.journey.kicker')}
             </p>
-            <p className="ln-display text-lg text-white/50" aria-hidden>
+            <p className="ln-display shrink-0 whitespace-nowrap text-lg text-white/50" aria-hidden>
               <bdi dir="ltr">
                 <span className="text-[#d4af37]">{pad(stage + 1)}</span> / {pad(STAGES.length)}
               </bdi>
@@ -309,8 +309,10 @@ export function ServicesStory() {
           <ol className="mt-14 grid gap-16">
             {SERVICES.map((s, i) => (
               <li key={s.key}>
-                <ClipReveal className="relative h-[300px] overflow-hidden rounded-sm bg-[#070b16] sm:h-[380px]">
-                  <ServiceVisual i={i} progressRef={refs[i]} quality="low" />
+                <ClipReveal>
+                  <div className="relative h-[300px] overflow-hidden bg-[#070b16] sm:h-[380px]">
+                    <ServiceVisual i={i} progressRef={refs[i]} quality="low" />
+                  </div>
                 </ClipReveal>
                 <div className="mt-6 flex gap-5">
                   <span className="ln-display text-2xl text-[#d4af37]">
@@ -583,14 +585,14 @@ export function ExploreNetwork({ data }: { data: LandingContent }) {
                         type="button"
                         onClick={() => goTo(z)}
                         aria-pressed={zone === z}
-                        className={`flex min-h-[56px] w-full flex-col items-center justify-center gap-0.5 px-2 text-center transition-colors lg:min-w-[112px] ${
+                        className={`flex min-h-[56px] w-full flex-col items-center justify-center gap-0.5 px-0.5 text-center sm:px-2 transition-colors lg:min-w-[112px] ${
                           zone === z ? 'text-[#9a201a]' : 'text-[#0a1122]/60 hover:text-[#0a1122]'
                         }`}
                       >
                         <span className="ln-display text-xs">
                           <bdi dir="ltr">{pad(i + 1)}</bdi>
                         </span>
-                        <span className="text-[11px] font-bold uppercase tracking-[0.08em] sm:text-xs rtl:tracking-normal">{t(`landing.world.${z}`)}</span>
+                        <span className="max-w-full truncate text-[10px] font-bold uppercase sm:text-xs sm:tracking-[0.08em] rtl:tracking-normal">{t(`landing.world.${z}`)}</span>
                       </button>
                     </li>
                   ))}

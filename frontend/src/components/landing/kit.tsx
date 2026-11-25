@@ -88,12 +88,15 @@ export function Eyebrow({ children, className = '' }: { children: ReactNode; cla
   );
 }
 
-/** Clip-path reveal (wipes open from the reading-start side). */
+/** Clip-path reveal (wipes open from the reading-start side). The observed box is the
+ *  unclipped outer element: Chrome's IntersectionObserver ignores fully clipped targets. */
 export function ClipReveal({ children, className = '', delay = 0 }: { children: ReactNode; className?: string; delay?: number }) {
   const [ref, inView] = useInView<HTMLDivElement>(0.15);
   return (
-    <div ref={ref} className={`ln-clip ${inView ? 'is-in' : ''} ${className}`} style={{ transitionDelay: `${delay}ms` }}>
-      {children}
+    <div ref={ref} className={`ln-clip-outer ${className}`}>
+      <div className={`ln-clip ${inView ? 'is-in' : ''}`} style={{ transitionDelay: `${delay}ms` }}>
+        {children}
+      </div>
     </div>
   );
 }
@@ -129,7 +132,7 @@ export function CountUp({ value }: { value: string }) {
       },
       { threshold: 0.4 }
     );
-    io.observe(el);
+    io.observe((el.closest('.ln-clip-outer') as HTMLElement) || el);
     return () => {
       io.disconnect();
       tween?.kill();

@@ -298,15 +298,15 @@ html.lenis body {
 
 /* Clip-path reveal from the reading-start side */
 .ln-clip {
-  clip-path: inset(0 100% 0 0);
+  clip-path: inset(-15% 100% -15% -2%);
   transition: clip-path 1.2s cubic-bezier(0.77, 0, 0.18, 1);
 }
 .ln-root[dir='rtl'] .ln-clip {
-  clip-path: inset(0 0 0 100%);
+  clip-path: inset(-15% -2% -15% 100%);
 }
 .ln-clip.is-in,
 .ln-root[dir='rtl'] .ln-clip.is-in {
-  clip-path: inset(0 0 0 0);
+  clip-path: inset(-15% -2% -15% -2%);
 }
 
 /* Gold gradient on split words (background-clip does not reach transformed children) */
