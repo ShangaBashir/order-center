@@ -131,12 +131,22 @@ export default function Hero3DScene({ className = '', quality, dir = 'ltr', prog
   const started = useStartWhenIdle();
   // far below the hero (two screens away) the canvas is unmounted to free its WebGL context
   const [near, setNear] = useState(true);
+  // Unmounting the canvas forces its WebGL context lost, which NightRoadScene reports as a failure;
+  // each mount gets a number so a loss from an old, intentionally unmounted canvas is ignored.
+  const mountGen = useRef(0);
   useEffect(() => {
     const el = wrap.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver(([e]) => setOnScreen(e.isIntersecting), { threshold: 0 });
     const enter = new IntersectionObserver(([e]) => e.isIntersecting && setNear(true), { rootMargin: '100% 0px' });
-    const leave = new IntersectionObserver(([e]) => !e.isIntersecting && setNear(false), { rootMargin: '200% 0px' });
+    const leave = new IntersectionObserver(
+      ([e]) => {
+        if (e.isIntersecting) return;
+        mountGen.current++;
+        setNear(false);
+      },
+      { rootMargin: '200% 0px' }
+    );
     io.observe(el);
     enter.observe(el);
     leave.observe(el);
@@ -175,6 +185,9 @@ export default function Hero3DScene({ className = '', quality, dir = 'ltr', prog
   }, [onScreen, tabVisible, pRef]);
 
   const show3D = webgl && !failed && started && near;
+  const failFor = (gen: number) => () => {
+    if (gen === mountGen.current) setFailed(true);
+  };
   const quality2 = quality ?? q;
   useEffect(() => {
     if (!ready) return;
@@ -196,7 +209,7 @@ export default function Hero3DScene({ className = '', quality, dir = 'ltr', prog
                 animate={!reduced}
                 progressRef={pRef}
                 onReady={() => setReady(true)}
-                onFail={() => setFailed(true)}
+                onFail={failFor(mountGen.current)}
               />
             </div>
           </Suspense>
