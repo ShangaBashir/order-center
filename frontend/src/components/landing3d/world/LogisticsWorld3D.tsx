@@ -5,7 +5,7 @@ import Ground, { AOBlob, PALETTES, roundedPolyline, type Palette } from './Groun
 import WorldCamera from './WorldCamera';
 import Hotspots, { type WorldCard } from './Hotspots';
 import { DRONE_ROUTES, FOOTPRINTS, PLACEMENTS, TRUCK_ROUTES, treePositions, type V2, type V3, type ZoneId } from './layout';
-import { Airport, CityBlock, Customs, Hills, OfficeTower, PlaneParked, Seaport, Trees, Truck, Warehouse, assetsReady } from './assets';
+import { Airport, CityBlock, Customs, Hills, OfficeTower, Seaport, Trees, Truck, Warehouse, assetsReady } from './assets';
 
 /**
  * Explorable isometric 3D logistics world (Emons-style daylight diorama + CDEK sorting centre
@@ -276,9 +276,7 @@ function World({
         <Place k="airport" readyKey="airport" blob={0}>
           <Airport quality={quality} />
         </Place>
-        <Place k="plane" readyKey="plane" blob={0.35}>
-          <PlaneParked quality={quality} />
-        </Place>
+        {/* the Airport places its own parked 757s at the jet bridges; no separate PlaneParked */}
         <Place k="seaport" readyKey="seaport" blob={0}>
           <Seaport quality={quality} />
         </Place>
