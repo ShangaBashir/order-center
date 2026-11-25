@@ -1,8 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { MeshReflectorMaterial } from '@react-three/drei';
 import * as THREE from 'three';
-import { makeAsphaltTexture, makeGlowTexture } from './textures';
+import { makeAsphaltTexture, makeGlowTexture, makeStreakTexture } from './textures';
 
 /** Road, lane markings, street lamps, skyline bokeh, rain. Everything that scrolls uses modulo offsets. */
 
@@ -11,7 +10,7 @@ const ROAD_LEN = 260;
 const DASH_PERIOD = 9;
 const LAMP_PERIOD = 26;
 const LAMP_COUNT = 10;
-const LAMP_X = ROAD_W / 2 + 1.2;
+const LAMP_X = ROAD_W / 2 + 2.4;
 
 type P = { quality: 'high' | 'low'; speed: number; animate: boolean };
 
@@ -41,25 +40,16 @@ export function Road({ quality, speed, animate }: P) {
     <group>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 60 - ROAD_LEN / 2]}>
         <planeGeometry args={[ROAD_W, ROAD_LEN]} />
-        {quality === 'high' ? (
-          <MeshReflectorMaterial
-            map={asphalt}
-            resolution={512}
-            mirror={0.85}
-            blur={[260, 60]}
-            mixBlur={1.2}
-            mixStrength={9}
-            mixContrast={1.1}
-            depthScale={0.8}
-            minDepthThreshold={0.3}
-            maxDepthThreshold={1.6}
-            color="#4a4a50"
-            metalness={0.55}
-            roughness={0.75}
-          />
-        ) : (
-          <meshStandardMaterial map={asphalt} color="#55555c" metalness={0.75} roughness={0.32} />
-        )}
+        <meshStandardMaterial
+          map={asphalt}
+          color={quality === 'high' ? '#17181d' : '#25262c'}
+          metalness={0.78}
+          roughness={0.16}
+          envMapIntensity={0.35}
+          transparent={quality === 'high'}
+          opacity={quality === 'high' ? 0.86 : 1}
+          depthWrite
+        />
       </mesh>
       {/* shoulders / ground */}
       {[-1, 1].map((s) => (
@@ -96,12 +86,13 @@ export function Road({ quality, speed, animate }: P) {
 }
 
 /** Street lamps on both sides, scrolling; a few carry real point lights. */
-export function Lamps({ quality, speed, animate }: P) {
+export function Lamps({ quality, speed, animate, mirror = false }: P & { mirror?: boolean }) {
   const group = useRef<THREE.Group>(null);
   const glow = useMemo(() => makeGlowTexture('rgba(255,236,200,1)', 'rgba(255,150,50,0.5)'), []);
   const poleMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#1b1b20', metalness: 0.8, roughness: 0.4 }), []);
   const headMat = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffb15a').multiplyScalar(5), toneMapped: false }), []);
   const lit = quality === 'high' ? 4 : 2;
+  const streak = useMemo(() => makeStreakTexture(), []);
 
   useFrame((_, dt) => {
     if (!animate || !group.current) return;
@@ -126,19 +117,26 @@ export function Lamps({ quality, speed, animate }: P) {
           <mesh position={[0, 4.5, 0]} material={poleMat}>
             <cylinderGeometry args={[0.07, 0.11, 9, 8]} />
           </mesh>
-          <mesh position={[-side * 1.1, 8.95, 0]} rotation={[0, 0, side * 0.08]} material={poleMat}>
-            <boxGeometry args={[2.3, 0.1, 0.12]} />
+          <mesh position={[-side * 1.6, 8.95, 0]} rotation={[0, 0, side * 0.05]} material={poleMat}>
+            <boxGeometry args={[3.3, 0.1, 0.12]} />
           </mesh>
-          <mesh position={[-side * 2.1, 8.85, 0]} material={poleMat}>
+          <mesh position={[-side * 3.1, 8.85, 0]} material={poleMat}>
             <boxGeometry args={[0.7, 0.16, 0.32]} />
           </mesh>
-          <mesh position={[-side * 2.1, 8.76, 0]} material={headMat}>
+          <mesh position={[-side * 3.1, 8.76, 0]} material={headMat}>
             <boxGeometry args={[0.6, 0.03, 0.24]} />
           </mesh>
-          <sprite position={[-side * 2.1, 8.6, 0]} scale={[5, 5, 1]}>
+          <sprite position={[-side * 3.1, 8.6, 0]} scale={[7.5, 7.5, 1]}>
             <spriteMaterial map={glow} transparent depthWrite={false} blending={THREE.AdditiveBlending} opacity={0.85} />
           </sprite>
-          {light && <pointLight position={[-side * 2.1, 8.2, 0]} color="#ff9a3c" intensity={70} distance={26} decay={1.5} />}
+          {/* wet-road reflection streak of the lamp, stretched toward the viewer */}
+          {!mirror && (
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-side * 3.1, 0.02, 3]}>
+            <planeGeometry args={[1.1, 16]} />
+            <meshBasicMaterial map={streak} transparent depthWrite={false} blending={THREE.AdditiveBlending} opacity={quality === 'high' ? 0.4 : 0.7} toneMapped={false} />
+          </mesh>
+          )}
+          {light && !mirror && <pointLight position={[-side * 3.1, 8.2, 0]} color="#ffa24a" intensity={24} distance={22} decay={1.7} />}
         </group>
       ))}
     </group>
@@ -161,7 +159,7 @@ export function Sky() {
             float h = vP.y;
             vec3 top = vec3(0.012,0.014,0.026);
             vec3 mid = vec3(0.05,0.03,0.04);
-            vec3 hor = vec3(0.34,0.13,0.05);
+            vec3 hor = vec3(0.30,0.11,0.045);
             vec3 c = mix(mid, top, smoothstep(0.05, 0.5, h));
             c = mix(hor, c, smoothstep(-0.02, 0.16, h));
             // warmer glow straight ahead down the road
@@ -192,7 +190,7 @@ export function City({ quality }: { quality: 'high' | 'low' }) {
     for (let i = 0; i < count; i++) {
       const side = r() < 0.5 ? -1 : 1;
       pos[i * 3] = side * (14 + r() * 90);
-      pos[i * 3 + 1] = 0.5 + Math.pow(r(), 2) * 22;
+      pos[i * 3 + 1] = 0.5 + Math.pow(r(), 2.5) * 12;
       pos[i * 3 + 2] = -40 - r() * 190;
       const c = palette[Math.floor(r() * palette.length)];
       col[i * 3] = c.r;
@@ -237,7 +235,7 @@ export function City({ quality }: { quality: 'high' | 'low' }) {
     const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     for (let i = 0; i < 46; i++) {
       const side = i % 2 ? -1 : 1;
-      out.push({ x: side * (22 + r() * 70), z: -70 - r() * 150, w: 6 + r() * 14, h: 6 + Math.pow(r(), 1.5) * 38, d: 6 + r() * 10 });
+      out.push({ x: side * (26 + r() * 90), z: -150 - r() * 160, w: 8 + r() * 18, h: 8 + Math.pow(r(), 1.6) * 34, d: 6 + r() * 10 });
     }
     return out;
   }, []);
@@ -296,7 +294,7 @@ export function ContainerYard() {
 }
 
 /** Light rain streaks, animated entirely in the vertex shader. */
-export function Rain({ count = 1400, animate }: { count?: number; animate: boolean }) {
+export function Rain({ count = 1000, animate }: { count?: number; animate: boolean }) {
   const { geo, mat } = useMemo(() => {
     const pos = new Float32Array(count * 2 * 3);
     const seedA = new Float32Array(count * 2);
@@ -325,7 +323,7 @@ export function Rain({ count = 1400, animate }: { count?: number; animate: boole
         void main(){
           vec3 p = position;
           p.y = mod(p.y - uTime * (14.0 + seed * 6.0), 16.0) + tail * 0.55;
-          vA = 0.10 + seed * 0.18;
+          vA = 0.06 + seed * 0.14;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.0);
         }`,
       fragmentShader: /* glsl */ `varying float vA; void main(){ gl_FragColor = vec4(vec3(1.0,0.85,0.7)*vA, 1.0); }`,
