@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { Language, Direction } from '../types';
+import { linkRequestTranslations } from './linkRequestTranslations';
 
 interface LanguageContextType {
   language: Language;
@@ -476,6 +477,11 @@ const translations: Record<Language, Record<string, string>> = {
     'lang.ar': 'العربية',
   },
 };
+
+// Customer ID link request texts (kept in their own file)
+(Object.keys(linkRequestTranslations) as Language[]).forEach(lang => {
+  if (translations[lang]) Object.assign(translations[lang], linkRequestTranslations[lang as 'en' | 'ku' | 'ar']);
+});
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 

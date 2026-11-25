@@ -279,16 +279,18 @@ export const orderApi = {
     }
   },
 
-  // Link Customer ID to user account
-  async linkCustomerId(customerId: string): Promise<{ token: string; user: AdminUser; customer: Customer }> {
+  // Link Customer ID to user account. With the approval switch ON the server answers with a
+  // pending request ({ code: 'LINK_REQUEST_SENT', request }) instead of a token.
+  async linkCustomerId(customerId: string): Promise<{ token?: string; user?: AdminUser; customer?: Customer; code?: string; message?: string; request?: LinkRequestInfo }> {
     try {
       const res = await api.post('/auth/link-customer', { customerId });
       return res.data;
     } catch (err: any) {
+      // Demo data only in local development when the API is not running at all
       const cleanId = (customerId || '').trim().toUpperCase();
-      const matched = localCustomersStore.find(
+      const matched = useDemoFallback(err) ? localCustomersStore.find(
         c => (c.customerId && c.customerId.toUpperCase() === cleanId) || c._id === cleanId
-      );
+      ) : undefined;
       if (matched) {
         const storedUser = localStorage.getItem('ordercenter_user_user') || localStorage.getItem('ordercenter_admin_user');
         const userObj: AdminUser = storedUser ? JSON.parse(storedUser) : {
@@ -311,7 +313,9 @@ export const orderApi = {
           customer: matched
         };
       }
-      throw new Error(err.response?.data?.message || `Customer ID "${customerId}" not found.`);
+      const e: any = apiError(err, `Customer ID "${customerId}" could not be connected.`);
+      if (err?.response?.data?.request) e.request = err.response.data.request;
+      throw e;
     }
   },
 
@@ -825,15 +829,20 @@ export const customerApi = {
     }
   },
 
-  async deleteCustomer(id: string): Promise<void> {
+  // mode 'delete' (refused with 409 CUSTOMER_HAS_ORDERS while orders are attached), 'archive' or 'unarchive'
+  async deleteCustomer(id: string, mode: 'delete' | 'archive' | 'unarchive' = 'delete'): Promise<{ message: string }> {
+    let message = 'Customer deleted.';
     try {
-      await api.delete(`/customers/${id}`);
+      const res = await api.delete(`/customers/${encodeURIComponent(id)}`, { params: { mode } });
+      message = res.data?.message || message;
+      if (mode !== 'delete') return { message };
     } catch (err) {
       if (!useDemoFallback(err)) throw apiError(err, 'Failed to delete customer.');
     }
     localCustomersStore = localCustomersStore.filter(
       c => c.customerId !== id && c._id !== id
     );
+    return { message };
   }
 };
 
@@ -2414,3 +2423,78 @@ function contentError(err: any, prefix: string): Error {
   if (err?.code === 'ECONNABORTED') return new Error(`${prefix}: the server took too long to answer`);
   return new Error(`${prefix}: the server could not be reached`);
 }
+
+
+// ─── Customer ID link requests (switch: customerLinkApproval) ─────────────
+export interface LinkRequestInfo {
+  id: string;
+  requestedCustomerId: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  createdAt: string;
+  decidedAt?: string | null;
+  note?: string;
+}
+
+export interface AdminLinkRequest {
+  id: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  createdAt: string;
+  decidedAt?: string | null;
+  decidedBy?: string;
+  note?: string;
+  requestedCustomerId: string;
+  user: { id: string; name: string; email: string; phone: string; currentCustomerId: string; exists: boolean };
+  customer: { customerId: string; name: string; phone: string; secondaryPhone: string; email: string; archived: boolean } | null;
+  phoneMatches: boolean;
+  emailMatches: boolean;
+}
+
+export const linkRequestApi = {
+  async getMine(): Promise<{ enabled: boolean; request: LinkRequestInfo | null }> {
+    try {
+      const res = await api.get('/link-requests/mine');
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not load your Customer ID request.');
+    }
+  },
+  async cancelMine(): Promise<void> {
+    try {
+      await api.delete('/link-requests/mine');
+    } catch (err) {
+      throw apiError(err, 'Could not cancel your request.');
+    }
+  },
+  async count(): Promise<{ enabled: boolean; pending: number }> {
+    try {
+      const res = await api.get('/link-requests/count');
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not count link requests.');
+    }
+  },
+  async list(status: 'pending' | 'approved' | 'rejected' | 'all' = 'pending'): Promise<{ enabled: boolean; requests: AdminLinkRequest[] }> {
+    try {
+      const res = await api.get('/link-requests', { params: { status } });
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not load link requests.');
+    }
+  },
+  async approve(id: string, note = ''): Promise<{ message: string }> {
+    try {
+      const res = await api.post(`/link-requests/${id}/approve`, { note });
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not approve the request.');
+    }
+  },
+  async reject(id: string, note = ''): Promise<{ message: string }> {
+    try {
+      const res = await api.post(`/link-requests/${id}/reject`, { note });
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not reject the request.');
+    }
+  }
+};

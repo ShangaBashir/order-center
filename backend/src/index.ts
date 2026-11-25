@@ -7,6 +7,7 @@ import orderRoutes from './routes/orders';
 import trackingRoutes from './routes/tracking';
 import customerRoutes from './routes/customers';
 import websiteContentRoutes from './routes/websiteContent';
+import linkRequestRoutes from './routes/linkRequests';
 import { adminOnly } from './middleware/auth';
 
 dotenv.config();
@@ -39,6 +40,7 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/tracking', trackingRoutes);
 app.use('/api/customers', customerRoutes);
 app.use('/api/website-content', websiteContentRoutes);
+app.use('/api/link-requests', linkRequestRoutes);
 
 // Root health check
 app.get('/api/health', (req, res) => {
