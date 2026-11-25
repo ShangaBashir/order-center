@@ -159,6 +159,30 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       });
     }
 
+    const VALID_STATUSES = ['Purchased', 'Received in Warehouse', 'In Office', 'Dispatched from Warehouse', 'Arrived', 'Done', 'Canceled'];
+    if (status && !VALID_STATUSES.includes(status)) {
+      return res.status(400).json({ message: `Unknown order status "${status}".` });
+    }
+
+    // The same form submission sent twice (double click, or a retry after a slow network)
+    // must create only one order: return the order that was already saved for this request.
+    const clientRequestId = typeof req.body.clientRequestId === 'string' ? req.body.clientRequestId.trim().slice(0, 100) : '';
+    if (clientRequestId) {
+      const existing: any = isDbConnected()
+        ? await Order.findOne({ clientRequestId }).lean()
+        : memoryStore.getAllOrders().find((o: any) => o.clientRequestId === clientRequestId);
+      if (existing) {
+        return res.status(200).json({
+          message: 'Order created successfully.',
+          order: existing,
+          orderId: existing.orderId,
+          customerId: existing.customerId || '',
+          duplicate: true,
+          ...existing
+        });
+      }
+    }
+
     const orderId = await generateUniqueOrderId();
     const qty = Number(quantity) || 1;
     const price = Number(productPrice) || 0;
@@ -191,68 +215,61 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       }
     ];
 
-    let newOrder: any = null;
-
-    if (isDbConnected()) {
-      try {
-        const orderDoc = new Order({
-          orderId,
-          customerId: finalCustomerId,
-          customerName,
-          phone,
-          email: email || '',
-          address,
-          productName,
-          productUrl: productUrl.trim(),
-          productImage: productImage || '',
-          quantity: qty,
-          productPrice: price,
-          shippingFee: fee,
-          totalPrice,
-          currency: currency || 'USD',
-          originCountry: originCountry || 'China',
-          destinationCountry: destinationCountry || 'Iraq',
-          shippingMethod: shippingMethod || 'Express Air',
-          trackingNumber: trackingNumber || '',
-          estimatedDelivery: estimatedDelivery || '',
-          approximateDeliveryDate: approximateDeliveryDate || req.body.closeDate || '',
-          status: initialStatus,
-          statusHistory,
-          notes: req.body.notes || ''
-        });
-
-        newOrder = await orderDoc.save();
-      } catch (dbErr) {
-        console.warn('MongoDB save failed, persisting to MemoryStore:', dbErr);
-      }
-    }
-
-    // Always keep memoryStore synced
-    const memOrder = memoryStore.addOrder({
-      orderId,
+    const orderFields = {
       customerId: finalCustomerId,
       customerName,
       phone,
-      email,
+      email: email || '',
       address,
       productName,
-      productUrl,
-      productImage,
+      productUrl: productUrl.trim(),
+      productImage: productImage || '',
       quantity: qty,
       productPrice: price,
       shippingFee: fee,
       totalPrice,
-      currency,
-      originCountry,
-      destinationCountry,
-      shippingMethod,
-      trackingNumber,
-      estimatedDelivery,
+      currency: currency || 'USD',
+      originCountry: originCountry || 'China',
+      destinationCountry: destinationCountry || 'Iraq',
+      shippingMethod: shippingMethod || 'Express Air',
+      trackingNumber: trackingNumber || '',
+      estimatedDelivery: estimatedDelivery || '',
       approximateDeliveryDate: approximateDeliveryDate || req.body.closeDate || '',
       status: initialStatus,
       statusHistory,
-      notes: req.body.notes || ''
-    });
+      notes: req.body.notes || '',
+      ...(clientRequestId ? { clientRequestId } : {})
+    };
+
+    let newOrder: any = null;
+    let memOrder: any = null;
+
+    if (isDbConnected()) {
+      // A failed database write is an error. It used to be swallowed and the order kept only in
+      // server memory, so the admin saw "created" but the order was never saved and vanished.
+      let saveId = orderId;
+      for (let attempt = 0; attempt < 3 && !newOrder; attempt++) {
+        try {
+          newOrder = await new Order({ orderId: saveId, ...orderFields }).save();
+        } catch (dbErr: any) {
+          if (dbErr?.code === 11000 && /orderId/.test(dbErr?.message || '') && attempt < 2) {
+            saveId = await generateUniqueOrderId(); // Order ID taken by a parallel request: pick another
+            continue;
+          }
+          console.error('MongoDB save failed while creating order:', dbErr?.message || dbErr);
+          if (dbErr?.name === 'ValidationError') {
+            return res.status(400).json({ message: 'Order could not be saved: ' + Object.values(dbErr.errors || {}).map((e: any) => e.message).join(' ') });
+          }
+          if (/too large|BSONObjectTooLarge|exceeds maximum/i.test(dbErr?.message || '')) {
+            return res.status(413).json({ message: 'The product photo is too large to save. Please use a smaller photo or a photo link.' });
+          }
+          return res.status(500).json({ message: 'The order could not be saved to the database. Nothing was created; please try again.' });
+        }
+      }
+    } else {
+      // Local development without MongoDB only (production refuses requests while the DB is down)
+      memOrder = memoryStore.addOrder({ orderId, ...orderFields });
+    }
 
     const finalCreated = newOrder ? (newOrder.toObject ? newOrder.toObject() : newOrder) : memOrder;
     realtimeHub.broadcast({

@@ -1,9 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Upload, Link2, X, CheckCircle2, Image as ImageIcon } from 'lucide-react';
+import { compressImageFile } from '../utils/imageCompress';
 
 interface ProductPhotoInputProps {
   value: string;
   onChange: (val: string) => void;
+  /** Told when an uploaded photo starts/stops being prepared (resized), so the form can wait */
+  onProcessingChange?: (processing: boolean) => void;
   label?: string;
   required?: boolean;
 }
@@ -11,6 +14,7 @@ interface ProductPhotoInputProps {
 export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
   value,
   onChange,
+  onProcessingChange,
   label = 'Product Photo',
   required = true,
 }) => {
@@ -24,6 +28,8 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
 
   const [dragActive, setDragActive] = useState(false);
   const [imageError, setImageError] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const [linkInput, setLinkInput] = useState(() => (isUploadedBase64 ? '' : value || ''));
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -41,21 +47,28 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
     }
   }, [value]);
 
-  const handleFiles = (files: FileList | null) => {
+  const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const file = files[0];
+    setUploadError('');
     if (!file.type.startsWith('image/')) {
-      alert('Please select a valid image file (PNG, JPG, WEBP, or SVG).');
+      setUploadError('Please select a valid image file (PNG, JPG, WEBP, or SVG).');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      if (e.target?.result) {
-        setImageError(false);
-        onChange(e.target.result as string);
-      }
-    };
-    reader.readAsDataURL(file);
+    setProcessing(true);
+    onProcessingChange?.(true);
+    try {
+      // Resize and compress in the browser so the order stays small enough to save
+      const dataUrl = await compressImageFile(file);
+      setImageError(false);
+      onChange(dataUrl);
+    } catch (err: any) {
+      setUploadError(err?.message || 'Could not process this photo. Please try another photo or use a photo link.');
+    } finally {
+      setProcessing(false);
+      onProcessingChange?.(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
   const handleLinkChange = (url: string) => {
@@ -182,10 +195,13 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
               <Upload className="w-5 h-5" />
             </div>
             <p className="text-xs font-bold text-slate-700">
-              {hasPhoto && isUploadedBase64 ? 'Click or drag to replace uploaded photo' : 'Click to upload product photo or drag & drop'}
+              {processing ? 'Preparing photo…' : hasPhoto && isUploadedBase64 ? 'Click or drag to replace uploaded photo' : 'Click to upload product photo or drag & drop'}
             </p>
-            <p className="text-[11px] text-slate-400 mt-0.5">PNG, JPG, WEBP, or SVG up to 10MB</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">PNG, JPG, WEBP, or SVG. Large photos are resized automatically.</p>
           </div>
+          {uploadError && (
+            <p className="mt-1.5 text-[11px] font-semibold text-red-600">{uploadError}</p>
+          )}
         </div>
       )}
 

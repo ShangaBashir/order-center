@@ -6,7 +6,9 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 3000,
+  // Was 3 s: on a slow mobile connection the request was cut off while the server still saved
+  // the order, so the admin saw "Failed" and saving again made a duplicate.
+  timeout: 60000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -50,7 +52,18 @@ api.interceptors.response.use(
 // The demo data below is only used in local development when the API is not running.
 // On the live site, API errors are shown as errors instead of being replaced by demo data.
 const useDemoFallback = (err: any) => import.meta.env.DEV && !err?.response;
-const apiError = (err: any, fallback: string) => new Error(err?.response?.data?.message || fallback);
+// Turns a failed request into a message the admin can act on, instead of a generic "Failed".
+const apiError = (err: any, fallback: string) => {
+  const status = err?.response?.status;
+  const serverMessage = err?.response?.data?.message;
+  if (serverMessage) return new Error(serverMessage);
+  if (status === 413) return new Error(`${fallback} The data is too large (usually the product photo). Please use a smaller photo or a photo link.`);
+  if (err?.code === 'ECONNABORTED' || err?.code === 'ETIMEDOUT') {
+    return new Error(`${fallback} The server took too long to answer. Check the Orders list before trying again, the order may already be saved.`);
+  }
+  if (!err?.response) return new Error(`${fallback} No connection to the server. Check the internet connection and try again.`);
+  return new Error(`${fallback} (server error ${status})`);
+};
 
 // Fallback seed orders when backend is unreachable or during initial boot
 const DEMO_ORDERS: AdminOrder[] = [

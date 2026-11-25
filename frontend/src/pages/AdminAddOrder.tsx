@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   PlusCircle, CheckCircle2, Copy, RefreshCw, User, Package, Truck, ArrowLeft, UserCheck, Hash
@@ -50,6 +50,13 @@ export const AdminAddOrder: React.FC = () => {
   const [createdResult, setCreatedResult] = useState<{ orderId: string; customerName: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [photoProcessing, setPhotoProcessing] = useState(false);
+  // Blocks a second submit before React re-renders the disabled button (double click)
+  const submittingRef = useRef(false);
+  // One id per order being filled in: if the same order is sent twice (double click, or saving
+  // again after a slow connection), the server returns the first order instead of a duplicate.
+  const newRequestId = () => `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const requestIdRef = useRef(newRequestId());
 
   useEffect(() => {
     const fetchData = async () => {
@@ -112,7 +119,13 @@ export const AdminAddOrder: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     setErrorMsg('');
+
+    if (photoProcessing) {
+      setErrorMsg('The product photo is still being prepared. Please wait a moment and save again.');
+      return;
+    }
 
     if (!formData.customerName.trim() || !formData.phone.trim() || !formData.address.trim()) {
       setErrorMsg('Please enter all required customer details (Name, Phone, Address).');
@@ -143,6 +156,7 @@ export const AdminAddOrder: React.FC = () => {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const payload = {
@@ -152,9 +166,11 @@ export const AdminAddOrder: React.FC = () => {
         productPrice: formData.productCurrency === 'IQD' ? rawProdPrice / usdToIqdRate : rawProdPrice,
         shippingFee: formData.shippingCurrency === 'IQD' ? rawShipFee / usdToIqdRate : rawShipFee,
         currency: 'USD',
-        productImage: formData.productImage?.trim() || ''
+        productImage: formData.productImage?.trim() || '',
+        clientRequestId: requestIdRef.current
       };
-      const res = await orderApi.createOrder(payload);
+      const res = await orderApi.createOrder(payload as any);
+      requestIdRef.current = newRequestId(); // the next order gets a fresh id
       setCreatedResult({
         orderId: res.orderId,
         customerName: formData.customerName
@@ -162,6 +178,7 @@ export const AdminAddOrder: React.FC = () => {
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to create order.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -390,8 +407,9 @@ export const AdminAddOrder: React.FC = () => {
 
                 {/* Product Photo with 2 options: By Link and By Upload */}
                 <ProductPhotoInput
+                  onProcessingChange={setPhotoProcessing}
                   value={formData.productImage}
-                  onChange={(productImage) => setFormData({ ...formData, productImage })}
+                  onChange={(productImage) => setFormData(prev => ({ ...prev, productImage }))}
                 />
 
                 <div>
@@ -598,6 +616,11 @@ export const AdminAddOrder: React.FC = () => {
             </div>
 
             {/* Submit Button Bar */}
+            {errorMsg && (
+              <div role="alert" className="px-6 py-3 bg-red-50 text-red-700 text-xs font-semibold">
+                {errorMsg}
+              </div>
+            )}
             <div className="p-6 bg-slate-50 flex items-center justify-end gap-3">
               <button
                 type="button"
@@ -608,7 +631,7 @@ export const AdminAddOrder: React.FC = () => {
               </button>
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || photoProcessing}
                 className="px-6 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold uppercase tracking-wider rounded-md shadow flex items-center gap-2 border border-[#D4AF37]/30 transition disabled:opacity-60"
               >
                 {submitting ? (
