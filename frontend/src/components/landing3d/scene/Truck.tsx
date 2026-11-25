@@ -18,7 +18,7 @@ const CONT_W = 2.5;
 const CONT_BOTTOM = 1.32;
 const CONT_H = 2.7;
 
-type Props = { quality: 'high' | 'low'; speed: number; animate: boolean };
+type Props = { quality: 'high' | 'low'; speed: number; animate: boolean; mirror?: boolean };
 
 function useMaterials() {
   return useMemo(() => {
@@ -37,8 +37,8 @@ function useMaterials() {
     const rubber = new THREE.MeshStandardMaterial({ color: '#111113', metalness: 0, roughness: 0.85 });
     const rim = new THREE.MeshStandardMaterial({ color: '#b9b9c0', metalness: 1, roughness: 0.25 });
     const glass = new THREE.MeshPhysicalMaterial({
-      color: '#05070c',
-      metalness: 0.9,
+      color: '#141b26',
+      metalness: 0.85,
       roughness: 0.05,
       clearcoat: 1,
       clearcoatRoughness: 0,
@@ -143,7 +143,7 @@ function Beam({ position }: { position: [number, number, number] }) {
           void main(){
             float along = pow(vY, 2.2);
             float rim = pow(abs(dot(vN, vV)), 1.5);
-            gl_FragColor = vec4(uColor * along * rim * 0.22, 1.0);
+            gl_FragColor = vec4(uColor * along * rim * 0.16, 1.0);
           }`,
       }),
     [],
@@ -151,12 +151,12 @@ function Beam({ position }: { position: [number, number, number] }) {
   // cone: tip at the lamp, opening forward (+Z) and slightly down
   return (
     <mesh position={position} rotation={[-Math.PI / 2 + 0.06, 0, 0]} material={mat}>
-      <coneGeometry args={[2.6, 16, 24, 1, true]} />
+      <coneGeometry args={[1.9, 11, 24, 1, true]} />
     </mesh>
   );
 }
 
-export default function Truck({ quality, speed, animate }: Props) {
+export default function Truck({ quality, speed, animate, mirror = false }: Props) {
   const m = useMaterials();
   const wheels = useRef<THREE.Object3D[]>([]);
   const body = useRef<THREE.Group>(null);
@@ -200,15 +200,19 @@ export default function Truck({ quality, speed, animate }: Props) {
   return (
     <group>
       {/* contact shadow */}
+      {!mirror && (
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, (CAB_FRONT + CONT_FRONT - CONT_LEN) / 2]}>
         <planeGeometry args={[3.6, CONT_LEN + 4.5]} />
         <meshBasicMaterial map={tex.shadow} transparent depthWrite={false} opacity={0.95} />
       </mesh>
+      )}
       {/* headlight pool on the road */}
+      {!mirror && (
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, CAB_FRONT + 7]}>
         <planeGeometry args={[7, 14]} />
-        <meshBasicMaterial map={tex.pool} transparent depthWrite={false} blending={THREE.AdditiveBlending} opacity={0.55} />
+        <meshBasicMaterial map={tex.pool} transparent depthWrite={false} blending={THREE.AdditiveBlending} opacity={0.28} />
       </mesh>
+      )}
 
       {/* wheels (outside the suspension group so they stay on the road) */}
       {[-1, 1].map((s) => (
@@ -346,8 +350,8 @@ export default function Truck({ quality, speed, animate }: Props) {
         ))}
         {/* exhaust stacks */}
         {[-1, 1].map((s) => (
-          <mesh key={s} position={[s * 1.12, cabBottom + cabH - 0.1, cabZ - cabD / 2 - 0.14]} material={m.chrome}>
-            <cylinderGeometry args={[0.08, 0.08, 2.4, 16]} />
+          <mesh key={s} position={[s * 1.12, cabBottom + cabH - 0.25, cabZ - cabD / 2 - 0.14]} material={m.chrome}>
+            <cylinderGeometry args={[0.075, 0.075, 1.7, 16]} />
           </mesh>
         ))}
 
@@ -399,11 +403,11 @@ export default function Truck({ quality, speed, animate }: Props) {
       </group>
 
       {/* headlight beams + real lights */}
-      {[-1, 1].map((s) => (
-        <Beam key={s} position={[s * 0.93, cabBottom + 0.38 - 0.4, front + 8]} />
+      {!mirror && [-1, 1].map((s) => (
+        <Beam key={s} position={[s * 0.93, cabBottom + 0.38 - 0.25, front + 5.5]} />
       ))}
       <primitive object={headTarget} />
-      {quality === 'high' &&
+      {!mirror && quality === 'high' &&
         [-1, 1].map((s) => (
           <spotLight
             key={s}
@@ -411,13 +415,13 @@ export default function Truck({ quality, speed, animate }: Props) {
             target={headTarget}
             angle={0.42}
             penumbra={0.7}
-            intensity={160}
+            intensity={70}
             distance={45}
             decay={1.6}
             color="#ffeed8"
           />
         ))}
-      {quality === 'low' && <pointLight position={[0, 1, front + 4]} intensity={30} distance={14} color="#ffeed8" />}
+      {!mirror && quality === 'low' && <pointLight position={[0, 1, front + 4]} intensity={30} distance={14} color="#ffeed8" />}
     </group>
   );
 }

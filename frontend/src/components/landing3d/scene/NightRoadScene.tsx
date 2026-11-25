@@ -58,12 +58,13 @@ function CameraRig({ dir, animate }: { dir: 'ltr' | 'rtl'; animate: boolean }) {
     const py = smooth.current.y;
     const s = scroll.current;
     if (portrait) {
-      camera.position.set(m * (7.6 + drift + px * 0.6), 2.3 - py * 0.3 + s * 1.2, 21.5 + Math.cos(t * 0.13) * 0.3);
-      target.current.set(m * 0.1, 2.5 + s * 0.6, -0.5);
+      camera.position.set(m * (8.6 + drift * 0.5 + px * 0.4), 3.2 - py * 0.2 + s * 1.2, 30 + Math.cos(t * 0.13) * 0.3);
+      // portrait: truck centred in the lower half, headline space above
+      target.current.set(m * 1.2, 4.6 + s * 0.6, -2.5);
     } else {
-      camera.position.set(m * (9.2 + drift + px * 1.1), 2.05 - py * 0.45 + s * 1.5, 15.5 + Math.cos(t * 0.13) * 0.4);
+      camera.position.set(m * (9.4 + drift + px * 1.0), 1.9 - py * 0.4 + s * 1.5, 17.5 + Math.cos(t * 0.13) * 0.4);
       // look to the text side of the truck so the truck sits on the opposite half
-      target.current.set(m * -3.4, 2.3 + s * 0.5, -1.5);
+      target.current.set(m * -4.2, 2.6 + s * 0.5, -1.5);
     }
     camera.lookAt(target.current);
   });
@@ -96,7 +97,7 @@ export default function NightRoadScene({ quality, dir, running, animate, onReady
       frameloop={frameloop}
       dpr={high ? [1, 1.5] : [1, 1]}
       gl={{ antialias: high, powerPreference: 'high-performance', alpha: false, stencil: false }}
-      camera={{ fov: 34, near: 0.5, far: 900, position: [9, 2, 15] }}
+      camera={{ fov: 42, near: 0.5, far: 900, position: [9, 2, 15] }}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.ACESFilmicToneMapping;
         gl.toneMappingExposure = 1.05;
@@ -107,9 +108,11 @@ export default function NightRoadScene({ quality, dir, running, animate, onReady
         });
       }}
     >
-      <fogExp2 attach="fog" args={['#120a0a', high ? 0.011 : 0.013]} />
+      <fogExp2 attach="fog" args={['#0d0809', high ? 0.011 : 0.013]} />
       <Sky />
-      <hemisphereLight args={['#2a2f45', '#1a0d08', 0.35]} />
+      <hemisphereLight args={['#33405e', '#1a0d08', 0.3]} />
+      {/* warm fill on the cab front from the next lamp ahead */}
+      <pointLight position={[-3.5, 4.5, 11]} intensity={22} distance={10} decay={1.2} color="#ffb070" />
       <directionalLight position={[-12, 18, -20]} intensity={0.9} color="#ffb070" />
       <directionalLight position={[14, 8, 22]} intensity={0.35} color="#8fa6d8" />
       <Environment resolution={high ? 256 : 64} frames={1}>
@@ -117,6 +120,8 @@ export default function NightRoadScene({ quality, dir, running, animate, onReady
         <Lightformer form="rect" intensity={2.5} color="#ff8a3a" position={[-12, 5, 0]} scale={[30, 2, 1]} rotation-y={Math.PI / 2} />
         <Lightformer form="rect" intensity={2} color="#ffd9a8" position={[12, 5, 0]} scale={[30, 2, 1]} rotation-y={-Math.PI / 2} />
         <Lightformer form="ring" intensity={1.2} color="#5a6a9a" position={[0, 12, 20]} scale={8} />
+        <Lightformer form="rect" intensity={3} color="#ffc48a" position={[-6, 4, 22]} scale={[14, 3, 1]} />
+        <Lightformer form="rect" intensity={1.5} color="#9fb4e0" position={[10, 7, 18]} scale={[6, 10, 1]} />
         <Lightformer form="rect" intensity={0.6} color="#2a1810" position={[0, -2, 0]} scale={[40, 40, 1]} rotation-x={-Math.PI / 2} />
       </Environment>
 
@@ -125,6 +130,13 @@ export default function NightRoadScene({ quality, dir, running, animate, onReady
       <City quality={quality} />
       <ContainerYard />
       <Truck quality={quality} speed={SPEED} animate={animate} />
+      {high && (
+        // wet-road reflection: the truck and lamps drawn upside-down under the semi-transparent road
+        <group scale={[1, -1, 1]}>
+          <Truck quality={quality} speed={SPEED} animate={animate} mirror />
+          <Lamps quality={quality} speed={SPEED} animate={animate} mirror />
+        </group>
+      )}
       {high && <Rain animate={animate} />}
 
       <CameraRig dir={dir} animate={animate} />

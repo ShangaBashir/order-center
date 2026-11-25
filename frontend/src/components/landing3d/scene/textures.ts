@@ -137,10 +137,36 @@ export function makeBadgeTexture() {
   ctx.fillStyle = '#1a1a1d';
   ctx.fillRect(0, 0, 256, 64);
   ctx.fillStyle = '#d4af37';
-  ctx.font = '900 40px "Inter", Arial, sans-serif';
+  ctx.font = '900 29px "Inter", Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('ORDER CENTER', 128, 34);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Vertical streak used to fake long wet-road reflections of lights. */
+export function makeStreakTexture() {
+  const { c, ctx } = canvas(64, 256);
+  const gx = ctx.createLinearGradient(0, 0, 64, 0);
+  gx.addColorStop(0, 'rgba(0,0,0,0)');
+  gx.addColorStop(0.5, 'rgba(255,255,255,1)');
+  gx.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gx;
+  ctx.fillRect(0, 0, 64, 256);
+  ctx.globalCompositeOperation = 'destination-in';
+  const gy = ctx.createLinearGradient(0, 0, 0, 256);
+  gy.addColorStop(0, 'rgba(0,0,0,0)');
+  gy.addColorStop(0.35, 'rgba(0,0,0,0.9)');
+  gy.addColorStop(0.6, 'rgba(0,0,0,0.5)');
+  gy.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gy;
+  ctx.fillRect(0, 0, 64, 256);
+  // tint warm
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = '#ff9a40';
+  ctx.fillRect(0, 0, 64, 256);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
