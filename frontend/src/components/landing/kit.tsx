@@ -287,7 +287,8 @@ export function Object3D({
   if (!Comp || failed) return null;
   const shimmer = <div className="ln-shimmer absolute inset-0" />;
   return (
-    <div ref={box} className={`relative ${className}`} aria-hidden>
+    // "relative absolute" would let Tailwind's order pick relative and collapse the box to 0 px high
+    <div ref={box} className={`${/\b(absolute|fixed)\b/.test(className) ? '' : 'relative '}${className}`} aria-hidden>
       {near ? (
         <Boundary
           onFail={() => {

@@ -94,12 +94,13 @@ export default function DeliveryTruck3D(props: ObjectProps) {
       <directionalLight position={[4, 7, 6]} intensity={2.2} color="#fff1dc" />
       <directionalLight position={[-6, 3, -4]} intensity={1.4} color="#5b7bd6" />
       <pointLight position={[0, 1.5, 5]} intensity={8} distance={14} color={BRAND.gold} />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.2, 0]}>
-        <circleGeometry args={[6.5, 64]} />
-        <meshStandardMaterial color="#0b0f1c" roughness={0.35} metalness={0.4} />
-      </mesh>
       <FitGroup baseAspect={1.5} strength={0.55}>
         <group position={[0, -1.2, 0]}>
+          {/* small soft stage under the truck, inside the frame */}
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>
+            <circleGeometry args={[4.4, 64]} />
+            <meshBasicMaterial color="#1a2238" transparent opacity={0.55} />
+          </mesh>
           <Suspense fallback={null}>
             <Truck low={low} />
           </Suspense>
