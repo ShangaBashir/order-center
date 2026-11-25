@@ -338,6 +338,9 @@ class MemoryStore {
   }
 
   public saveCustomersToFile(): void {
+    // With MongoDB connected (production) the database is the only store: never write this
+    // data (including password hashes) to a JSON file inside the container.
+    if (mongoose.connection.readyState === 1) return;
     try {
       const dir = path.dirname(this.customersFilePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -364,6 +367,9 @@ class MemoryStore {
   }
 
   public saveUsersToFile(): void {
+    // With MongoDB connected (production) the database is the only store: never write this
+    // data (including password hashes) to a JSON file inside the container.
+    if (mongoose.connection.readyState === 1) return;
     try {
       const dir = path.dirname(this.usersFilePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
