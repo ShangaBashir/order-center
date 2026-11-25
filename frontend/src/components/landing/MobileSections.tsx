@@ -26,8 +26,8 @@ export function usePhoneDesign(): boolean {
 
 // ── Sticky bottom action bar ──────────────────────────────────────────────────────────
 /** "Start an order" (WhatsApp) + "Track package", fixed at the bottom on phones. Shown once the
- *  hero has scrolled away, hidden again over the final CTA and the footer (they have the same
- *  buttons) and while a menu or popup locks the page. */
+ *  hero has scrolled away, hidden again over the explorable world, the final CTA and the footer
+ *  (they have the same buttons) and while a menu or popup locks the page. */
 export function MobileActionBar({ whatsappHref }: { whatsappHref: string }) {
   const { t } = useLanguage();
   const compact = useCompact();
@@ -46,7 +46,11 @@ export function MobileActionBar({ whatsappHref }: { whatsappHref: string }) {
       const heroEnd = hero ? hero.offsetTop + hero.offsetHeight - vh * 0.6 : vh;
       const end = document.querySelector<HTMLElement>('.ln-cta') || document.querySelector<HTMLElement>('footer');
       const endTop = end ? end.getBoundingClientRect().top : Infinity;
-      setPast(window.scrollY > heroEnd && endTop > vh * 0.85);
+      // the explorable world has its own zone bar and "Start an order" at the bottom of the screen
+      const world = document.getElementById('network');
+      const wr = world ? world.getBoundingClientRect() : null;
+      const overWorld = !!wr && wr.top < vh * 0.9 && wr.bottom > vh * 0.1;
+      setPast(window.scrollY > heroEnd && endTop > vh * 0.85 && !overWorld);
     };
     const onScroll = () => {
       if (!raf) raf = requestAnimationFrame(check);
@@ -87,9 +91,9 @@ export function MobileActionBar({ whatsappHref }: { whatsappHref: string }) {
         <MessageCircle className="h-5 w-5 shrink-0" aria-hidden />
         <span className="truncate">{t('landing.hero.cta1')}</span>
       </a>
-      <button type="button" onClick={openTrackingPopup} className="ln-action-track" data-testid="mobile-bar-track">
+      <button type="button" onClick={openTrackingPopup} className="ln-action-track" data-testid="mobile-bar-track" aria-label={t('landing.trackPackage')}>
         <Radar className="h-5 w-5 shrink-0" aria-hidden />
-        <span className="truncate">{t('landing.trackPackage')}</span>
+        <span>{t('landing.bar.track')}</span>
       </button>
     </div>
   );
