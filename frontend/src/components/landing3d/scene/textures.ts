@@ -194,3 +194,151 @@ export function makeStreakTexture() {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+/** Tyre tread: dark rubber with grooves; mapped around the tyre (u) and across it (v). */
+export function makeTreadTexture() {
+  const { c, ctx } = canvas(64, 256);
+  ctx.fillStyle = '#1b1b1e';
+  ctx.fillRect(0, 0, 64, 256);
+  // shoulders a bit lighter (worn rubber)
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, '#2a2a2e');
+  g.addColorStop(0.3, '#161618');
+  g.addColorStop(0.7, '#161618');
+  g.addColorStop(1, '#2a2a2e');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 256);
+  ctx.fillStyle = '#070708';
+  // circumferential grooves (along u) and sipes
+  for (const y of [96, 128, 160]) ctx.fillRect(0, y - 3, 64, 6);
+  for (let x = 0; x < 64; x += 16) {
+    ctx.fillRect(x, 70, 5, 120);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(24, 1);
+  t.anisotropy = 4;
+  return t;
+}
+
+/**
+ * Lit office / apartment windows for the city blocks (emissive map). Mostly dark glass,
+ * a share of warm and a few cool windows, some whole floors lit.
+ */
+export function makeWindowsTexture(seed = 7, lit = 0.16) {
+  const W = 256;
+  const H = 512;
+  const { c, ctx } = canvas(W, H);
+  let s = seed;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  const cols = 8;
+  const rows = 16;
+  const cw = W / cols;
+  const rh = H / rows;
+  for (let y = 0; y < rows; y++) {
+    const floorLit = r() < 0.08;
+    for (let x = 0; x < cols; x++) {
+      const on = floorLit ? r() < 0.8 : r() < lit;
+      if (!on) {
+        ctx.fillStyle = 'rgba(40,46,60,0.35)';
+      } else {
+        const k = r();
+        ctx.fillStyle = k < 0.7 ? `rgba(255,${170 + Math.floor(r() * 50)},${80 + Math.floor(r() * 50)},${0.65 + r() * 0.35})` : k < 0.9 ? 'rgba(255,236,200,0.9)' : 'rgba(150,190,255,0.8)';
+      }
+      ctx.fillRect(x * cw + cw * 0.18, y * rh + rh * 0.22, cw * 0.64, rh * 0.5);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Roughness map for the wet road: mostly glossy, matte patches, very glossy puddles (darker = shinier). */
+export function makeWetRoughnessTexture() {
+  const S = 512;
+  const { c, ctx } = canvas(S, S);
+  ctx.fillStyle = 'rgb(110,110,110)';
+  ctx.fillRect(0, 0, S, S);
+  let s = 23;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  // soft matte patches (no fine grit: it aliases into hard steps under the headlights)
+  for (let i = 0; i < 30; i++) {
+    const x = r() * S;
+    const y = r() * S;
+    const rad = 30 + r() * 80;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, 'rgba(190,190,190,0.5)');
+    g.addColorStop(1, 'rgba(190,190,190,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  // puddles (near-mirror)
+  for (let i = 0; i < 14; i++) {
+    const x = r() * S;
+    const y = r() * S;
+    const rad = 20 + r() * 70;
+    const g = ctx.createRadialGradient(x, y, rad * 0.2, x, y, rad);
+    g.addColorStop(0, 'rgba(10,10,10,0.8)');
+    g.addColorStop(0.5, 'rgba(30,30,30,0.45)');
+    g.addColorStop(1, 'rgba(110,110,110,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rad, rad * (0.4 + r() * 0.5), r() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Soft warm puddle glints for the cheap ('low') wet look, drawn additively on the road. */
+export function makePuddleGlintTexture() {
+  const S = 256;
+  const { c, ctx } = canvas(S, S);
+  ctx.clearRect(0, 0, S, S);
+  let s = 41;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 9; i++) {
+    const x = r() * S;
+    const y = r() * S;
+    const rad = 10 + r() * 34;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, 'rgba(255,190,120,0.55)');
+    g.addColorStop(0.5, 'rgba(255,150,80,0.18)');
+    g.addColorStop(1, 'rgba(255,150,80,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rad * 0.5, rad * 1.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Red streak (tail-light reflection on the wet road), bright at the light end (v = 1). */
+export function makeRedStreakTexture() {
+  const { c, ctx } = canvas(32, 256);
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, 'rgba(255,40,20,0.9)');
+  g.addColorStop(0.35, 'rgba(255,30,15,0.35)');
+  g.addColorStop(1, 'rgba(255,20,10,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 32, 256);
+  const h = ctx.createLinearGradient(0, 0, 32, 0);
+  h.addColorStop(0, 'rgba(0,0,0,1)');
+  h.addColorStop(0.5, 'rgba(0,0,0,0)');
+  h.addColorStop(1, 'rgba(0,0,0,1)');
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = h;
+  ctx.fillRect(0, 0, 32, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}

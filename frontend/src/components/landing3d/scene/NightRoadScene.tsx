@@ -6,7 +6,7 @@ import { CONT_CZ, CONT_TOP } from './Truck';
 import TruckModel from './TruckModel';
 import Crane from './Crane';
 import { clamp01, easeInOut, LIFT_END, LIFT_START, liftFor, ORBIT_END, ORBIT_START, seg, smooth, speedFor, story } from './story';
-import { City, ContainerYard, Lamps, Rain, Road, Sky } from './World';
+import { City, ContainerYard, Lamps, Rain, Road, Sky, TrafficTrails } from './World';
 
 /**
  * The heavy part of the hero (three.js + r3f + drei). Loaded with React.lazy from
@@ -95,18 +95,20 @@ function CameraRig({ dir, animate }: { dir: 'ltr' | 'rtl'; animate: boolean }) {
     // --- 1. intro pose (cinematic front three-quarter view) ---
     // orbit centre: middle of the truck
     c.set(0, portrait ? 2.6 : 2.2, -1.5);
+    // the truck is centred by the look target and then moved on screen with a lens shift
+    // (projection offset), so the headline column stays clear: LTR x≈68%, RTL x≈32%;
+    // phones: bottom 40% of the screen.
     let baseX: number, baseY: number, baseZ: number;
     if (portrait) {
-      baseX = 8.6 + drift * 0.5;
-      baseY = 3.2;
-      baseZ = 30 + Math.cos(t * 0.13) * 0.3;
-      t0.set(m * 1.2, 4.6, -2.5);
+      baseX = 13 + drift * 0.5;
+      baseY = 3.4;
+      baseZ = 26 + Math.cos(t * 0.13) * 0.3;
     } else {
-      baseX = 9.4 + drift;
-      baseY = 1.9;
-      baseZ = 17.5 + Math.cos(t * 0.13) * 0.4;
-      t0.set(m * -4.2, 2.6, -1.5);
+      baseX = 8.2 + drift * 0.8;
+      baseY = 2.3;
+      baseZ = 12.5 + Math.cos(t * 0.13) * 0.4;
     }
+    t0.copy(c);
     const dx = baseX;
     const dz = baseZ - c.z;
     const r0 = Math.hypot(dx, dz);
@@ -117,7 +119,7 @@ function CameraRig({ dir, animate }: { dir: 'ltr' | 'rtl'; animate: boolean }) {
     const lift = easeInOut(seg(p, LIFT_START, LIFT_END - 0.04));
     const theta = th0 + o * Math.PI * 2 + lift * 0.35;
     const bump = Math.sin(o * Math.PI);
-    const rOrbit = r0 * (1 + (portrait ? 0.32 : -0.18) * bump);
+    const rOrbit = r0 * (1 + (portrait ? 0.3 : 0.12) * bump);
     // --- 3. crane angle: closer and high above ---
     const r = rOrbit + ((portrait ? 22 : 15) - rOrbit) * lift;
     const y = baseY + bump * 3.2 + Math.sin(o * Math.PI * 2) * 0.8 + lift * ((portrait ? 30 : 22) - baseY);
@@ -151,6 +153,16 @@ function CameraRig({ dir, animate }: { dir: 'ltr' | 'rtl'; animate: boolean }) {
     if (pos.y < 0.6) pos.y = 0.6;
     camera.position.copy(pos);
     camera.lookAt(tgt);
+
+    // lens shift: intro framing beside the headline, easing back to centre for the orbit
+    const shiftK = 1 - w;
+    const sx = (portrait ? m * 0.08 : m * 0.42) * shiftK;
+    const sy = (portrait ? -0.52 : -0.08) * shiftK;
+    const cam = camera as THREE.PerspectiveCamera;
+    cam.updateProjectionMatrix();
+    cam.projectionMatrix.elements[8] = -sx;
+    cam.projectionMatrix.elements[9] = -sy;
+    cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
   });
   return null;
 }
@@ -192,11 +204,12 @@ export default function NightRoadScene({ quality, dir, running, animate, progres
         });
       }}
     >
-      <fogExp2 attach="fog" args={['#0d0809', high ? 0.011 : 0.013]} />
+      {/* depth fog: clear near the truck, the city fades into a warm haze */}
+      <fog attach="fog" args={['#140a0a', 20, high ? 210 : 180]} />
       <Sky />
       <hemisphereLight args={['#4a5c88', '#1a0d08', 0.55]} />
       {/* warm fill on the cab front from the next lamp ahead */}
-      <pointLight position={[-3.5, 4.5, 11]} intensity={22} distance={10} decay={1.2} color="#ffb070" />
+      <pointLight position={[-3.5, 4.5, 11]} intensity={70} distance={0} decay={2} color="#ffb070" />
       {/* key (warm, from the city glow behind), front fill, and a cool blue moonlight rim */}
       <directionalLight position={[-12, 18, -20]} intensity={1.6} color="#ffb070" />
       <directionalLight position={[14, 8, 22]} intensity={0.9} color="#a9bce6" />
@@ -229,6 +242,7 @@ export default function NightRoadScene({ quality, dir, running, animate, progres
           <Lamps quality={quality} speed={SPEED} animate={animate} mirror />
         </group>
       )}
+      <TrafficTrails animate={animate} count={high ? 12 : 6} />
       {high && <Rain animate={animate} />}
 
       <StoryDriver progressRef={progressRef} animate={animate} />

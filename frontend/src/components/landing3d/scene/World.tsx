@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { makeAsphaltTexture, makeGlowTexture, makeStreakTexture } from './textures';
+import { makeAsphaltTexture, makeGlowTexture, makePuddleGlintTexture, makeStreakTexture, makeWetRoughnessTexture, makeWindowsTexture } from './textures';
 import { story } from './story';
 
 /** Road, lane markings, street lamps, skyline bokeh, rain. Everything that scrolls uses modulo offsets. */
@@ -23,6 +23,16 @@ export function Road({ quality, speed, animate }: P) {
     t.repeat.set(4, ROAD_LEN / 4);
     return t;
   }, []);
+  const wet = useMemo(() => {
+    const t = makeWetRoughnessTexture();
+    t.repeat.set(1, ROAD_LEN / 14);
+    return t;
+  }, []);
+  const glints = useMemo(() => {
+    const t = makePuddleGlintTexture();
+    t.repeat.set(1, ROAD_LEN / 18);
+    return t;
+  }, []);
   const dashes = useRef<THREE.Group>(null);
 
   useFrame((_, dt) => {
@@ -33,6 +43,8 @@ export function Road({ quality, speed, animate }: P) {
       if (dashes.current.position.z < -DASH_PERIOD) dashes.current.position.z += DASH_PERIOD;
     }
     asphalt.offset.y -= d / 4;
+    wet.offset.y -= d / 14;
+    glints.offset.y -= d / 18;
   });
 
   const dashZ = useMemo(() => Array.from({ length: Math.ceil(ROAD_LEN / DASH_PERIOD) }, (_, i) => ROAD_START - i * DASH_PERIOD), []);
@@ -43,16 +55,29 @@ export function Road({ quality, speed, animate }: P) {
     <group>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, ROAD_START - ROAD_LEN / 2]}>
         <planeGeometry args={[ROAD_W, ROAD_LEN]} />
-        <meshStandardMaterial
-          map={asphalt}
-          color={quality === 'high' ? '#17181d' : '#25262c'}
-          metalness={0.78}
-          roughness={0.16}
-          envMapIntensity={0.35}
-          transparent={quality === 'high'}
-          opacity={quality === 'high' ? 0.86 : 1}
-          depthWrite
-        />
+        {quality === 'high' ? (
+          // wet asphalt: glossy with a roughness map (mirror-like puddles), semi-transparent so the
+          // mirrored truck and lamps under the road (NightRoadScene) show through as reflections
+          <meshStandardMaterial
+            map={asphalt}
+            roughnessMap={wet}
+            color="#191a20"
+            metalness={0.8}
+            roughness={0.42}
+            envMapIntensity={0.55}
+            transparent
+            opacity={0.8}
+            depthWrite
+          />
+        ) : (
+          // cheap wet sheen: glossy metal look picking up the environment
+          <meshStandardMaterial map={asphalt} roughnessMap={wet} color="#2a2b31" metalness={0.85} roughness={0.3} envMapIntensity={0.9} />
+        )}
+      </mesh>
+      {/* warm puddle glints, scrolling with the road */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.006, ROAD_START - ROAD_LEN / 2]}>
+        <planeGeometry args={[ROAD_W - 1, ROAD_LEN]} />
+        <meshBasicMaterial map={glints} transparent depthWrite={false} blending={THREE.AdditiveBlending} opacity={quality === 'high' ? 0.35 : 0.55} />
       </mesh>
       {/* shoulders / ground */}
       {[-1, 1].map((s) => (
@@ -237,22 +262,105 @@ export function City({ quality }: { quality: 'high' | 'low' }) {
     const out: { x: number; z: number; w: number; h: number; d: number }[] = [];
     let seed = 5;
     const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    for (let i = 0; i < 46; i++) {
+    for (let i = 0; i < 52; i++) {
       const side = i % 2 ? -1 : 1;
-      out.push({ x: side * (26 + r() * 90), z: (i % 4 === 0 ? 1 : -1) * (150 + r() * 160), w: 8 + r() * 18, h: 8 + Math.pow(r(), 1.6) * 34, d: 6 + r() * 10 });
+      out.push({ x: side * (30 + r() * 80), z: (i % 4 === 0 ? 1 : -1) * (95 + r() * 130), w: 8 + r() * 16, h: 10 + Math.pow(r(), 1.5) * 46, d: 8 + r() * 10 });
     }
     return out;
   }, []);
-  const blockMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#07070a', roughness: 1 }), []);
+  // lit window grids: a few atlas variants, each block gets its own repeat so windows keep their size
+  const windowSets = useMemo(() => [makeWindowsTexture(7, 0.07), makeWindowsTexture(19, 0.11), makeWindowsTexture(31, 0.05)], []);
+  const blockMats = useMemo(
+    () =>
+      blocks.map((b, i) => {
+        const t = windowSets[i % windowSets.length].clone();
+        t.needsUpdate = true;
+        t.repeat.set(Math.max(1, Math.round(b.w / 7)), Math.max(1, Math.round(b.h / 11)));
+        t.offset.set((i * 0.37) % 1, (i * 0.61) % 1);
+        return new THREE.MeshStandardMaterial({ color: '#0b0c10', roughness: 0.6, metalness: 0.3, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: quality === 'high' ? 1.25 : 1.5 });
+      }),
+    [blocks, windowSets, quality],
+  );
+  const roofMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#07070a', roughness: 1 }), []);
+  const red = useMemo(() => new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff3020').multiplyScalar(3), toneMapped: false }), []);
 
   return (
     <group>
       {blocks.map((b, i) => (
-        <mesh key={i} position={[b.x, b.h / 2, b.z]} material={blockMat}>
-          <boxGeometry args={[b.w, b.h, b.d]} />
-        </mesh>
+        <group key={i} position={[b.x, b.h / 2, b.z]}>
+          <mesh material={[blockMats[i], blockMats[i], roofMat, roofMat, blockMats[i], blockMats[i]]}>
+            <boxGeometry args={[b.w, b.h, b.d]} />
+          </mesh>
+          {/* aircraft warning light on the tall ones */}
+          {b.h > 34 && (
+            <mesh position={[0, b.h / 2 + 0.4, 0]} material={red}>
+              <sphereGeometry args={[0.35, 8, 6]} />
+            </mesh>
+          )}
+        </group>
       ))}
       <points geometry={geo} material={mat} />
+    </group>
+  );
+}
+
+/** Long-exposure light trails of other traffic: red tail lights going away, white heads coming. */
+export function TrafficTrails({ animate, count = 10 }: { animate: boolean; count?: number }) {
+  const ref = useRef<THREE.Group>(null);
+  const tex = useMemo(() => {
+    const c = document.createElement('canvas');
+    c.width = 16;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.5, 'rgba(255,255,255,0.9)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 16, 256);
+    const t = new THREE.CanvasTexture(c);
+    return t;
+  }, []);
+  const items = useMemo(() => {
+    let seed = 99;
+    const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    return Array.from({ length: count }, (_, i) => {
+      const oncoming = i % 2 === 0;
+      return {
+        x: oncoming ? -(2.7 + r() * 2.6) : 2.7 + r() * 2.8,
+        z: (r() - 0.5) * 300,
+        y: oncoming ? 0.75 : 0.95,
+        len: 10 + r() * 16,
+        v: oncoming ? -(38 + r() * 20) : 8 + r() * 10, // relative to the truck
+        color: oncoming ? '#fff1dc' : '#ff2a18',
+      };
+    });
+  }, [count]);
+  useFrame((_, dt) => {
+    if (!animate || !ref.current) return;
+    const d = Math.min(dt, 0.05);
+    ref.current.children.forEach((o, i) => {
+      const it = items[i];
+      o.position.z += it.v * d * (0.35 + 0.65 * story.speedK);
+      if (o.position.z > 160) o.position.z -= 320;
+      if (o.position.z < -160) o.position.z += 320;
+    });
+  });
+  return (
+    <group ref={ref}>
+      {items.map((it, i) => (
+        <group key={i} position={[it.x, it.y, it.z]}>
+          {[-0.75, 0.75].map((dx) =>
+            [0, 1].map((k) => (
+              // two crossed ribbons so the streak reads from the side and from above
+              <mesh key={`${dx}${k}`} position={[dx, 0, 0]} rotation={k ? [-Math.PI / 2, 0, 0] : [0, Math.PI / 2, Math.PI / 2]}>
+                <planeGeometry args={[0.14, it.len]} />
+                <meshBasicMaterial map={tex} color={it.color} transparent depthWrite={false} blending={THREE.AdditiveBlending} opacity={0.85} side={THREE.DoubleSide} toneMapped={false} />
+              </mesh>
+            )),
+          )}
+        </group>
+      ))}
     </group>
   );
 }
