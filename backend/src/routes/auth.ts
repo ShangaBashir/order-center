@@ -2,8 +2,10 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User';
+import MemberAccount from '../models/MemberAccount';
 import Customer from '../models/Customer';
 import { memoryStore } from '../memoryStore';
+import { memberStore } from '../memberStore';
 import { sendPasswordResetEmail } from '../utils/mailer';
 import { RateLimiter, getClientIp, sendTooManyRequests } from '../middleware/rateLimit';
 import crypto from 'crypto';
@@ -51,10 +53,10 @@ const recordLoginFailure = (ip: string, email: string) => {
   loginFailuresByEmail.hit(email, ip);
 };
 
-// 1. POST /api/auth/login - User & Admin Login
+// 1. POST /api/auth/login - User, Member, Staff & Admin Login
 router.post('/login', async (req: Request, res: Response) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, portal } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({ message: 'Please enter email and password' });
@@ -74,7 +76,7 @@ router.post('/login', async (req: Request, res: Response) => {
       loginFailuresByIp.clear(ip, cleanEmail);
       loginFailuresByEmail.clear(cleanEmail, ip);
       const token = jwt.sign(
-        { id: 'admin_1', role: 'admin', email: ADMIN_EMAIL, name: 'OrderCenter Admin' },
+        { id: 'admin_1', role: 'admin', email: ADMIN_EMAIL, name: 'OrderCenter Admin', portal: 'dashboard' },
         JWT_SECRET,
         { expiresIn: '7d' }
       );
@@ -84,7 +86,58 @@ router.post('/login', async (req: Request, res: Response) => {
       });
     }
 
-    // Try finding in Mongo DB
+    // Dashboard login: check dedicated MemberAccount store first (completely separate from website customers)
+    if (portal === 'dashboard') {
+      let memberAcc: any = null;
+      try {
+        if (mongoose.connection.readyState === 1) {
+          memberAcc = await MemberAccount.findOne({ email: cleanEmail });
+        }
+      } catch (e) {}
+      if (!memberAcc) {
+        memberAcc = memberStore.findAccountByEmail(cleanEmail);
+      }
+
+      if (memberAcc) {
+        if (memberAcc.isActive === false) {
+          return res.status(403).json({ message: 'Your account has been deactivated. Please contact an administrator.' });
+        }
+        const isMatch = await bcrypt.compare(password, memberAcc.password);
+        if (!isMatch) {
+          recordLoginFailure(ip, cleanEmail);
+          return res.status(400).json({ message: 'Invalid email or password.' });
+        }
+
+        loginFailuresByIp.clear(ip, cleanEmail);
+        loginFailuresByEmail.clear(cleanEmail, ip);
+
+        const accId = String(memberAcc._id || memberAcc.id);
+        const token = jwt.sign(
+          {
+            id: accId,
+            role: memberAcc.role,
+            email: memberAcc.email,
+            name: memberAcc.name,
+            portal: 'dashboard'
+          },
+          JWT_SECRET,
+          { expiresIn: '7d' }
+        );
+
+        return res.json({
+          token,
+          user: {
+            id: accId,
+            name: memberAcc.name,
+            email: memberAcc.email,
+            phone: memberAcc.phone || '',
+            role: memberAcc.role
+          }
+        });
+      }
+    }
+
+    // Try finding in Mongo DB (website customers / legacy users)
     let user: any = null;
     try {
       user = await User.findOne({ email: cleanEmail });
@@ -98,6 +151,10 @@ router.post('/login', async (req: Request, res: Response) => {
     if (!user) {
       recordLoginFailure(ip, cleanEmail);
       return res.status(400).json({ message: 'Invalid credentials. User not found.' });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).json({ message: 'Your account has been deactivated. Please contact an administrator.' });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
@@ -276,6 +333,29 @@ router.get('/me', async (req: Request, res: Response) => {
 
     const token = authHeader.split(' ')[1];
     const decoded: any = jwt.verify(token, JWT_SECRET);
+
+    if (decoded.portal === 'dashboard' || String(decoded.id || '').startsWith('macc_')) {
+      let memberAcc: any = null;
+      try {
+        if (mongoose.connection.readyState === 1 && mongoose.Types.ObjectId.isValid(decoded.id)) {
+          memberAcc = await MemberAccount.findById(decoded.id).select('-password');
+        }
+      } catch (e) {}
+      if (!memberAcc) {
+        memberAcc = memberStore.findAccountById(String(decoded.id || '')) || memberStore.findAccountByEmail(String(decoded.email || ''));
+      }
+      if (memberAcc) {
+        return res.json({
+          user: {
+            id: String(memberAcc._id || memberAcc.id),
+            name: memberAcc.name,
+            email: memberAcc.email,
+            phone: memberAcc.phone || '',
+            role: memberAcc.role
+          }
+        });
+      }
+    }
 
     let user: any = null;
     try {

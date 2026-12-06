@@ -1,4 +1,4 @@
-﻿import express from 'express';
+import express from 'express';
 import mongoose from 'mongoose';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -7,6 +7,9 @@ import orderRoutes from './routes/orders';
 import trackingRoutes from './routes/tracking';
 import customerRoutes from './routes/customers';
 import websiteContentRoutes from './routes/websiteContent';
+import membersRoutes from './routes/members';
+import memberOrdersRoutes from './routes/memberOrders';
+import memberChatRoutes from './routes/memberChat';
 import { adminOnly } from './middleware/auth';
 
 dotenv.config();
@@ -33,6 +36,9 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/tracking', trackingRoutes);
 app.use('/api/customers', customerRoutes);
 app.use('/api/website-content', websiteContentRoutes);
+app.use('/api/members', membersRoutes);
+app.use('/api/member-orders', memberOrdersRoutes);
+app.use('/api/member-chat', memberChatRoutes);
 
 // Root health check
 app.get('/api/health', (req, res) => {
@@ -111,7 +117,7 @@ const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27017/global-ord
 import { migrateAllOrderStatuses } from './migrateStatuses';
 
 const startServer = () => {
-  app.listen(PORT, () => {
+  app.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`Order Center Backend API running on http://localhost:${PORT}`);
   });
 };

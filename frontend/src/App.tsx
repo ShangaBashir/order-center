@@ -23,6 +23,7 @@ import { AdminCustomers } from './pages/AdminCustomers';
 import { AddCustomerPage } from './pages/AddCustomerPage';
 import { AdminSettings } from './pages/AdminSettings';
 import { AdminWebsiteContent } from './pages/AdminWebsiteContent';
+import { MembersPage } from './pages/MembersPage';
 import { PublicTrackingPage } from './pages/PublicTrackingPage';
 
 import { CustomerAuthPage } from './pages/CustomerAuthPage';
@@ -59,6 +60,13 @@ function MainLayout() {
           <Route path="/admin/website" element={<AdminWebsiteContent />} />
           <Route path="/admin/website-content" element={<AdminWebsiteContent />} />
           <Route path="/admin/settings" element={<AdminSettings />} />
+
+          {/* Members Management System Routes */}
+          <Route path="/admin/members" element={<MembersPage />} />
+          <Route path="/admin/members/dashboard" element={<MembersPage />} />
+          <Route path="/admin/members/orders" element={<MembersPage />} />
+          <Route path="/admin/members/chat" element={<MembersPage />} />
+          <Route path="/admin/members/settings" element={<MembersPage />} />
 
           {/* Public Customer Tracking Route */}
           <Route path="/track" element={<PublicTrackingPage />} />

@@ -2,7 +2,7 @@ import { WebsiteContent } from '../types';
 import axios from 'axios';
 import { AdminOrder, PublicTrackingData, AdminUser, OrderStatus, Customer } from '../types';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -201,9 +201,9 @@ let localOrdersStore: AdminOrder[] = [...DEMO_ORDERS];
 
 export const orderApi = {
   // Login
-  async login(email: string, password: string): Promise<{ token: string; user: AdminUser }> {
+  async login(email: string, password: string, portal?: 'dashboard' | 'customer'): Promise<{ token: string; user: AdminUser }> {
     try {
-      const res = await api.post('/auth/login', { email, password });
+      const res = await api.post('/auth/login', { email, password, ...(portal ? { portal } : {}) });
       return res.data;
     } catch (err: any) {
       // Local development only: allow the demo admin while the API is not running

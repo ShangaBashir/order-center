@@ -6,7 +6,7 @@ interface AuthContextType {
   user: AdminUser | null;
   token: string | null;
   isAuthenticated: boolean;
-  login: (email: string, pass: string) => Promise<AdminUser>;
+  login: (email: string, pass: string, portal?: 'dashboard' | 'customer') => Promise<AdminUser>;
   register: (data: {
     name: string;
     email: string;
@@ -57,11 +57,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setLoading(false);
   }, []);
 
-  const login = async (email: string, pass: string) => {
-    const data = await orderApi.login(email, pass);
+  const isDashboardRole = (role?: string) => {
+    const r = (role || '').toLowerCase();
+    return r === 'admin' || r === 'staff' || r === 'member';
+  };
+
+  const login = async (email: string, pass: string, portal?: 'dashboard' | 'customer') => {
+    const data = await orderApi.login(email, pass, portal);
     setToken(data.token);
     setUser(data.user);
-    if (data.user.role === 'admin') {
+    if (isDashboardRole(data.user.role)) {
       localStorage.setItem('ordercenter_admin_token', data.token);
       localStorage.setItem('ordercenter_admin_user', JSON.stringify(data.user));
     } else {
@@ -89,7 +94,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateCurrentUser = (newUser: AdminUser, newToken?: string) => {
     setUser(newUser);
-    if (newUser.role === 'admin') {
+    if (isDashboardRole(newUser.role)) {
       localStorage.setItem('ordercenter_admin_user', JSON.stringify(newUser));
       if (newToken) {
         setToken(newToken);
@@ -108,7 +113,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = await orderApi.linkCustomerId(custId);
     setToken(res.token);
     setUser(res.user);
-    if (res.user.role === 'admin') {
+    if (isDashboardRole(res.user.role)) {
       localStorage.setItem('ordercenter_admin_token', res.token);
       localStorage.setItem('ordercenter_admin_user', JSON.stringify(res.user));
     } else {
@@ -122,7 +127,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = await orderApi.unlinkCustomerId();
     setToken(res.token);
     setUser(res.user);
-    if (res.user.role === 'admin') {
+    if (isDashboardRole(res.user.role)) {
       localStorage.setItem('ordercenter_admin_token', res.token);
       localStorage.setItem('ordercenter_admin_user', JSON.stringify(res.user));
     } else {

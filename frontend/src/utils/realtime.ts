@@ -9,7 +9,7 @@ export interface RealtimeOrderEvent {
   timestamp?: number;
 }
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const SSE_URL = `${API_BASE}/tracking/events`;
 const BROADCAST_CHANNEL_NAME = 'order_center_realtime_channel';
 

@@ -1,0 +1,133 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { BarChart3, ClipboardList, MessageSquare, Settings } from 'lucide-react';
+import { AdminLayout } from '../components/AdminLayout';
+import { MembersDashboardView } from './MembersDashboardPage';
+import { MembersOrdersView } from './MembersOrdersPage';
+import { MembersChatView } from './MembersChatPage';
+import { MembersSettingsView } from './MembersSettingsPage';
+import { useAuth } from '../context/AuthContext';
+import { membersApi } from '../api/membersApi';
+import { useMemberRealtime } from '../utils/memberRealtime';
+
+type MembersTab = 'dashboard' | 'orders' | 'chat' | 'settings';
+
+const resolveTabFromPath = (pathname: string): MembersTab => {
+  if (pathname.endsWith('/orders')) return 'orders';
+  if (pathname.endsWith('/chat')) return 'chat';
+  if (pathname.endsWith('/settings')) return 'settings';
+  return 'dashboard';
+};
+
+export const MembersPage: React.FC = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const role = (user?.role || '').toLowerCase();
+  const isAdminOrStaff = role === 'admin' || role === 'staff';
+  const [activeTab, setActiveTab] = useState<MembersTab>(() => resolveTabFromPath(location.pathname));
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+
+  useEffect(() => {
+    const resolved = resolveTabFromPath(location.pathname);
+    if (resolved === 'settings' && !isAdminOrStaff) {
+      setActiveTab('dashboard');
+      navigate('/admin/members/dashboard', { replace: true });
+      return;
+    }
+    setActiveTab(resolved);
+  }, [location.pathname, isAdminOrStaff, navigate]);
+
+  const refreshUnread = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const convs = await membersApi.listConversations('mine');
+      const total = convs.reduce((sum, c) => sum + Number(c.unreadCounts?.[user.id] || 0), 0);
+      setUnreadChatCount(total);
+    } catch {
+      // Ignore silent badge refresh
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    refreshUnread();
+  }, [refreshUnread]);
+
+  useMemberRealtime((ev) => {
+    if (ev.type === 'CHAT_MESSAGE' || ev.type === 'CHAT_READ') {
+      refreshUnread();
+    }
+  });
+
+  const handleTabChange = (tab: MembersTab) => {
+    if (tab === 'settings' && !isAdminOrStaff) return;
+    setActiveTab(tab);
+    navigate(`/admin/members/${tab}`);
+  };
+
+  const TABS = [
+    { id: 'dashboard' as const, label: 'Dashboard', icon: BarChart3 },
+    { id: 'orders' as const, label: 'Orders', icon: ClipboardList },
+    { id: 'chat' as const, label: 'Chat', icon: MessageSquare, badge: unreadChatCount },
+  ];
+
+  return (
+    <AdminLayout title="Members" allowedRoles={['admin', 'staff', 'member']}>
+      <div className="w-full space-y-4 sm:space-y-6">
+        {/* Horizontal Navigation Tabs Bar (Full Width, matching Website CMS style) */}
+        <div className="w-full flex items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-2.5 sm:px-4 pt-2 sm:pt-2.5 pb-1.5 sm:pb-2 rounded-2xl border shadow-xs">
+          <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto">
+            {TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleTabChange(tab.id)}
+                  className={`pb-2 sm:pb-2.5 px-3 sm:px-4 text-xs sm:text-sm font-bold flex items-center gap-1.5 sm:gap-2 border-b-2 transition-all whitespace-nowrap ${
+                    isActive
+                      ? 'border-[#711612] text-[#711612]'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                  {typeof tab.badge === 'number' && tab.badge > 0 && (
+                    <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#711612] text-white">
+                      {tab.badge > 99 ? '99+' : tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {isAdminOrStaff && (
+            <button
+              type="button"
+              onClick={() => handleTabChange('settings')}
+              title="Members Settings"
+              aria-label="Members Settings"
+              className={`p-2 sm:p-2.5 rounded-xl border-b-2 transition-all flex-shrink-0 ${
+                activeTab === 'settings'
+                  ? 'border-[#711612] text-[#711612] bg-[#711612]/5'
+                  : 'border-transparent text-slate-500 hover:text-[#711612] hover:bg-slate-100'
+              }`}
+            >
+              <Settings className="w-4 h-4 sm:w-5 sm:h-5" />
+            </button>
+          )}
+        </div>
+
+        {/* Full-Width Subpage View */}
+        <div className="w-full">
+          {activeTab === 'dashboard' && <MembersDashboardView />}
+          {activeTab === 'orders' && <MembersOrdersView />}
+          {activeTab === 'chat' && <MembersChatView />}
+          {activeTab === 'settings' && isAdminOrStaff && <MembersSettingsView />}
+        </div>
+      </div>
+    </AdminLayout>
+  );
+};

@@ -13,7 +13,7 @@ import { useSettings } from '../context/SettingsContext';
 import { useRealtimeOrders, broadcastLocalOrderEvent } from '../utils/realtime';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
 
-const ITEMS_PER_PAGE = 10;
+const ITEMS_PER_PAGE = 9;
 
 export const AdminOrders: React.FC = () => {
   const { formatPriceWithIqd } = useSettings();

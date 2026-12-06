@@ -30,7 +30,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   const defaultTitle = isDanger ? 'Delete Confirmation' : 'Confirmation';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
       <div 
         className="bg-[#1C1C1F] border border-white/10 rounded-2xl max-w-md w-full p-6 shadow-2xl relative overflow-hidden transform transition-all text-white"
         onClick={(e) => e.stopPropagation()}

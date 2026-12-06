@@ -7,9 +7,14 @@ import { Sidebar } from './Sidebar';
 interface AdminLayoutProps {
   children: React.ReactNode;
   title?: string;
+  allowedRoles?: Array<'admin' | 'staff' | 'member'>;
 }
 
-export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Dashboard' }) => {
+export const AdminLayout: React.FC<AdminLayoutProps> = ({
+  children,
+  title = 'Dashboard',
+  allowedRoles = ['admin'],
+}) => {
   const { isAuthenticated, user, loading } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -18,15 +23,22 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Das
       <div className="min-h-screen bg-[#EBEAE8] flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 border-4 border-[#711612] border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-semibold text-[#2C2C2C]">Loading Admin Dashboard...</p>
+          <p className="text-sm font-semibold text-[#2C2C2C]">Loading Dashboard...</p>
         </div>
       </div>
     );
   }
 
-  // Customer accounts can't open the admin dashboard
-  if (!isAuthenticated || user?.role !== 'admin') {
+  const role = (user?.role || '').toLowerCase() as 'admin' | 'staff' | 'member' | string;
+  const isDashboardUser = role === 'admin' || role === 'staff' || role === 'member';
+
+  if (!isAuthenticated || !isDashboardUser) {
     return <Navigate to="/admin/login" replace />;
+  }
+
+  // Prevent Members and Staff from accessing unauthorized routes via direct URL
+  if (!allowedRoles.includes(role as any)) {
+    return <Navigate to="/admin/members/dashboard" replace />;
   }
 
   return (
@@ -59,7 +71,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Das
         </header>
 
         {/* Content Body - Full Width Edge-to-Edge */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 w-full">
+        <main className="flex-1 p-3 sm:p-6 lg:p-8 w-full">
           {children}
         </main>
       </div>

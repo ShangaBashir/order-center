@@ -37,3 +37,12 @@ build/
 
 # Logs
 *.log
+
+# Runtime member/chat JSON data & backend build
+backend/dist/
+backend/data/memberAccounts.json
+backend/data/memberOrders.json
+backend/data/memberRewards.json
+backend/data/memberSettings.json
+backend/data/chatConversations.json
+backend/data/chatMessages.json
