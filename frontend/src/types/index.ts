@@ -92,12 +92,225 @@ export interface AppUser {
   name: string;
   email: string;
   phone?: string;
-  role: 'admin' | 'user' | 'customer' | string;
+  role: 'admin' | 'staff' | 'member' | 'user' | 'customer' | string;
+  isActive?: boolean;
   isCustomer?: boolean;
   customerId?: string;
 }
 
 export type AdminUser = AppUser;
+
+// ─── Members Management, Orders, Chat & Rewards System ──────────────
+export type DashboardRole = 'admin' | 'staff' | 'member';
+export type MemberOrderStatus = 'Pending' | 'Accepted' | 'Submitted' | 'Completed' | 'Cancelled';
+
+export interface DashboardAccount {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: DashboardRole;
+  isActive: boolean;
+  createdAt?: string;
+}
+
+export interface MemberOrderSubmittedForm {
+  price: number | string;
+  weight: number | string;
+  cbm: number | string;
+  note?: string;
+  customerName?: string;
+  customerPhone?: string;
+  productTitle?: string;
+  quantity?: number;
+  trackingCode?: string;
+  amount?: number;
+  currency?: string;
+  deliveryAddress?: string;
+  completionNotes?: string;
+  proofImage?: string;
+}
+
+export interface MemberOrderActivity {
+  action: string;
+  status: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  note?: string;
+  timestamp: string;
+}
+
+export interface MemberOrderEmailNotification {
+  mode: 'smtp' | 'unconfigured' | 'failed' | 'no_recipients';
+  senderEmail: string;
+  sentCount: number;
+  failedCount: number;
+  recipients: string[];
+  failedRecipients: Array<{ email: string; error: string }>;
+  error?: string;
+}
+
+export interface MemberSettingsResponse {
+  senderEmail: string;
+  senderEmailVerified: boolean;
+  rewardPerOrder: number;
+  pendingVerificationEmail: string;
+  smtpConfigured: boolean;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface MemberOrder {
+  _id: string;
+  orderCode: string;
+  photo: string;
+  link: string;
+  note: string;
+  contactName?: string;
+  contactPhone?: string;
+  socialMediaLink?: string;
+  assignedMemberId: string;
+  assignedMemberName: string;
+  assignedMemberEmail: string;
+  createdById?: string;
+  createdByName?: string;
+  createdByRole?: string;
+  status: MemberOrderStatus;
+  acceptedById: string;
+  acceptedByName: string;
+  acceptedByEmail: string;
+  acceptedAt?: string;
+  submittedForm?: MemberOrderSubmittedForm;
+  submittedAt?: string;
+  allowResubmit: boolean;
+  reviewedById?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  completedAt?: string;
+  cancelledAt?: string;
+  cancellationReason: string;
+  rewardAmount: number;
+  rewardGranted: boolean;
+  rewardMonth: string;
+  activityLog?: MemberOrderActivity[];
+  emailNotification?: MemberOrderEmailNotification;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MonthlyEarningsEntry {
+  month: string;
+  completedOrders: number;
+  earnings: number;
+}
+
+export interface MemberDashboardResponse {
+  role: 'member';
+  currentMonth: string;
+  selectedMonth: string;
+  rewardPerOrder: number;
+  stats: {
+    totalAssigned: number;
+    pending: number;
+    accepted: number;
+    submitted: number;
+    completed: number;
+    cancelled: number;
+  };
+  monthlyEarnings: MonthlyEarningsEntry;
+  selectedMonthEarnings: MonthlyEarningsEntry;
+  totalLifetimeEarnings: number;
+  earningsHistory: MonthlyEarningsEntry[];
+  orders: MemberOrder[];
+}
+
+export interface MemberOverviewRow {
+  memberId: string;
+  name: string;
+  email: string;
+  phone: string;
+  role?: 'member' | 'staff' | 'admin';
+  isActive: boolean;
+  totalOrders: number;
+  pendingOrders: number;
+  acceptedOrders: number;
+  submittedOrders: number;
+  completedOrders: number;
+  cancelledOrders: number;
+  monthlyCompletedOrders: number;
+  monthlyEarnings: number;
+  totalEarnings: number;
+  earningsHistory: MonthlyEarningsEntry[];
+}
+
+export interface AdminMembersDashboardResponse {
+  role: 'admin' | 'staff';
+  currentMonth: string;
+  selectedMonth: string;
+  availableMonths: string[];
+  rewardPerOrder: number;
+  overallStats: {
+    totalMembers: number;
+    totalOrders: number;
+    pendingOrders: number;
+    acceptedOrders: number;
+    submittedOrders: number;
+    completedOrders: number;
+    cancelledOrders: number;
+    totalRewardsPaid: number;
+  };
+  membersOverview: MemberOverviewRow[];
+}
+
+export interface MemberDetailResponse {
+  member: DashboardAccount;
+  currentMonth: string;
+  selectedMonth: string;
+  monthlyEarnings: MonthlyEarningsEntry;
+  totalEarnings: number;
+  earningsHistory: MonthlyEarningsEntry[];
+  orders: MemberOrder[];
+  allOrdersCount: number;
+}
+
+export interface ChatParticipant {
+  userId: string;
+  name: string;
+  email: string;
+  role: string;
+}
+
+export interface ChatConversation {
+  _id: string;
+  conversationKey: string;
+  roomType?: 'general' | 'private_member' | 'direct';
+  ownerMemberId?: string;
+  participants: ChatParticipant[];
+  participantIds: string[];
+  lastMessageText: string;
+  lastMessageAt: string;
+  lastSenderId: string;
+  unreadCounts: Record<string, number>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  _id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  senderEmail: string;
+  senderRole: string;
+  recipientId: string;
+  messageType?: 'text' | 'audio';
+  text: string;
+  audioData?: string;
+  audioDuration?: number;
+  readBy: string[];
+  createdAt: string;
+}
 
 export interface Customer {
   _id?: string;

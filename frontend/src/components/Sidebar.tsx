@@ -1,11 +1,14 @@
-import React, { useState, useEffect } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, Settings, LogOut, ShieldCheck, X, Globe, Link2
 } from 'lucide-react';
 import { linkRequestApi } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useNavigationGuard } from '../context/NavigationGuardContext';
+import { membersApi } from '../api/membersApi';
+import { useMemberRealtime } from '../utils/memberRealtime';
+import { useFeature } from '../context/FeatureFlagsContext';
 
 interface SidebarProps {
   mobileOpen?: boolean;
@@ -13,14 +16,48 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) => {
-  const { logout } = useAuth();
+  const { logout, user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const { canNavigate } = useNavigationGuard();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+
+  const role = (user?.role || '').toLowerCase();
+  const isAdmin = role === 'admin';
+  const isStaff = role === 'staff';
+  const isMember = role === 'member';
+  const isMembersActive = location.pathname.startsWith('/admin/members');
+  // Owner switches (Admin -> Settings -> Website sections): Members portal / Members chat
+  const membersOn = useFeature('membersPortal');
+  const chatOn = useFeature('membersChat') && membersOn;
+
+  const refreshUnread = useCallback(async () => {
+    if (!chatOn || !user?.id || (!isAdmin && !isStaff && !isMember)) return;
+    try {
+      const convs = await membersApi.listConversations('mine');
+      const totalUnread = convs.reduce((sum, c) => sum + Number(c.unreadCounts?.[user.id] || 0), 0);
+      setUnreadChatCount(totalUnread);
+    } catch {
+      // Ignore silent badge refresh failure
+    }
+  }, [chatOn, user?.id, isAdmin, isStaff, isMember]);
+
+  useEffect(() => {
+    refreshUnread();
+  }, [refreshUnread]);
+
+  useMemberRealtime((ev) => {
+    if (ev.type === 'CHAT_MESSAGE' || ev.type === 'CHAT_READ') {
+      refreshUnread();
+    }
+  }, chatOn && (isAdmin || isStaff || isMember));
+
   // Link requests (switch customerLinkApproval): menu entry and badge with the pending count.
   // The entry is hidden while the switch is OFF and nothing is waiting.
   const [linkReq, setLinkReq] = useState<{ enabled: boolean; pending: number }>({ enabled: false, pending: 0 });
   useEffect(() => {
+    if ((user?.role || '').toLowerCase() !== 'admin') return;
     let alive = true;
     const load = () => linkRequestApi.count().then(r => { if (alive) setLinkReq(r); }).catch(() => {});
     load();
@@ -28,7 +65,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
     const onChange = () => load();
     window.addEventListener('link-requests-changed', onChange);
     return () => { alive = false; clearInterval(interval); window.removeEventListener('link-requests-changed', onChange); };
-  }, []);
+  }, [user?.role]);
 
   const handleNavClick = (e: React.MouseEvent, targetPath: string) => {
     if (!canNavigate(targetPath)) {
@@ -63,20 +100,48 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
     { path: '/admin/settings', label: 'Settings', icon: Settings },
   ] as { path: string; label: string; icon: any; exact?: boolean; badge?: number }[];
 
+  const panelBadge = isAdmin ? 'Admin Panel' : isStaff ? 'Staff Panel' : 'Member Portal';
+
+  const membersLink = (
+    <NavLink
+      to="/admin/members"
+      onClick={(e) => handleNavClick(e, '/admin/members')}
+      className={() =>
+        `w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group relative ${
+          isMembersActive
+            ? 'bg-gradient-to-r from-[#711612] to-[#8B1E1A] text-white shadow-lg shadow-[#711612]/30 border-l-4 border-[#D4AF37] font-semibold'
+            : 'text-slate-300 hover:text-white hover:bg-white/10 hover:translate-x-0.5'
+        }`
+      }
+    >
+      <div className="flex items-center gap-3">
+        <Users className={`w-4 h-4 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+          isMembersActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
+        }`} />
+        <span>Members</span>
+      </div>
+      {unreadChatCount > 0 && (
+        <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#D4AF37] text-[#18181B]">
+          {unreadChatCount > 99 ? '99+' : unreadChatCount}
+        </span>
+      )}
+    </NavLink>
+  );
+
   const sidebarContent = (
     <div className="h-full flex flex-col bg-gradient-to-b from-[#1E1E24] via-[#18181B] to-[#111113] text-white select-none border-r border-white/10 shadow-2xl">
       {/* Brand Header */}
       <div className="p-5 relative overflow-hidden bg-gradient-to-r from-[#711612] via-[#8B1E1A] to-[#57100D] border-b border-[#D4AF37]/30 shadow-md">
         <div className="flex items-center gap-3.5 relative z-10">
           <img src="/logo.png" alt="Order Center Logo" className="h-10 w-auto object-contain drop-shadow-md" />
-          <div>
+          <div className="min-w-0">
             <div className="font-display font-bold text-white text-base leading-tight tracking-wide">
               Order Center
             </div>
             <div className="flex items-center gap-1.5 mt-0.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span className="text-[10px] text-[#D4AF37] font-bold tracking-widest uppercase">
-                Admin Panel
+              <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37] flex-shrink-0" />
+              <span className="text-[10px] text-[#D4AF37] font-bold tracking-widest uppercase truncate">
+                {panelBadge}
               </span>
             </div>
           </div>
@@ -90,16 +155,55 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
         <div className="px-3 pb-2 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
           Main Menu
         </div>
-        {navItems.map(item => {
-          const Icon = item.icon;
-          return (
+        {isAdmin ? (
+          navItems.map(item => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.path}
+                to={item.path}
+                end={item.exact}
+                onClick={(e) => handleNavClick(e, item.path)}
+                className={({ isActive }) =>
+                  `flex items-center gap-3.5 px-3.5 py-3 rounded-xl text-sm font-medium transition-all duration-200 group relative ${
+                    isActive
+                      ? 'bg-gradient-to-r from-[#711612] to-[#8B1E1A] text-white shadow-lg shadow-[#711612]/30 border-l-4 border-[#D4AF37] font-semibold'
+                      : 'text-slate-300 hover:text-white hover:bg-white/10 hover:translate-x-0.5'
+                  }`
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <Icon className={`w-5 h-5 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                      isActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
+                    }`} />
+                    <span>{item.label}</span>
+                    {!!item.badge && (
+                      <span id="link-requests-badge" className="ms-auto min-w-[20px] h-5 px-1.5 rounded-full bg-[#D4AF37] text-[#1E1E24] text-[11px] font-extrabold flex items-center justify-center">
+                        {item.badge}
+                      </span>
+                    )}
+                  </>
+                )}
+              </NavLink>
+            );
+          })
+        ) : (
+          membersOn ? membersLink : null
+        )}
+      </nav>
+
+      {/* Bottom Footer Actions: Members (directly above Website CMS), Website CMS (Admin only) & Logout */}
+      <div className="p-4 border-t border-white/10 bg-black/40 backdrop-blur-md space-y-2">
+        {isAdmin && (
+          <>
+            {membersOn && membersLink}
+
             <NavLink
-              key={item.path}
-              to={item.path}
-              end={item.exact}
-              onClick={(e) => handleNavClick(e, item.path)}
+              to="/admin/website"
+              onClick={(e) => handleNavClick(e, '/admin/website')}
               className={({ isActive }) =>
-                `flex items-center gap-3.5 px-3.5 py-3 rounded-xl text-sm font-medium transition-all duration-200 group relative ${
+                `w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group relative ${
                   isActive
                     ? 'bg-gradient-to-r from-[#711612] to-[#8B1E1A] text-white shadow-lg shadow-[#711612]/30 border-l-4 border-[#D4AF37] font-semibold'
                     : 'text-slate-300 hover:text-white hover:bg-white/10 hover:translate-x-0.5'
@@ -108,44 +212,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
             >
               {({ isActive }) => (
                 <>
-                  <Icon className={`w-5 h-5 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                  <Globe className={`w-4 h-4 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
                     isActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
                   }`} />
-                  <span>{item.label}</span>
-                  {!!item.badge && (
-                    <span id="link-requests-badge" className="ms-auto min-w-[20px] h-5 px-1.5 rounded-full bg-[#D4AF37] text-[#1E1E24] text-[11px] font-extrabold flex items-center justify-center">
-                      {item.badge}
-                    </span>
-                  )}
+                  <span>Website CMS</span>
                 </>
               )}
             </NavLink>
-          );
-        })}
-      </nav>
-
-      {/* Bottom Footer Actions: Website CMS & Logout */}
-      <div className="p-4 border-t border-white/10 bg-black/40 backdrop-blur-md space-y-2">
-        <NavLink
-          to="/admin/website"
-          onClick={(e) => handleNavClick(e, '/admin/website')}
-          className={({ isActive }) =>
-            `w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group relative ${
-              isActive
-                ? 'bg-gradient-to-r from-[#711612] to-[#8B1E1A] text-white shadow-lg shadow-[#711612]/30 border-l-4 border-[#D4AF37] font-semibold'
-                : 'text-slate-300 hover:text-white hover:bg-white/10 hover:translate-x-0.5'
-            }`
-          }
-        >
-          {({ isActive }) => (
-            <>
-              <Globe className={`w-4 h-4 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
-                isActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
-              }`} />
-              <span>Website CMS</span>
-            </>
-          )}
-        </NavLink>
+          </>
+        )}
 
         <button
           onClick={handleLogoutClick}

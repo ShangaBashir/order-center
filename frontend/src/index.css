@@ -368,3 +368,9 @@
   0% { transform: translateX(100%); }
   100% { transform: translateX(-100%); }
 }
+
+/* Hide Edge/IE native password reveal icon so custom eye toggles don't duplicate */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
+}

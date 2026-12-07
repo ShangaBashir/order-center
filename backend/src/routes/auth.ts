@@ -2,17 +2,19 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User';
+import MemberAccount from '../models/MemberAccount';
 import Customer from '../models/Customer';
 import { memoryStore } from '../memoryStore';
+import { memberStore } from '../memberStore';
 import { sendPasswordResetEmail } from '../utils/mailer';
 import { RateLimiter, getClientIp, sendTooManyRequests } from '../middleware/rateLimit';
 import crypto from 'crypto';
-import { RESERVED_ADMIN_EMAILS } from '../middleware/auth';
+import { RESERVED_ADMIN_EMAILS, isMemberPortalToken } from '../middleware/auth';
 import mongoose from 'mongoose';
 // Last 10 digits (0770..., +964 770..., Arabic-Indic digits all compare equal), shared with the order routes
 import { phoneKey } from '../utils/orderAccess';
 import { createLinkRequest, linkApprovalEnabled } from './linkRequests';
-import { isFeatureOn, sendFeatureDisabled } from '../utils/featureFlags';
+import { isFeatureOn, sendFeatureDisabled, FLAGS, FEATURE_FLAG_DEFAULTS } from '../utils/featureFlags';
 
 const router = Router();
 // Read at use time (index.ts refuses to start in production without a real JWT_SECRET)
@@ -92,10 +94,10 @@ const recordLoginFailure = (ip: string, email: string) => {
   loginFailuresByEmail.hit(email, ip);
 };
 
-// 1. POST /api/auth/login - User & Admin Login
+// 1. POST /api/auth/login - User, Member, Staff & Admin Login
 router.post('/login', async (req: Request, res: Response) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, portal } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({ code: 'MISSING_FIELDS', message: 'Please enter email and password' });
@@ -115,7 +117,7 @@ router.post('/login', async (req: Request, res: Response) => {
       loginFailuresByIp.clear(ip, cleanEmail);
       loginFailuresByEmail.clear(cleanEmail, ip);
       const token = jwt.sign(
-        { id: 'admin_1', role: 'admin', email: ADMIN_EMAIL, name: 'OrderCenter Admin' },
+        { id: 'admin_1', role: 'admin', email: ADMIN_EMAIL, name: 'OrderCenter Admin', portal: 'dashboard' },
         jwtSecret(),
         { expiresIn: '7d' }
       );
@@ -124,6 +126,62 @@ router.post('/login', async (req: Request, res: Response) => {
         user: { id: 'admin_1', name: 'OrderCenter Admin', email: ADMIN_EMAIL, role: 'admin' }
       });
     }
+
+    // Dashboard login: check dedicated MemberAccount store first (completely separate from website customers)
+    if (portal === 'dashboard') {
+      let memberAcc: any = null;
+      try {
+        if (mongoose.connection.readyState === 1) {
+          memberAcc = await MemberAccount.findOne({ email: cleanEmail });
+        }
+      } catch (e) {}
+      if (!memberAcc && mongoose.connection.readyState !== 1) {
+        memberAcc = memberStore.findAccountByEmail(cleanEmail);
+      }
+
+      if (memberAcc) {
+        // Owner switch: Admin -> Settings -> Website sections -> "Members portal"
+        if (!(await isFeatureOn(FLAGS.membersPortal, FEATURE_FLAG_DEFAULTS.membersPortal))) {
+          return sendFeatureDisabled(res, FLAGS.membersPortal);
+        }
+        if (memberAcc.isActive === false) {
+          return res.status(403).json({ message: 'Your account has been deactivated. Please contact an administrator.' });
+        }
+        const isMatch = await bcrypt.compare(password, memberAcc.password);
+        if (!isMatch) {
+          recordLoginFailure(ip, cleanEmail);
+          return res.status(400).json({ message: 'Invalid email or password.' });
+        }
+
+        loginFailuresByIp.clear(ip, cleanEmail);
+        loginFailuresByEmail.clear(cleanEmail, ip);
+
+        const accId = String(memberAcc._id || memberAcc.id);
+        const token = jwt.sign(
+          {
+            id: accId,
+            role: memberAcc.role,
+            email: memberAcc.email,
+            name: memberAcc.name,
+            portal: 'dashboard'
+          },
+          jwtSecret(),
+          { expiresIn: '7d' }
+        );
+
+        return res.json({
+          token,
+          user: {
+            id: accId,
+            name: memberAcc.name,
+            email: memberAcc.email,
+            phone: memberAcc.phone || '',
+            role: memberAcc.role
+          }
+        });
+      }
+    }
+
 
     // Accounts live in MongoDB. The in-memory demo users are only used when MongoDB is NOT
     // connected (local development); with MongoDB up they are never checked.
@@ -140,6 +198,10 @@ router.post('/login', async (req: Request, res: Response) => {
     if (!user) {
       recordLoginFailure(ip, cleanEmail);
       return res.status(400).json({ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).json({ message: 'Your account has been deactivated. Please contact an administrator.' });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
@@ -330,6 +392,32 @@ router.get('/me', async (req: Request, res: Response) => {
       return res.status(401).json({ message: 'Invalid or expired token' });
     }
 
+    if (decoded.portal === 'dashboard' || String(decoded.id || '').startsWith('macc_')) {
+      let memberAcc: any = null;
+      try {
+        if (mongoose.connection.readyState === 1 && mongoose.Types.ObjectId.isValid(decoded.id)) {
+          memberAcc = await MemberAccount.findById(decoded.id).select('-password');
+        }
+      } catch (e) {}
+      if (!memberAcc && mongoose.connection.readyState !== 1) {
+        memberAcc = memberStore.findAccountById(String(decoded.id || ''));
+      }
+      if (memberAcc && memberAcc.isActive === false) {
+        return res.status(401).json({ message: 'Your account has been deactivated.' });
+      }
+      if (memberAcc) {
+        return res.json({
+          user: {
+            id: String(memberAcc._id || memberAcc.id),
+            name: memberAcc.name,
+            email: memberAcc.email,
+            phone: memberAcc.phone || '',
+            role: memberAcc.role
+          }
+        });
+      }
+    }
+
     let user: any = null;
     try {
       user = await User.findById(decoded.id).select('-password');
@@ -386,6 +474,11 @@ router.put('/profile', async (req: Request, res: Response) => {
       decoded = jwt.verify(authHeader.split(' ')[1], jwtSecret());
     } catch (e) {
       return res.status(401).json({ message: 'Invalid or expired token' });
+    }
+
+    // Members-portal accounts (staff, members) have no website customer profile
+    if (isMemberPortalToken(decoded)) {
+      return res.status(403).json({ message: 'This action is only for website customer accounts.' });
     }
 
     // Switch: Admin -> Settings -> Website sections -> customerProfileEdit
@@ -525,6 +618,11 @@ router.post('/link-customer', async (req: Request, res: Response) => {
       decoded = jwt.verify(token, jwtSecret());
     } catch (e) {
       return res.status(401).json({ message: 'Invalid or expired token' });
+    }
+
+    // Members-portal accounts (staff, members) have no website customer profile
+    if (isMemberPortalToken(decoded)) {
+      return res.status(403).json({ message: 'This action is only for website customer accounts.' });
     }
 
     const { customerId } = req.body;
@@ -705,6 +803,11 @@ router.post('/unlink-customer', async (req: Request, res: Response) => {
       decoded = jwt.verify(token, jwtSecret());
     } catch (e) {
       return res.status(401).json({ message: 'Invalid or expired token' });
+    }
+
+    // Members-portal accounts (staff, members) have no website customer profile
+    if (isMemberPortalToken(decoded)) {
+      return res.status(403).json({ message: 'This action is only for website customer accounts.' });
     }
 
     let unlinked: any = null;

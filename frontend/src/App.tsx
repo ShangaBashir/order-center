@@ -28,6 +28,7 @@ const AdminSettings = lazy(() => import('./pages/AdminSettings').then((m) => ({ 
 import { RequireAdmin } from './components/AdminLayout';
 const AdminWebsiteContent = lazy(() => import('./pages/AdminWebsiteContent').then((m) => ({ default: m.AdminWebsiteContent })));
 const PublicTrackingPage = lazy(() => import('./pages/PublicTrackingPage').then((m) => ({ default: m.PublicTrackingPage })));
+const MembersPage = lazy(() => import('./pages/MembersPage').then((m) => ({ default: m.MembersPage })));
 
 const CustomerAuthPage = lazy(() => import('./pages/CustomerAuthPage').then((m) => ({ default: m.CustomerAuthPage })));
 const UserAccountPage = lazy(() => import('./pages/UserAccountPage').then((m) => ({ default: m.UserAccountPage })));
@@ -88,6 +89,13 @@ function MainLayout() {
           <Route path="/admin/website" element={<RequireAdmin><AdminWebsiteContent /></RequireAdmin>} />
           <Route path="/admin/website-content" element={<RequireAdmin><AdminWebsiteContent /></RequireAdmin>} />
           <Route path="/admin/settings" element={<RequireAdmin><AdminSettings /></RequireAdmin>} />
+
+          {/* Members Management System Routes */}
+          <Route path="/admin/members" element={<MembersPage />} />
+          <Route path="/admin/members/dashboard" element={<MembersPage />} />
+          <Route path="/admin/members/orders" element={<MembersPage />} />
+          <Route path="/admin/members/chat" element={<MembersPage />} />
+          <Route path="/admin/members/settings" element={<MembersPage />} />
 
           {/* Public Customer Tracking Route */}
           <Route path="/track" element={<PublicTrackingPage />} />

@@ -93,6 +93,26 @@ export const FEATURE_FLAGS: FeatureFlagInfo[] = [
       ar: 'يخفي شريط "ابدأ طلبًا / تتبع الشحنة" الثابت أسفل /new على الهاتف.',
     },
   },
+  {
+    name: 'membersPortal',
+    defaultOn: true,
+    label: { en: 'Members portal', ku: 'پۆرتاڵی ئەندامان', ar: 'بوابة الأعضاء' },
+    hides: {
+      en: 'Hides Members in the admin menu (staff and member accounts, member orders, rewards, chat); staff and members cannot sign in and links show "not available".',
+      ku: 'بەشی ئەندامان لە لیستی بەڕێوەبەر دەشارێتەوە (هەژماری ستاف و ئەندامان، داواکارییەکانی ئەندامان، پاداشت، چات)؛ ستاف و ئەندامان ناتوانن بچنە ژوورەوە و بەستەرەکان "بەردەست نییە" پیشان دەدەن.',
+      ar: 'يخفي قسم الأعضاء في قائمة المسؤول (حسابات الموظفين والأعضاء وطلبات الأعضاء والمكافآت والدردشة)؛ لا يمكن للموظفين والأعضاء تسجيل الدخول وتعرض الروابط "غير متاح".',
+    },
+  },
+  {
+    name: 'membersChat',
+    defaultOn: true,
+    label: { en: 'Members chat', ku: 'چاتی ئەندامان', ar: 'دردشة الأعضاء' },
+    hides: {
+      en: 'Hides the Chat tab in the Members portal; links to it show "not available".',
+      ku: 'بەشی چات لە پۆرتاڵی ئەندامان دەشارێتەوە؛ بەستەرەکانی "بەردەست نییە" پیشان دەدەن.',
+      ar: 'يخفي تبويب الدردشة في بوابة الأعضاء؛ تعرض الروابط إليها "غير متاح".',
+    },
+  },
 ];
 
 const DEFAULT_FLAGS: Record<string, boolean> = Object.fromEntries(FEATURE_FLAGS.map(f => [f.name, f.defaultOn]));

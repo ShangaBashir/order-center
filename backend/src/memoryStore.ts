@@ -64,7 +64,9 @@ export interface UserData {
   email: string;
   password?: string;
   phone?: string;
-  role: 'user' | 'admin' | 'customer';
+  role: 'user' | 'admin' | 'customer' | 'staff' | 'member';
+  isActive?: boolean;
+  createdBy?: string;
   isCustomer?: boolean;
   customerId?: string;
   resetPasswordCode?: string;
@@ -626,6 +628,27 @@ class MemoryStore {
     return this.customers.find(
       c => c.customerId.toLowerCase() === clean || c._id.toLowerCase() === clean
     ) || null;
+  }
+
+  public getAllUsers(): UserData[] {
+    try {
+      if (fs.existsSync(this.usersFilePath)) {
+        const raw = fs.readFileSync(this.usersFilePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          this.users = parsed;
+        }
+      }
+    } catch (e) {}
+    return [...this.users];
+  }
+
+  public deleteUser(id: string): boolean {
+    const index = this.users.findIndex(u => u._id === id);
+    if (index === -1) return false;
+    this.users.splice(index, 1);
+    this.saveUsersToFile();
+    return true;
   }
 
   public findUserById(id: string): UserData | null {

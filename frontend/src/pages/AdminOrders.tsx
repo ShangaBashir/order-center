@@ -19,7 +19,7 @@ import { LoadErrorBanner } from '../components/LoadErrorBanner';
 import { Skeleton, SkeletonRegion } from '../components/skeleton';
 import { ImageIcon } from 'lucide-react';
 
-const ITEMS_PER_PAGE = 10;
+const ITEMS_PER_PAGE = 9;
 
 export const AdminOrders: React.FC = () => {
   // Phones and tablets: order/customer cards instead of a wide table (status and actions always visible)

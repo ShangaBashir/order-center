@@ -7,7 +7,7 @@ interface AuthContextType {
   user: AdminUser | null;
   token: string | null;
   isAuthenticated: boolean;
-  login: (email: string, pass: string) => Promise<AdminUser>;
+  login: (email: string, pass: string, portal?: 'dashboard' | 'customer') => Promise<AdminUser>;
   register: (data: {
     name: string;
     email: string;
@@ -34,7 +34,11 @@ const KEYS: Record<Slot, { token: string; user: string }> = {
   user: { token: 'ordercenter_user_token', user: 'ordercenter_user_user' },
 };
 const slotForPath = (path: string): Slot => (path.startsWith('/admin') ? 'admin' : 'user');
-const slotForRole = (role?: string): Slot => (role === 'admin' ? 'admin' : 'user');
+// Admin dashboard and Members portal accounts (admin / staff / member) use the dashboard session
+const slotForRole = (role?: string): Slot => {
+  const r = (role || '').toLowerCase();
+  return r === 'admin' || r === 'staff' || r === 'member' ? 'admin' : 'user';
+};
 const saveSlot = (slot: Slot, token: string | null, user: AdminUser | null) => {
   if (token) localStorage.setItem(KEYS[slot].token, token);
   if (user) localStorage.setItem(KEYS[slot].user, JSON.stringify(user));
@@ -120,8 +124,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveSlot(slot, newToken, newUser);
   };
 
-  const login = async (email: string, pass: string) => {
-    const data = await orderApi.login(email, pass);
+  const login = async (email: string, pass: string, portal?: 'dashboard' | 'customer') => {
+    const data = await orderApi.login(email, pass, portal);
     applySession(data.token, data.user);
     return data.user;
   };

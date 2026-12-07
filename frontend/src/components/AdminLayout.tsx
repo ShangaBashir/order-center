@@ -23,9 +23,14 @@ export const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children
 interface AdminLayoutProps {
   children: React.ReactNode;
   title?: string;
+  allowedRoles?: Array<'admin' | 'staff' | 'member'>;
 }
 
-export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Dashboard' }) => {
+export const AdminLayout: React.FC<AdminLayoutProps> = ({
+  children,
+  title = 'Dashboard',
+  allowedRoles = ['admin'],
+}) => {
   const { isAuthenticated, user, loading, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const navigate = useNavigate();
@@ -82,9 +87,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Das
     );
   }
 
-  // Customer accounts can't open the admin dashboard
-  if (!isAuthenticated || user?.role !== 'admin') {
+  const role = (user?.role || '').toLowerCase() as 'admin' | 'staff' | 'member' | string;
+  const isDashboardUser = role === 'admin' || role === 'staff' || role === 'member';
+
+  // Customer accounts can't open the admin dashboard or the Members portal
+  if (!isAuthenticated || !isDashboardUser) {
     return <Navigate to={expiredRef.current ? SESSION_EXPIRED_LOGIN_PATH : '/admin/login'} replace />;
+  }
+
+  // Members and Staff can only open the Members portal (no admin pages by direct URL)
+  if (!allowedRoles.includes(role as any)) {
+    return <Navigate to="/admin/members/dashboard" replace />;
   }
 
   // The admin panel is English only: it stays left-to-right even when a visitor chose Kurdish or
@@ -120,7 +133,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, title = 'Das
         </header>
 
         {/* Content Body - Full Width Edge-to-Edge */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 w-full">
+        <main className="flex-1 p-3 sm:p-6 lg:p-8 w-full">
           {children}
         </main>
       </div>

@@ -14,6 +14,8 @@ export const FEATURE_FLAG_DEFAULTS: Record<string, boolean> = {
   newLandingPage: false,        // New 3D landing page at /new (OFF until the owner switches it on; admins can preview)
   newLandingPhoneDesign: true,  // /new on phones: services carousel, journey panels, step cards, bottom-sheet menu (off: the older phone layout)
   newLandingActionBar: true,    // /new on phones: sticky "Start an order / Track" bar at the bottom (off: no bar)
+  membersPortal: true,          // Members portal (Admin -> Members: staff/member accounts, member orders, rewards, chat). Off: /api/members*, /api/member-orders*, /api/member-chat* answer 403 FEATURE_DISABLED, portal accounts cannot sign in
+  membersChat: true,            // Chat inside the Members portal (off: /api/member-chat/* answer 403 FEATURE_DISABLED, the Chat tab is hidden)
 };
 
 export const DEFAULT_USD_TO_IQD = 1500;
@@ -135,5 +137,7 @@ export const FLAGS = {
   customerProfileEdit: 'customerProfileEdit',
   websiteContentHistory: 'websiteContentHistory',
   orderProgressStepper: 'orderProgressStepper',
-  newLandingPage: 'newLandingPage'
+  newLandingPage: 'newLandingPage',
+  membersPortal: 'membersPortal',
+  membersChat: 'membersChat'
 } as const;

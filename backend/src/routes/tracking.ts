@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
+import { resolvePortalUser } from '../middleware/auth';
 import { realtimeHub } from '../realtime';
 import { loadAccount, isAdminUser, customerCanViewOrder, findOrderByAnyId, refusal } from '../utils/orderAccess';
 
@@ -36,7 +37,11 @@ router.get('/:orderId', async (req, res) => {
       try {
         const token = authHeader.split(' ')[1];
         currentUser = jwt.verify(token, jwtSecret());
-      } catch (e) {}
+        // Members-portal accounts: live role (null when removed or deactivated)
+        currentUser = await resolvePortalUser(currentUser);
+      } catch (e) {
+        currentUser = null;
+      }
     }
 
     // Require sign-in to track orders
