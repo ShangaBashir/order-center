@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, Settings, LogOut, ShieldCheck, X, Globe, Link2
+  LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, Settings, LogOut, ShieldCheck, X, Globe, Link2, DatabaseBackup
 } from 'lucide-react';
 import { linkRequestApi } from '../api';
 import { useAuth } from '../context/AuthContext';
@@ -31,6 +31,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
   // Owner switches (Admin -> Settings -> Website sections): Members portal / Members chat
   const membersOn = useFeature('membersPortal');
   const chatOn = useFeature('membersChat') && membersOn;
+  // Owner switch: "Download all data" (adminDataExport)
+  const dataExportOn = useFeature('adminDataExport');
 
   const refreshUnread = useCallback(async () => {
     if (!chatOn || !user?.id || (!isAdmin && !isStaff && !isMember)) return;
@@ -97,6 +99,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
     ...(linkReq.enabled || linkReq.pending > 0
       ? [{ path: '/admin/link-requests', label: 'Link Requests', icon: Link2, badge: linkReq.pending }]
       : []),
+    ...(dataExportOn ? [{ path: '/admin/data', label: 'Data & backup', icon: DatabaseBackup }] : []),
     { path: '/admin/settings', label: 'Settings', icon: Settings },
   ] as { path: string; label: string; icon: any; exact?: boolean; badge?: number }[];
 

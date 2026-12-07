@@ -24,6 +24,7 @@ const AdminTracking = lazy(() => import('./pages/AdminTracking').then((m) => ({ 
 const AdminCustomers = lazy(() => import('./pages/AdminCustomers').then((m) => ({ default: m.AdminCustomers })));
 const AdminLinkRequests = lazy(() => import('./pages/AdminLinkRequests').then((m) => ({ default: m.AdminLinkRequests })));
 const AddCustomerPage = lazy(() => import('./pages/AddCustomerPage').then((m) => ({ default: m.AddCustomerPage })));
+const AdminDataExport = lazy(() => import('./pages/AdminDataExport').then((m) => ({ default: m.AdminDataExport })));
 const AdminSettings = lazy(() => import('./pages/AdminSettings').then((m) => ({ default: m.AdminSettings })));
 import { RequireAdmin } from './components/AdminLayout';
 const AdminWebsiteContent = lazy(() => import('./pages/AdminWebsiteContent').then((m) => ({ default: m.AdminWebsiteContent })));
@@ -89,6 +90,7 @@ function MainLayout() {
           <Route path="/admin/website" element={<RequireAdmin><AdminWebsiteContent /></RequireAdmin>} />
           <Route path="/admin/website-content" element={<RequireAdmin><AdminWebsiteContent /></RequireAdmin>} />
           <Route path="/admin/settings" element={<RequireAdmin><AdminSettings /></RequireAdmin>} />
+          <Route path="/admin/data" element={<RequireAdmin><AdminDataExport /></RequireAdmin>} />
 
           {/* Members Management System Routes */}
           <Route path="/admin/members" element={<MembersPage />} />

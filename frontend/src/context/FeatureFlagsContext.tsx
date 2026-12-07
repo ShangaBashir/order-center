@@ -112,6 +112,15 @@ export const FEATURE_FLAGS: FeatureFlagInfo[] = [
       ku: 'بەشی چات لە پۆرتاڵی ئەندامان دەشارێتەوە؛ بەستەرەکانی "بەردەست نییە" پیشان دەدەن.',
       ar: 'يخفي تبويب الدردشة في بوابة الأعضاء؛ تعرض الروابط إليها "غير متاح".',
     },
+  },  {
+    name: 'adminDataExport',
+    defaultOn: true,
+    label: { en: 'Download all data', ku: 'داگرتنی هەموو زانیارییەکان', ar: 'تنزيل جميع البيانات' },
+    hides: {
+      en: 'Hides "Data & backup" in the admin menu (the full ZIP download of all data, photos and files); links to it show "not available".',
+      ku: '"زانیاری و پاشەکەوت" لە لیستی بەڕێوەبەر دەشارێتەوە (داگرتنی ZIPی هەموو زانیاری و وێنە و فایلەکان)؛ بەستەرەکانی "بەردەست نییە" پیشان دەدەن.',
+      ar: 'يخفي "البيانات والنسخ الاحتياطي" في قائمة المسؤول (تنزيل ملف ZIP لكل البيانات والصور والملفات)؛ تعرض الروابط إليه "غير متاح".',
+    },
   },
 ];
 

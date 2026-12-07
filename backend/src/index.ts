@@ -12,6 +12,7 @@ import settingsRoutes from './routes/settings';
 import membersRoutes from './routes/members';
 import memberOrdersRoutes from './routes/memberOrders';
 import memberChatRoutes from './routes/memberChat';
+import dataExportRoutes from './routes/dataExport';
 import { adminOnly } from './middleware/auth';
 
 dotenv.config();
@@ -49,6 +50,7 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/members', membersRoutes);
 app.use('/api/member-orders', memberOrdersRoutes);
 app.use('/api/member-chat', memberChatRoutes);
+app.use('/api/admin/export', dataExportRoutes);
 
 // Root health check
 app.get('/api/health', (req, res) => {
