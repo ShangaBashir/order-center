@@ -16,6 +16,7 @@ export const FEATURE_FLAG_DEFAULTS: Record<string, boolean> = {
   newLandingActionBar: true,    // /new on phones: sticky "Start an order / Track" bar at the bottom (off: no bar)
   membersPortal: true,          // Members portal (Admin -> Members: staff/member accounts, member orders, rewards, chat). Off: /api/members*, /api/member-orders*, /api/member-chat* answer 403 FEATURE_DISABLED, portal accounts cannot sign in
   membersChat: true,            // Chat inside the Members portal (off: /api/member-chat/* answer 403 FEATURE_DISABLED, the Chat tab is hidden)
+  adminDataExport: true,        // Admin -> Data & backup: "Download all data" ZIP (off: menu item hidden, /api/admin/export/* answer 403 FEATURE_DISABLED)
 };
 
 export const DEFAULT_USD_TO_IQD = 1500;
@@ -139,5 +140,6 @@ export const FLAGS = {
   orderProgressStepper: 'orderProgressStepper',
   newLandingPage: 'newLandingPage',
   membersPortal: 'membersPortal',
-  membersChat: 'membersChat'
+  membersChat: 'membersChat',
+  adminDataExport: 'adminDataExport'
 } as const;

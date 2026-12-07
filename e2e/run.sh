@@ -140,6 +140,8 @@ export E2E_ADMIN_EMAIL=admin@test.local
 export E2E_ADMIN_PASSWORD=AdminPass123
 export E2E_REPORT_DIR="$WORK/report"
 export E2E_TARGET="$TARGET"
+# The throwaway test database (data-export tests compare the ZIP with it, read only)
+export E2E_MONGO_URI="$MONGO_URI"
 cd "$E2E_DIR"
 npx playwright test "$@"
 STATUS=$?
