@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import mongoose from 'mongoose';
 import { Response } from 'express';
 import Settings from '../models/Settings';
@@ -20,18 +22,61 @@ export const FEATURE_FLAG_DEFAULTS: Record<string, boolean> = {
 };
 
 export const DEFAULT_USD_TO_IQD = 1500;
+export const DEFAULT_SHIPPING_METHODS: string[] = [
+  'Express Air',
+  'Standard Air',
+  'Express Cargo',
+  'Standard Cargo',
+  'Sea Freight',
+];
+
+export function normalizeShippingMethods(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_SHIPPING_METHODS];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
 
 export interface SiteSettings {
   featureFlags: Record<string, boolean>;
   exchangeRate: { usdToIqd: number; updatedAt: Date | null; updatedBy: string };
+  shippingMethods: string[];
   saved: boolean; // false while no admin has saved settings yet (defaults apply)
 }
 
 const CACHE_MS = 5000;
 let cache: { value: SiteSettings; at: number } | null = null;
 
-// Local development without MongoDB only: kept in server memory (never written to disk)
-let memorySettings: { featureFlags: Record<string, boolean>; exchangeRate?: any } | null = null;
+// Local development without MongoDB only: persisted to data/shippingMethods.json for shipping methods
+const LOCAL_SHIPPING_FILE = path.join(__dirname, '../../data/shippingMethods.json');
+let memorySettings: { featureFlags: Record<string, boolean>; exchangeRate?: any; shippingMethods?: string[] } | null = null;
+
+const readLocalShippingMethods = (): string[] | undefined => {
+  try {
+    if (fs.existsSync(LOCAL_SHIPPING_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(LOCAL_SHIPPING_FILE, 'utf-8'));
+      if (Array.isArray(parsed)) return normalizeShippingMethods(parsed);
+    }
+  } catch (e) {}
+  return undefined;
+};
+
+const writeLocalShippingMethods = (methods: string[]) => {
+  try {
+    const dir = path.dirname(LOCAL_SHIPPING_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(LOCAL_SHIPPING_FILE, JSON.stringify(methods, null, 2), 'utf-8');
+  } catch (e) {}
+};
 
 const mongoReady = () => mongoose.connection.readyState === 1;
 
@@ -42,6 +87,9 @@ const build = (doc: any): SiteSettings => {
     featureFlags[name] = typeof saved[name] === 'boolean' ? saved[name] : def;
   }
   const rate = Number(doc?.exchangeRate?.usdToIqd);
+  const shippingMethods = Array.isArray(doc?.shippingMethods)
+    ? normalizeShippingMethods(doc.shippingMethods)
+    : [...DEFAULT_SHIPPING_METHODS];
   return {
     featureFlags,
     exchangeRate: {
@@ -49,6 +97,7 @@ const build = (doc: any): SiteSettings => {
       updatedAt: doc?.exchangeRate?.updatedAt || null,
       updatedBy: doc?.exchangeRate?.updatedBy || '',
     },
+    shippingMethods,
     saved: !!doc,
   };
 };
@@ -59,6 +108,12 @@ export async function getSettings(fresh = false): Promise<SiteSettings> {
   if (mongoReady()) {
     doc = await Settings.findOne({ key: 'main' }).lean();
   } else {
+    const localMethods = readLocalShippingMethods();
+    if (!memorySettings && localMethods !== undefined) {
+      memorySettings = { featureFlags: {}, shippingMethods: localMethods };
+    } else if (memorySettings && memorySettings.shippingMethods === undefined && localMethods !== undefined) {
+      memorySettings = { ...memorySettings, shippingMethods: localMethods };
+    }
     doc = memorySettings;
   }
   const value = build(doc);
@@ -74,6 +129,7 @@ export function clearSettingsCache() {
 export async function saveSettings(patch: {
   featureFlags?: Record<string, boolean>;
   usdToIqd?: number;
+  shippingMethods?: string[];
   updatedBy?: string;
 }): Promise<SiteSettings> {
   const $set: Record<string, any> = {};
@@ -87,6 +143,9 @@ export async function saveSettings(patch: {
     $set['exchangeRate.updatedAt'] = new Date();
     $set['exchangeRate.updatedBy'] = patch.updatedBy || '';
   }
+  if (patch.shippingMethods !== undefined) {
+    $set['shippingMethods'] = normalizeShippingMethods(patch.shippingMethods);
+  }
   if (Object.keys($set).length > 0) {
     if (mongoReady()) {
       await Settings.updateOne(
@@ -95,13 +154,20 @@ export async function saveSettings(patch: {
         { upsert: true, runValidators: true }
       );
     } else {
-      const cur = memorySettings || { featureFlags: {} };
+      const cur = memorySettings || { featureFlags: {}, shippingMethods: readLocalShippingMethods() };
+      const nextShipping = patch.shippingMethods !== undefined
+        ? normalizeShippingMethods(patch.shippingMethods)
+        : cur.shippingMethods;
       memorySettings = {
         featureFlags: { ...cur.featureFlags, ...(patch.featureFlags || {}) },
         exchangeRate: patch.usdToIqd !== undefined
           ? { usdToIqd: patch.usdToIqd, updatedAt: new Date(), updatedBy: patch.updatedBy || '' }
           : cur.exchangeRate,
+        shippingMethods: nextShipping,
       };
+      if (patch.shippingMethods !== undefined && nextShipping) {
+        writeLocalShippingMethods(nextShipping);
+      }
     }
   }
   clearSettingsCache();

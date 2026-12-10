@@ -33,10 +33,40 @@ const orderIdFilter = (rawId: string) => {
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// Admin-only fields that customers never receive
+// Admin-only fields that customers never receive (all notes & cost prices)
 const forCustomer = (order: any) => {
-  const { notes, ...rest } = order;
+  const {
+    notes,
+    customerNote,
+    internalNote,
+    costPriceUsd,
+    costPriceIqd,
+    costExchangeRate,
+    costFullAmount,
+    costSourceCurrency,
+    costShippingFeeUsd,
+    costShippingFeeIqd,
+    costShippingExchangeRate,
+    costShippingSourceCurrency,
+    ...rest
+  } = order;
   return rest;
+};
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+const parseNonNegativeNumber = (value: unknown): number | null => {
+  if (value === undefined || value === null || value === '') return 0;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return n;
+};
+
+const parseValidRate = (value: unknown, fallback: number): number | null => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 1 || n > 1000000) return null;
+  return n;
 };
 
 // Admin order list: photo links stay (small), uploaded photo data is replaced by a marker
@@ -138,30 +168,100 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       productImage,
       quantity,
       productPrice,
+      shippingWeightKg,
       shippingFee,
+      shippingFeeIqd,
+      shippingExchangeRate,
+      shippingSourceCurrency,
+      costShippingFeeUsd,
+      costShippingFeeIqd,
+      costShippingExchangeRate,
+      costShippingSourceCurrency,
+      sellShippingFeeUsd,
+      sellShippingFeeIqd,
+      sellShippingExchangeRate,
+      sellShippingSourceCurrency,
       currency,
+      costPriceUsd,
+      costPriceIqd,
+      costExchangeRate,
+      costFullAmount,
+      costSourceCurrency,
+      sellingPriceUsd,
+      sellingPriceIqd,
+      sellingExchangeRate,
+      sellingFullAmount,
+      sellingSourceCurrency,
+      discountUsd,
+      discountIqd,
+      discountExchangeRate,
+      discountFullAmount,
+      discountSourceCurrency,
+      totalPriceIqd: rawTotalPriceIqd,
       originCountry,
       destinationCountry,
       shippingMethod,
       trackingNumber,
       estimatedDelivery,
       approximateDeliveryDate,
-      status
+      status,
+      customerNote,
+      internalNote,
     } = req.body;
+
+    const effectiveSellingUsdRaw = sellingPriceUsd !== undefined ? sellingPriceUsd : productPrice;
 
     if (
       !customerName?.trim() ||
       !phone?.trim() ||
       !address?.trim() ||
       !productName?.trim() ||
-      !productUrl?.trim() ||
-      productPrice === undefined ||
-      Number(productPrice) <= 0 ||
       !quantity ||
       Number(quantity) <= 0
     ) {
       return res.status(400).json({
-        message: 'Customer Name, Phone, Address, Product Name, Product Link, Quantity, and Price are required.'
+        message: 'Customer Name, Phone, Address, Product Name, Quantity, and Selling Price are required.'
+      });
+    }
+
+    // Validate monetary values (no NaN / negative numbers)
+    const parsedSellingUsd = parseNonNegativeNumber(effectiveSellingUsdRaw);
+    const parsedSellingIqd = sellingPriceIqd !== undefined ? parseNonNegativeNumber(sellingPriceIqd) : null;
+    const parsedCostUsd = parseNonNegativeNumber(costPriceUsd);
+    const parsedCostIqd = costPriceIqd !== undefined ? parseNonNegativeNumber(costPriceIqd) : null;
+    const parsedDiscountUsd = parseNonNegativeNumber(discountUsd);
+    const parsedDiscountIqd = discountIqd !== undefined ? parseNonNegativeNumber(discountIqd) : null;
+    const parsedShippingWeightKg = parseNonNegativeNumber(shippingWeightKg);
+    const parsedShippingFee = parseNonNegativeNumber(shippingFee);
+    const parsedShippingFeeIqd = shippingFeeIqd !== undefined ? parseNonNegativeNumber(shippingFeeIqd) : null;
+    const parsedCostShippingUsd = parseNonNegativeNumber(costShippingFeeUsd);
+    const parsedCostShippingIqd = costShippingFeeIqd !== undefined ? parseNonNegativeNumber(costShippingFeeIqd) : null;
+    const parsedSellShippingUsd = sellShippingFeeUsd !== undefined ? parseNonNegativeNumber(sellShippingFeeUsd) : parsedShippingFee;
+    const parsedSellShippingIqd = sellShippingFeeIqd !== undefined ? parseNonNegativeNumber(sellShippingFeeIqd) : parsedShippingFeeIqd;
+
+    if (
+      parsedSellingUsd === null ||
+      (sellingPriceIqd !== undefined && parsedSellingIqd === null) ||
+      parsedCostUsd === null ||
+      (costPriceIqd !== undefined && parsedCostIqd === null) ||
+      parsedDiscountUsd === null ||
+      (discountIqd !== undefined && parsedDiscountIqd === null) ||
+      parsedShippingWeightKg === null ||
+      parsedShippingFee === null ||
+      (shippingFeeIqd !== undefined && parsedShippingFeeIqd === null) ||
+      parsedCostShippingUsd === null ||
+      (costShippingFeeIqd !== undefined && parsedCostShippingIqd === null) ||
+      parsedSellShippingUsd === null ||
+      (sellShippingFeeIqd !== undefined && parsedSellShippingIqd === null)
+    ) {
+      return res.status(400).json({
+        message: 'All monetary amounts and shipping weight (kg) must be valid non-negative numbers.'
+      });
+    }
+
+    if (parsedSellingUsd <= 0 && (!parsedSellingIqd || parsedSellingIqd <= 0)) {
+      return res.status(400).json({
+        message: 'Please enter a valid Product Selling Price greater than 0.'
       });
     }
 
@@ -191,12 +291,64 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
 
     // The USD->IQD rate in force when the order was saved (the form's rate, else the site rate)
     const exchangeRateUsed = await resolveExchangeRate(req.body.exchangeRate);
+    const fallbackRate = exchangeRateUsed > 0 ? exchangeRateUsed : 1500;
+
+    const finalCostRate = parseValidRate(costExchangeRate, fallbackRate);
+    const finalSellingRate = parseValidRate(sellingExchangeRate, fallbackRate);
+    const finalDiscountRate = parseValidRate(discountExchangeRate, fallbackRate);
+    const finalCostShippingRate = parseValidRate(costShippingExchangeRate, fallbackRate);
+    const finalSellShippingRate = parseValidRate(sellShippingExchangeRate ?? shippingExchangeRate, fallbackRate);
+    if (
+      finalCostRate === null ||
+      finalSellingRate === null ||
+      finalDiscountRate === null ||
+      finalCostShippingRate === null ||
+      finalSellShippingRate === null
+    ) {
+      return res.status(400).json({
+        message: 'Exchange rates must be valid numbers between 1 and 1,000,000 IQD per USD.'
+      });
+    }
 
     const orderId = await generateUniqueOrderId();
     const qty = Number(quantity) || 1;
-    const price = Number(productPrice) || 0;
-    const fee = Number(shippingFee) || 0;
-    const totalPrice = qty * price + fee;
+    const weightKg = Math.round(parsedShippingWeightKg * 1000) / 1000;
+    const weightMultiplier = weightKg > 0 ? weightKg : 1;
+
+    const finalCostFull = costFullAmount !== undefined ? Boolean(costFullAmount) : true;
+    const finalSellingFull = sellingFullAmount !== undefined ? Boolean(sellingFullAmount) : true;
+    const finalDiscountFull = discountFullAmount !== undefined ? Boolean(discountFullAmount) : true;
+
+    const finalCostUsd = round2(parsedCostUsd);
+    const finalCostIqd = parsedCostIqd !== null ? Math.round(parsedCostIqd) : Math.round(finalCostUsd * finalCostRate);
+    const finalSellingUsd = round2(parsedSellingUsd);
+    const finalSellingIqd = parsedSellingIqd !== null ? Math.round(parsedSellingIqd) : Math.round(finalSellingUsd * finalSellingRate);
+    const finalDiscountUsd = round2(parsedDiscountUsd);
+    const finalDiscountIqd = parsedDiscountIqd !== null ? Math.round(parsedDiscountIqd) : Math.round(finalDiscountUsd * finalDiscountRate);
+
+    const finalCostShippingUsd = round2(parsedCostShippingUsd);
+    const finalCostShippingIqd = parsedCostShippingIqd !== null ? Math.round(parsedCostShippingIqd) : Math.round(finalCostShippingUsd * finalCostShippingRate);
+    const finalSellShippingUsd = round2(parsedSellShippingUsd);
+    const finalSellShippingIqd = parsedSellShippingIqd !== null ? Math.round(parsedSellShippingIqd) : Math.round(finalSellShippingUsd * finalSellShippingRate);
+
+    // Total customer-facing shipping fee (multiplied by weightKg if > 0, else flat)
+    const fee = sellShippingFeeUsd !== undefined
+      ? round2(weightMultiplier * finalSellShippingUsd)
+      : round2(parsedShippingFee);
+    const finalShippingFeeIqd = sellShippingFeeIqd !== undefined
+      ? Math.round(weightMultiplier * finalSellShippingIqd)
+      : (parsedShippingFeeIqd !== null ? Math.round(parsedShippingFeeIqd) : Math.round(fee * finalSellShippingRate));
+
+    const grossUsd = round2(qty * finalSellingUsd + fee);
+    if (finalDiscountUsd > grossUsd + 0.01) {
+      return res.status(400).json({ message: 'Discount cannot exceed the order total.' });
+    }
+
+    const totalPrice = Math.max(0, round2(grossUsd - finalDiscountUsd));
+    const parsedTotalIqd = rawTotalPriceIqd !== undefined ? parseNonNegativeNumber(rawTotalPriceIqd) : null;
+    const computedTotalIqd = Math.max(0, Math.round(qty * finalSellingIqd + finalShippingFeeIqd - finalDiscountIqd));
+    const totalPriceIqd = parsedTotalIqd !== null ? Math.round(parsedTotalIqd) : computedTotalIqd;
+
     const initialStatus = status || 'Purchased';
     const now = new Date();
 
@@ -217,6 +369,11 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       }
     ];
 
+    const finalCustomerNote = typeof customerNote === 'string' ? customerNote.trim() : '';
+    const finalInternalNote = typeof internalNote === 'string'
+      ? internalNote.trim()
+      : (typeof req.body.notes === 'string' ? req.body.notes.trim() : '');
+
     const orderFields = {
       customerId: finalCustomerId,
       customerName,
@@ -224,13 +381,41 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       email: email || '',
       address,
       productName,
-      productUrl: productUrl.trim(),
+      productUrl: typeof productUrl === 'string' ? productUrl.trim() : '',
       productImage: productImage || '',
       quantity: qty,
-      productPrice: price,
+      productPrice: finalSellingUsd,
+      shippingWeightKg: weightKg,
       shippingFee: fee,
+      shippingFeeIqd: finalShippingFeeIqd,
+      shippingExchangeRate: finalSellShippingRate,
+      shippingSourceCurrency: (sellShippingSourceCurrency || shippingSourceCurrency) === 'IQD' ? ('IQD' as const) : ('USD' as const),
+      costShippingFeeUsd: finalCostShippingUsd,
+      costShippingFeeIqd: finalCostShippingIqd,
+      costShippingExchangeRate: finalCostShippingRate,
+      costShippingSourceCurrency: costShippingSourceCurrency === 'IQD' ? ('IQD' as const) : ('USD' as const),
+      sellShippingFeeUsd: finalSellShippingUsd,
+      sellShippingFeeIqd: finalSellShippingIqd,
+      sellShippingExchangeRate: finalSellShippingRate,
+      sellShippingSourceCurrency: (sellShippingSourceCurrency || shippingSourceCurrency) === 'IQD' ? ('IQD' as const) : ('USD' as const),
       totalPrice,
+      totalPriceIqd,
       currency: currency || 'USD',
+      costPriceUsd: finalCostUsd,
+      costPriceIqd: finalCostIqd,
+      costExchangeRate: finalCostRate,
+      costFullAmount: finalCostFull,
+      costSourceCurrency: costSourceCurrency === 'IQD' ? ('IQD' as const) : ('USD' as const),
+      sellingPriceUsd: finalSellingUsd,
+      sellingPriceIqd: finalSellingIqd,
+      sellingExchangeRate: finalSellingRate,
+      sellingFullAmount: finalSellingFull,
+      sellingSourceCurrency: sellingSourceCurrency === 'IQD' ? ('IQD' as const) : ('USD' as const),
+      discountUsd: finalDiscountUsd,
+      discountIqd: finalDiscountIqd,
+      discountExchangeRate: finalDiscountRate,
+      discountFullAmount: finalDiscountFull,
+      discountSourceCurrency: discountSourceCurrency === 'IQD' ? ('IQD' as const) : ('USD' as const),
       originCountry: originCountry || 'China',
       destinationCountry: destinationCountry || 'Iraq',
       shippingMethod: shippingMethod || 'Express Air',
@@ -239,7 +424,9 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       approximateDeliveryDate: approximateDeliveryDate || req.body.closeDate || '',
       status: initialStatus,
       statusHistory,
-      notes: req.body.notes || '',
+      customerNote: finalCustomerNote,
+      internalNote: finalInternalNote,
+      notes: finalInternalNote,
       ...(exchangeRateUsed ? { exchangeRate: exchangeRateUsed } : {}),
       ...(clientRequestId ? { clientRequestId } : {})
     };
@@ -511,8 +698,8 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
       }
     }
 
-    if (updates.productUrl !== undefined && !updates.productUrl.trim()) {
-      return res.status(400).json({ message: 'Product Link / URL cannot be empty.' });
+    if (updates.productUrl !== undefined) {
+      updates.productUrl = typeof updates.productUrl === 'string' ? updates.productUrl.trim() : '';
     }
     if (updates.productName !== undefined && !updates.productName.trim()) {
       return res.status(400).json({ message: 'Product Name cannot be empty.' });
@@ -548,11 +735,139 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
       else delete updates.exchangeRate;
     }
 
-    if (updates.quantity || updates.productPrice || updates.shippingFee) {
-      const qty = Number(updates.quantity) || 1;
-      const price = Number(updates.productPrice) || 0;
-      const fee = Number(updates.shippingFee) || 0;
-      updates.totalPrice = qty * price + fee;
+    // Validate independent section exchange rates
+    for (const rateKey of [
+      'costExchangeRate',
+      'sellingExchangeRate',
+      'discountExchangeRate',
+      'shippingExchangeRate',
+      'costShippingExchangeRate',
+      'sellShippingExchangeRate',
+    ] as const) {
+      if (updates[rateKey] !== undefined) {
+        const n = Number(updates[rateKey]);
+        if (!Number.isFinite(n) || n < 1 || n > 1000000) {
+          return res.status(400).json({ message: 'Exchange rates must be valid numbers between 1 and 1,000,000 IQD per USD.' });
+        }
+        updates[rateKey] = n;
+      }
+    }
+
+    // Validate shipping weight (kg)
+    if (updates.shippingWeightKg !== undefined) {
+      const parsedW = parseNonNegativeNumber(updates.shippingWeightKg);
+      if (parsedW === null) {
+        return res.status(400).json({ message: 'Shipping weight (kg) must be a valid non-negative number.' });
+      }
+      updates.shippingWeightKg = Math.round(parsedW * 1000) / 1000;
+    }
+
+    // Validate monetary fields (prevent negative or NaN)
+    const numericMoneyFields = [
+      'productPrice',
+      'shippingFee',
+      'shippingFeeIqd',
+      'costShippingFeeUsd',
+      'costShippingFeeIqd',
+      'sellShippingFeeUsd',
+      'sellShippingFeeIqd',
+      'costPriceUsd',
+      'costPriceIqd',
+      'sellingPriceUsd',
+      'sellingPriceIqd',
+      'discountUsd',
+      'discountIqd',
+      'totalPriceIqd',
+    ] as const;
+    for (const field of numericMoneyFields) {
+      if (updates[field] !== undefined) {
+        const parsed = parseNonNegativeNumber(updates[field]);
+        if (parsed === null) {
+          return res.status(400).json({ message: 'All monetary amounts must be valid non-negative numbers.' });
+        }
+        updates[field] = field.endsWith('Iqd') ? Math.round(parsed) : round2(parsed);
+      }
+    }
+
+    // Keep productPrice and sellingPriceUsd synchronized
+    if (updates.sellingPriceUsd !== undefined && updates.productPrice === undefined) {
+      updates.productPrice = updates.sellingPriceUsd;
+    } else if (updates.productPrice !== undefined && updates.sellingPriceUsd === undefined) {
+      updates.sellingPriceUsd = updates.productPrice;
+    }
+
+    // Normalize booleans & source currencies
+    for (const boolKey of ['costFullAmount', 'sellingFullAmount', 'discountFullAmount'] as const) {
+      if (updates[boolKey] !== undefined) updates[boolKey] = Boolean(updates[boolKey]);
+    }
+    for (const srcKey of [
+      'costSourceCurrency',
+      'sellingSourceCurrency',
+      'discountSourceCurrency',
+      'shippingSourceCurrency',
+      'costShippingSourceCurrency',
+      'sellShippingSourceCurrency',
+    ] as const) {
+      if (updates[srcKey] !== undefined) updates[srcKey] = updates[srcKey] === 'IQD' ? 'IQD' : 'USD';
+    }
+
+    // Keep customerNote and internalNote distinct
+    if (updates.customerNote !== undefined) {
+      updates.customerNote = typeof updates.customerNote === 'string' ? updates.customerNote.trim() : '';
+    }
+    if (updates.internalNote !== undefined) {
+      updates.internalNote = typeof updates.internalNote === 'string' ? updates.internalNote.trim() : '';
+      updates.notes = updates.internalNote;
+    } else if (updates.notes !== undefined) {
+      updates.notes = typeof updates.notes === 'string' ? updates.notes.trim() : '';
+      updates.internalNote = updates.notes;
+    }
+
+    if (
+      updates.quantity !== undefined ||
+      updates.productPrice !== undefined ||
+      updates.sellingPriceUsd !== undefined ||
+      updates.shippingWeightKg !== undefined ||
+      updates.shippingFee !== undefined ||
+      updates.sellShippingFeeUsd !== undefined ||
+      updates.discountUsd !== undefined
+    ) {
+      const existingOrderForCalc = await findOrderByAnyId(rawId);
+      const qty = Number(updates.quantity ?? existingOrderForCalc?.quantity ?? 1) || 1;
+      const price = Number(updates.sellingPriceUsd ?? updates.productPrice ?? existingOrderForCalc?.sellingPriceUsd ?? existingOrderForCalc?.productPrice ?? 0) || 0;
+      const weightKg = Number(updates.shippingWeightKg ?? existingOrderForCalc?.shippingWeightKg ?? 0) || 0;
+      const weightMult = weightKg > 0 ? weightKg : 1;
+      const sellShipUnitUsd = updates.sellShippingFeeUsd !== undefined
+        ? Number(updates.sellShippingFeeUsd)
+        : (existingOrderForCalc?.sellShippingFeeUsd !== undefined ? Number(existingOrderForCalc.sellShippingFeeUsd) : null);
+      const fee = sellShipUnitUsd !== null
+        ? round2(weightMult * sellShipUnitUsd)
+        : (Number(updates.shippingFee ?? existingOrderForCalc?.shippingFee ?? 0) || 0);
+      if (updates.sellShippingFeeUsd !== undefined || updates.shippingWeightKg !== undefined) {
+        updates.shippingFee = fee;
+      }
+      const disc = Number(updates.discountUsd ?? existingOrderForCalc?.discountUsd ?? 0) || 0;
+      const gross = round2(qty * price + fee);
+      if (disc > gross + 0.01) {
+        return res.status(400).json({ message: 'Discount cannot exceed the order total.' });
+      }
+      updates.totalPrice = Math.max(0, round2(gross - disc));
+      if (updates.totalPriceIqd === undefined) {
+        const rate = Number(updates.sellingExchangeRate ?? updates.exchangeRate ?? existingOrderForCalc?.sellingExchangeRate ?? existingOrderForCalc?.exchangeRate ?? 1500) || 1500;
+        const shipRate = Number(updates.sellShippingExchangeRate ?? updates.shippingExchangeRate ?? existingOrderForCalc?.sellShippingExchangeRate ?? existingOrderForCalc?.shippingExchangeRate ?? rate) || rate;
+        const sellIqd = Number(updates.sellingPriceIqd ?? existingOrderForCalc?.sellingPriceIqd ?? Math.round(price * rate)) || 0;
+        const sellShipUnitIqd = updates.sellShippingFeeIqd !== undefined
+          ? Number(updates.sellShippingFeeIqd)
+          : (existingOrderForCalc?.sellShippingFeeIqd !== undefined ? Number(existingOrderForCalc.sellShippingFeeIqd) : null);
+        const shipIqd = sellShipUnitIqd !== null
+          ? Math.round(weightMult * sellShipUnitIqd)
+          : (Number(updates.shippingFeeIqd ?? existingOrderForCalc?.shippingFeeIqd ?? Math.round(fee * shipRate)) || 0);
+        if (updates.sellShippingFeeIqd !== undefined || updates.shippingWeightKg !== undefined) {
+          updates.shippingFeeIqd = shipIqd;
+        }
+        const discIqd = Number(updates.discountIqd ?? existingOrderForCalc?.discountIqd ?? Math.round(disc * rate)) || 0;
+        updates.totalPriceIqd = Math.max(0, Math.round(qty * sellIqd + shipIqd - discIqd));
+      }
     }
 
     let finalUpdated: any = null;

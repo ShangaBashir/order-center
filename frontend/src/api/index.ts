@@ -1,6 +1,6 @@
 import { WebsiteContent } from '../types';
 import axios from 'axios';
-import { AdminOrder, PublicTrackingData, AdminUser, OrderStatus, Customer } from '../types';
+import { AdminOrder, PublicTrackingData, AdminUser, OrderStatus, Customer, AdminInvoice } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -2520,10 +2520,11 @@ export const linkRequestApi = {
   }
 };
 
-// Site settings: website section switches and the shared USD->IQD exchange rate
+// Site settings: website section switches, shared USD->IQD exchange rate, and shipping methods
 export interface AdminSiteSettings {
   featureFlags: Record<string, boolean>;
   exchangeRate: { usdToIqd: number; updatedAt: string | null; updatedBy: string };
+  shippingMethods: string[];
   saved: boolean;
   defaults?: Record<string, boolean>;
 }
@@ -2537,12 +2538,82 @@ export const settingsApi = {
       throw apiError(err, 'Could not load settings.');
     }
   },
-  async save(patch: { featureFlags?: Record<string, boolean>; exchangeRate?: { usdToIqd: number } }): Promise<AdminSiteSettings> {
+  async save(patch: {
+    featureFlags?: Record<string, boolean>;
+    exchangeRate?: { usdToIqd: number };
+    shippingMethods?: string[];
+  }): Promise<AdminSiteSettings> {
     try {
       const res = await api.put('/settings', patch);
       return res.data;
     } catch (err) {
       throw apiError(err, 'Settings could not be saved.');
+    }
+  },
+  async getShippingMethods(): Promise<string[]> {
+    try {
+      const res = await api.get('/settings/shipping-methods');
+      return Array.isArray(res.data?.shippingMethods) ? res.data.shippingMethods : [];
+    } catch (err) {
+      throw apiError(err, 'Could not load shipping methods.');
+    }
+  },
+  async addShippingMethod(name: string): Promise<{ message: string; added: string; shippingMethods: string[] }> {
+    try {
+      const res = await api.post('/settings/shipping-methods', { name });
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not add shipping method.');
+    }
+  },
+  async removeShippingMethod(name: string): Promise<{ message: string; removed: string; shippingMethods: string[] }> {
+    try {
+      const res = await api.delete(`/settings/shipping-methods/${encodeURIComponent(name)}`);
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not remove shipping method.');
+    }
+  },
+};
+
+export const invoiceApi = {
+  async getInvoices(search?: string): Promise<AdminInvoice[]> {
+    try {
+      const res = await api.get('/invoices', { params: search ? { search } : undefined });
+      return Array.isArray(res.data) ? res.data : [];
+    } catch (err) {
+      throw apiError(err, 'Could not load invoices.');
+    }
+  },
+  async getInvoice(id: string): Promise<AdminInvoice> {
+    try {
+      const res = await api.get(`/invoices/${encodeURIComponent(id)}`);
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not load invoice.');
+    }
+  },
+  async createInvoice(payload: Partial<AdminInvoice>): Promise<AdminInvoice> {
+    try {
+      const res = await api.post('/invoices', payload);
+      return res.data.invoice || res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not create invoice.');
+    }
+  },
+  async updateInvoice(id: string, payload: Partial<AdminInvoice>): Promise<AdminInvoice> {
+    try {
+      const res = await api.put(`/invoices/${encodeURIComponent(id)}`, payload);
+      return res.data.invoice || res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not update invoice.');
+    }
+  },
+  async deleteInvoice(id: string): Promise<void> {
+    try {
+      await api.delete(`/invoices/${encodeURIComponent(id)}`);
+    } catch (err) {
+      throw apiError(err, 'Could not delete invoice.');
     }
   },
 };

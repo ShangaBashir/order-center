@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  X, ExternalLink, Truck, User, Package, Edit, Trash2
+  X, ExternalLink, Truck, User, Package, Edit, Trash2, MessageSquare, Lock
 } from 'lucide-react';
 import { AdminOrder, OrderStatus } from '../types';
 import { StatusTimeline } from './StatusTimeline';
@@ -255,26 +255,97 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
                   <span className="text-slate-400 block text-[11px] font-semibold">Quantity</span>
-                  <span className="font-bold text-slate-800 text-sm mt-0.5 block">{order.quantity || 1}</span>
+                  <span className="font-bold text-slate-800 text-sm mt-0.5 block font-mono">{order.quantity || 1}</span>
                 </div>
                 <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-                  <span className="text-slate-400 block text-[11px] font-semibold">Unit Price</span>
-                  <span className="font-bold text-slate-800 text-sm mt-0.5 block">
-                    {order.currency === 'IQD' ? `${(order.productPrice || 0).toLocaleString()} IQD` : `$${(order.productPrice || 0).toFixed(2)}`}
+                  <span className="text-slate-400 block text-[11px] font-semibold">Cost Price</span>
+                  <span className="font-bold text-slate-800 text-xs mt-0.5 block font-mono">
+                    ${(order.costPriceUsd || 0).toFixed(2)}
                   </span>
+                  <span className="text-[11px] text-slate-600 block font-mono">
+                    {(order.costPriceIqd ?? Math.round((order.costPriceUsd || 0) * (order.costExchangeRate || order.exchangeRate || usdToIqdRate))).toLocaleString()} IQD
+                  </span>
+                  {order.costExchangeRate ? (
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      1 USD = {order.costExchangeRate.toLocaleString()} IQD
+                    </span>
+                  ) : null}
+                </div>
+                <div className="bg-amber-50/40 p-3 rounded-lg border border-[#D4AF37]/40">
+                  <span className="text-slate-500 block text-[11px] font-semibold">Selling Price</span>
+                  <span className="font-bold text-slate-900 text-xs mt-0.5 block font-mono">
+                    ${(order.sellingPriceUsd ?? order.productPrice ?? 0).toFixed(2)}
+                  </span>
+                  <span className="text-[11px] text-slate-700 block font-mono">
+                    {(order.sellingPriceIqd ?? Math.round((order.sellingPriceUsd ?? order.productPrice ?? 0) * (order.sellingExchangeRate || order.exchangeRate || usdToIqdRate))).toLocaleString()} IQD
+                  </span>
+                  {order.sellingExchangeRate ? (
+                    <span className="text-[10px] text-slate-500 block mt-0.5">
+                      1 USD = {order.sellingExchangeRate.toLocaleString()} IQD
+                    </span>
+                  ) : null}
+                </div>
+                <div className="bg-emerald-50/40 p-3 rounded-lg border border-emerald-200">
+                  <span className="text-emerald-700 block text-[11px] font-semibold">Discount</span>
+                  <span className="font-bold text-emerald-700 text-xs mt-0.5 block font-mono">
+                    -${(order.discountUsd || 0).toFixed(2)}
+                  </span>
+                  <span className="text-[11px] text-emerald-700/80 block font-mono">
+                    -{(order.discountIqd ?? Math.round((order.discountUsd || 0) * (order.discountExchangeRate || order.exchangeRate || usdToIqdRate))).toLocaleString()} IQD
+                  </span>
+                  {order.discountExchangeRate ? (
+                    <span className="text-[10px] text-slate-500 block mt-0.5">
+                      1 USD = {order.discountExchangeRate.toLocaleString()} IQD
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="bg-sky-50/40 p-3 rounded-lg border border-sky-200/80 space-y-0.5">
+                  <span className="text-slate-500 block text-[11px] font-semibold">
+                    Shipping Fee{order.shippingWeightKg && order.shippingWeightKg > 0 ? ` (${order.shippingWeightKg} kg)` : ''}
+                  </span>
+                  <span className="font-bold text-slate-800 text-xs block font-mono">
+                    Sell: ${(order.shippingFee || 0).toFixed(2)} ({(order.shippingFeeIqd ?? Math.round((order.shippingFee || 0) * (order.sellShippingExchangeRate || order.shippingExchangeRate || order.exchangeRate || usdToIqdRate))).toLocaleString()} IQD)
+                  </span>
+                  {(order.costShippingFeeUsd || 0) > 0 && (() => {
+                    const wMult = order.shippingWeightKg && order.shippingWeightKg > 0 ? order.shippingWeightKg : 1;
+                    const costShipUsd = Math.round(wMult * (order.costShippingFeeUsd || 0) * 100) / 100;
+                    const costShipIqd = Math.round(wMult * (order.costShippingFeeIqd ?? Math.round((order.costShippingFeeUsd || 0) * (order.costShippingExchangeRate || order.exchangeRate || usdToIqdRate))));
+                    return (
+                      <span className="text-[11px] text-slate-600 block font-mono">
+                        Cost: ${costShipUsd.toFixed(2)} ({costShipIqd.toLocaleString()} IQD)
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-                  <span className="text-slate-400 block text-[11px] font-semibold">Shipping Fee</span>
-                  <span className="font-bold text-slate-800 text-sm mt-0.5 block">
-                    {order.currency === 'IQD' ? `${(order.shippingFee || 0).toLocaleString()} IQD` : `$${(order.shippingFee || 0).toFixed(2)}`}
-                  </span>
+                  <span className="text-slate-400 block text-[11px] font-semibold">Estimated Profit</span>
+                  {(() => {
+                    const q = order.quantity || 1;
+                    const sellU = order.sellingPriceUsd ?? order.productPrice ?? 0;
+                    const costU = order.costPriceUsd || 0;
+                    const wMult = order.shippingWeightKg && order.shippingWeightKg > 0 ? order.shippingWeightKg : 1;
+                    const shipSell = order.shippingFee || 0;
+                    const shipCost = Math.round(wMult * (order.costShippingFeeUsd || 0) * 100) / 100;
+                    const discU = order.discountUsd || 0;
+                    const prof = Math.round((q * sellU + shipSell - q * costU - shipCost - discU) * 100) / 100;
+                    return (
+                      <span className={`font-bold text-sm mt-0.5 block font-mono ${prof >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                        {prof >= 0 ? '+' : ''}${prof.toFixed(2)}
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div className="p-3 rounded-lg border border-[#D4AF37]/50 bg-amber-50/40">
                   <span className="text-slate-500 block text-[11px] font-semibold">Total Price</span>
-                  <span className="font-extrabold text-[#711612] text-sm mt-0.5 block">
-                    {order.currency === 'IQD'
-                      ? `${(order.totalPrice || 0).toLocaleString()} IQD ($${((order.totalPrice || 0) / (usdToIqdRate || 1500)).toFixed(2)})`
-                      : formatPriceWithIqd(order.totalPrice || 0).combinedStr
+                  <span className="font-extrabold text-[#711612] text-sm mt-0.5 block font-mono">
+                    {order.totalPriceIqd !== undefined && order.totalPriceIqd > 0
+                      ? `$${(order.totalPrice || 0).toFixed(2)} (${order.totalPriceIqd.toLocaleString()} IQD)`
+                      : order.currency === 'IQD'
+                        ? `${(order.totalPrice || 0).toLocaleString()} IQD ($${((order.totalPrice || 0) / (usdToIqdRate || 1500)).toFixed(2)})`
+                        : formatPriceWithIqd(order.totalPrice || 0).combinedStr
                     }
                   </span>
                   {order.exchangeRate ? (
@@ -288,11 +359,35 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
           </div>
 
 
-          {/* ORDER NOTES */}
-          {order.notes && (
-            <div className="bg-amber-50/60 p-4 rounded-lg border border-[#D4AF37]/40 shadow-sm space-y-1 text-slate-800 text-xs">
-              <span className="font-bold text-[#711612] block uppercase tracking-wider">Order Notes</span>
-              <p className="whitespace-pre-wrap">{order.notes}</p>
+          {/* CUSTOMER NOTE & INTERNAL NOTE (Clearly Separated) */}
+          {(order.customerNote || order.internalNote || order.notes) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {order.customerNote && (
+                <div className="bg-sky-50/70 p-4 rounded-lg border border-sky-200 shadow-sm space-y-1 text-slate-800 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sky-900 uppercase tracking-wider inline-flex items-center gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5 text-sky-600" />
+                      Customer Note
+                    </span>
+                  </div>
+                  <p className="whitespace-pre-wrap pt-1">{order.customerNote}</p>
+                </div>
+              )}
+
+              {(order.internalNote || order.notes) && (
+                <div className="bg-amber-50/60 p-4 rounded-lg border border-[#D4AF37]/40 shadow-sm space-y-1 text-slate-800 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#711612] uppercase tracking-wider inline-flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-[#711612]" />
+                      Internal Note
+                    </span>
+                    <span className="text-[10px] font-semibold text-[#711612] bg-white/80 border border-[#D4AF37]/50 px-2 py-0.5 rounded-full">
+                      Admin Only
+                    </span>
+                  </div>
+                  <p className="whitespace-pre-wrap pt-1">{order.internalNote || order.notes}</p>
+                </div>
+              )}
             </div>
           )}
 

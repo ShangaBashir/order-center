@@ -75,7 +75,7 @@ router.get('/:orderId', async (req, res) => {
       return res.status(r.status).json(r.body);
     }
 
-    // Return customer-safe public view
+    // Return customer-safe public view (never includes customerNote, internalNote, notes, or cost price fields)
     const publicData = {
       orderId: order.orderId,
       customerId: order.customerId,
@@ -85,6 +85,9 @@ router.get('/:orderId', async (req, res) => {
       quantity: order.quantity,
       currency: order.currency,
       totalPrice: order.totalPrice,
+      totalPriceIqd: order.totalPriceIqd,
+      discountUsd: order.discountUsd || 0,
+      discountIqd: order.discountIqd || 0,
       originCountry: order.originCountry,
       destinationCountry: order.destinationCountry,
       shippingMethod: order.shippingMethod,

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, Settings, LogOut, ShieldCheck, X, Globe, Link2, DatabaseBackup
+  LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, Settings, LogOut, ShieldCheck, X, Globe, Link2, FileText
 } from 'lucide-react';
 import { linkRequestApi } from '../api';
 import { useAuth } from '../context/AuthContext';
@@ -31,8 +31,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
   // Owner switches (Admin -> Settings -> Website sections): Members portal / Members chat
   const membersOn = useFeature('membersPortal');
   const chatOn = useFeature('membersChat') && membersOn;
-  // Owner switch: "Download all data" (adminDataExport)
-  const dataExportOn = useFeature('adminDataExport');
 
   const refreshUnread = useCallback(async () => {
     if (!chatOn || !user?.id || (!isAdmin && !isStaff && !isMember)) return;
@@ -92,15 +90,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
 
   const navItems = [
     { path: '/admin', label: 'Dashboard', icon: LayoutDashboard, exact: true },
+    { path: '/admin/customers', label: 'Customers', icon: Users },
     { path: '/admin/orders', label: 'Orders', icon: ShoppingBag },
     { path: '/admin/add-order', label: 'Add Order', icon: PlusCircle },
     { path: '/admin/tracking', label: 'Tracking', icon: Search },
-    { path: '/admin/customers', label: 'Customers', icon: Users },
+    { path: '/admin/invoices', label: 'Invoices', icon: FileText },
     ...(linkReq.enabled || linkReq.pending > 0
       ? [{ path: '/admin/link-requests', label: 'Link Requests', icon: Link2, badge: linkReq.pending }]
       : []),
-    ...(dataExportOn ? [{ path: '/admin/data', label: 'Data & backup', icon: DatabaseBackup }] : []),
-    { path: '/admin/settings', label: 'Settings', icon: Settings },
   ] as { path: string; label: string; icon: any; exact?: boolean; badge?: number }[];
 
   const panelBadge = isAdmin ? 'Admin Panel' : isStaff ? 'Staff Panel' : 'Member Portal';
@@ -196,7 +193,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
         )}
       </nav>
 
-      {/* Bottom Footer Actions: Members (directly above Website CMS), Website CMS (Admin only) & Logout */}
+      {/* Bottom Footer Actions: Members, Website CMS, Settings (directly above Logout) & Logout */}
       <div className="p-4 border-t border-white/10 bg-black/40 backdrop-blur-md space-y-2">
         {isAdmin && (
           <>
@@ -219,6 +216,27 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
                     isActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
                   }`} />
                   <span>Website CMS</span>
+                </>
+              )}
+            </NavLink>
+
+            <NavLink
+              to="/admin/settings"
+              onClick={(e) => handleNavClick(e, '/admin/settings')}
+              className={({ isActive }) =>
+                `w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group relative ${
+                  isActive
+                    ? 'bg-gradient-to-r from-[#711612] to-[#8B1E1A] text-white shadow-lg shadow-[#711612]/30 border-l-4 border-[#D4AF37] font-semibold'
+                    : 'text-slate-300 hover:text-white hover:bg-white/10 hover:translate-x-0.5'
+                }`
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <Settings className={`w-4 h-4 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                    isActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
+                  }`} />
+                  <span>Settings</span>
                 </>
               )}
             </NavLink>

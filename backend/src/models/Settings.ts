@@ -7,6 +7,7 @@ export interface ISettingsDoc extends Document {
   key: string;
   featureFlags: Record<string, boolean>;
   exchangeRate?: { usdToIqd: number; updatedAt?: Date; updatedBy?: string };
+  shippingMethods?: string[];
   updatedAt?: Date;
 }
 
@@ -18,6 +19,10 @@ const SettingsSchema: Schema = new Schema(
       usdToIqd: { type: Number, min: 1 },
       updatedAt: { type: Date },
       updatedBy: { type: String, default: '' },
+    },
+    shippingMethods: {
+      type: [String],
+      default: undefined,
     },
   },
   { timestamps: true, minimize: false, collection: 'settings' }

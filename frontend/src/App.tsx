@@ -21,6 +21,7 @@ const AdminDashboard = lazy(() => import('./pages/AdminDashboard').then((m) => (
 const AdminOrders = lazy(() => import('./pages/AdminOrders').then((m) => ({ default: m.AdminOrders })));
 const AdminAddOrder = lazy(() => import('./pages/AdminAddOrder').then((m) => ({ default: m.AdminAddOrder })));
 const AdminTracking = lazy(() => import('./pages/AdminTracking').then((m) => ({ default: m.AdminTracking })));
+const AdminInvoices = lazy(() => import('./pages/AdminInvoices').then((m) => ({ default: m.AdminInvoices })));
 const AdminCustomers = lazy(() => import('./pages/AdminCustomers').then((m) => ({ default: m.AdminCustomers })));
 const AdminLinkRequests = lazy(() => import('./pages/AdminLinkRequests').then((m) => ({ default: m.AdminLinkRequests })));
 const AddCustomerPage = lazy(() => import('./pages/AddCustomerPage').then((m) => ({ default: m.AddCustomerPage })));
@@ -84,6 +85,7 @@ function MainLayout() {
           <Route path="/admin/orders" element={<RequireAdmin><AdminOrders /></RequireAdmin>} />
           <Route path="/admin/add-order" element={<RequireAdmin><AdminAddOrder /></RequireAdmin>} />
           <Route path="/admin/tracking" element={<RequireAdmin><AdminTracking /></RequireAdmin>} />
+          <Route path="/admin/invoices" element={<RequireAdmin><AdminInvoices /></RequireAdmin>} />
           <Route path="/admin/customers" element={<RequireAdmin><AdminCustomers /></RequireAdmin>} />
           <Route path="/admin/link-requests" element={<RequireAdmin><AdminLinkRequests /></RequireAdmin>} />
           <Route path="/admin/add-customer" element={<RequireAdmin><AddCustomerPage /></RequireAdmin>} />

@@ -1,6 +1,7 @@
-﻿import React, { useEffect, useState } from 'react';
-import { Save, CheckCircle2, DollarSign, Calculator, Database, Download, AlertCircle, RefreshCw, ToggleRight } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Save, CheckCircle2, DollarSign, Calculator, Database, Download, AlertCircle, RefreshCw, ToggleRight, Truck } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
+import { ShippingMethodManagerPanel } from '../components/ShippingMethodManager';
 import { useSettings } from '../context/SettingsContext';
 import { useFeatureFlags, FEATURE_FLAGS } from '../context/FeatureFlagsContext';
 import { settingsApi, AdminSiteSettings } from '../api';
@@ -32,7 +33,7 @@ export const AdminSettings: React.FC = () => {
     try {
       const s = await settingsApi.getAdmin();
       setServerSettings(s);
-      apply({ featureFlags: s.featureFlags, exchangeRate: { usdToIqd: s.exchangeRate.usdToIqd } });
+      apply({ featureFlags: s.featureFlags, exchangeRate: { usdToIqd: s.exchangeRate.usdToIqd }, shippingMethods: s.shippingMethods });
       if (!rateTouched) setRateInput(s.exchangeRate.usdToIqd);
     } catch (err: any) {
       setSettingsLoadError(err?.message || 'Could not load settings.');
@@ -240,6 +241,20 @@ export const AdminSettings: React.FC = () => {
             </button>
           </div>
         </form>
+
+        {/* SHIPPING METHODS MANAGEMENT */}
+        <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-6 space-y-4" data-testid="shipping-methods-settings">
+          <div className="border-b pb-2">
+            <h3 className="text-sm font-bold text-[#711612] uppercase tracking-wider flex items-center gap-2">
+              <Truck className="w-4 h-4 text-[#D4AF37]" />
+              <span>Shipping Methods</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Add or remove shipping methods available in the Add Order and Edit Order forms. Changes apply immediately.
+            </p>
+          </div>
+          <ShippingMethodManagerPanel />
+        </div>
 
         {/* WEBSITE SECTIONS: owner on/off switches, no new release needed */}
         <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-6 space-y-4" data-testid="website-sections">

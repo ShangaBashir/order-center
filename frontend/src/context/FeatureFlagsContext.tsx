@@ -126,16 +126,25 @@ export const FEATURE_FLAGS: FeatureFlagInfo[] = [
 
 const DEFAULT_FLAGS: Record<string, boolean> = Object.fromEntries(FEATURE_FLAGS.map(f => [f.name, f.defaultOn]));
 export const DEFAULT_USD_TO_IQD = 1500;
+export const DEFAULT_SHIPPING_METHODS: string[] = [
+  'Express Air',
+  'Standard Air',
+  'Express Cargo',
+  'Standard Cargo',
+  'Sea Freight',
+];
 const CACHE_KEY = 'ordercenter_public_settings_cache';
 
 interface PublicSettings {
   featureFlags: Record<string, boolean>;
   exchangeRate: { usdToIqd: number; updatedAt?: string | null };
+  shippingMethods?: string[];
 }
 
 interface FeatureFlagsContextType {
   flags: Record<string, boolean>;
   usdToIqd: number;
+  shippingMethods: string[];
   loaded: boolean;
   reload: () => Promise<void>;
   apply: (s: Partial<PublicSettings>) => void;
@@ -153,6 +162,7 @@ const readCache = (): PublicSettings | null => {
 const FeatureFlagsContext = createContext<FeatureFlagsContextType>({
   flags: DEFAULT_FLAGS,
   usdToIqd: DEFAULT_USD_TO_IQD,
+  shippingMethods: DEFAULT_SHIPPING_METHODS,
   loaded: false,
   reload: async () => {},
   apply: () => {},
@@ -163,18 +173,28 @@ export const FeatureFlagsProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const cached = readCache();
   const [flags, setFlags] = useState<Record<string, boolean>>({ ...DEFAULT_FLAGS, ...(cached?.featureFlags || {}) });
   const [usdToIqd, setUsdToIqd] = useState<number>(Number(cached?.exchangeRate?.usdToIqd) > 0 ? Number(cached!.exchangeRate.usdToIqd) : DEFAULT_USD_TO_IQD);
+  const [shippingMethods, setShippingMethods] = useState<string[]>(
+    Array.isArray(cached?.shippingMethods) ? cached!.shippingMethods : DEFAULT_SHIPPING_METHODS
+  );
   const [loaded, setLoaded] = useState(false);
 
   const apply = useCallback((s: Partial<PublicSettings>) => {
     const nextFlags = { ...DEFAULT_FLAGS, ...(s.featureFlags || {}) };
     const rate = Number(s.exchangeRate?.usdToIqd);
+    const hasShipping = Array.isArray(s.shippingMethods);
     if (s.featureFlags) setFlags(nextFlags);
     if (rate > 0) setUsdToIqd(rate);
+    if (hasShipping) setShippingMethods(s.shippingMethods!);
     try {
-      const prev = readCache() || { featureFlags: {}, exchangeRate: { usdToIqd: DEFAULT_USD_TO_IQD } };
+      const prev = readCache() || {
+        featureFlags: {},
+        exchangeRate: { usdToIqd: DEFAULT_USD_TO_IQD },
+        shippingMethods: DEFAULT_SHIPPING_METHODS,
+      };
       localStorage.setItem(CACHE_KEY, JSON.stringify({
         featureFlags: s.featureFlags ? nextFlags : prev.featureFlags,
         exchangeRate: rate > 0 ? { usdToIqd: rate } : prev.exchangeRate,
+        shippingMethods: hasShipping ? s.shippingMethods : prev.shippingMethods,
       }));
     } catch (e) {}
   }, []);
@@ -192,7 +212,7 @@ export const FeatureFlagsProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   useEffect(() => {
     reload();
-    // Another device may change the rate or a switch: refresh when the tab comes back and every minute
+    // Another device may change the rate, shipping methods, or a switch: refresh when the tab comes back and every minute
     const onFocus = () => { if (document.visibilityState !== 'hidden') reload(); };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
@@ -205,7 +225,7 @@ export const FeatureFlagsProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, [reload]);
 
   return (
-    <FeatureFlagsContext.Provider value={{ flags, usdToIqd, loaded, reload, apply }}>
+    <FeatureFlagsContext.Provider value={{ flags, usdToIqd, shippingMethods, loaded, reload, apply }}>
       {children}
     </FeatureFlagsContext.Provider>
   );

@@ -48,9 +48,42 @@ export interface AdminOrder {
   productImage?: string;
   quantity: number;
   productPrice: number;
+  shippingWeightKg?: number;
   shippingFee: number;
+  shippingFeeIqd?: number;
+  shippingExchangeRate?: number;
+  shippingSourceCurrency?: 'USD' | 'IQD';
+  // Cost Shipping Fee (Admin-only)
+  costShippingFeeUsd?: number;
+  costShippingFeeIqd?: number;
+  costShippingExchangeRate?: number;
+  costShippingSourceCurrency?: 'USD' | 'IQD';
+  // Sell Shipping Fee
+  sellShippingFeeUsd?: number;
+  sellShippingFeeIqd?: number;
+  sellShippingExchangeRate?: number;
+  sellShippingSourceCurrency?: 'USD' | 'IQD';
   totalPrice: number;
+  totalPriceIqd?: number;
   currency: string;
+  // Product Cost Price (Admin-only)
+  costPriceUsd?: number;
+  costPriceIqd?: number;
+  costExchangeRate?: number;
+  costFullAmount?: boolean;
+  costSourceCurrency?: 'USD' | 'IQD';
+  // Product Selling Price
+  sellingPriceUsd?: number;
+  sellingPriceIqd?: number;
+  sellingExchangeRate?: number;
+  sellingFullAmount?: boolean;
+  sellingSourceCurrency?: 'USD' | 'IQD';
+  // Discount
+  discountUsd?: number;
+  discountIqd?: number;
+  discountExchangeRate?: number;
+  discountFullAmount?: boolean;
+  discountSourceCurrency?: 'USD' | 'IQD';
   originCountry: string;
   destinationCountry: string;
   shippingMethod: string;
@@ -59,6 +92,8 @@ export interface AdminOrder {
   approximateDeliveryDate?: string;
   status: OrderStatus;
   statusHistory: StatusHistoryItem[];
+  customerNote?: string;
+  internalNote?: string;
   notes?: string;
   // USD->IQD rate used when the order was saved (older orders do not have it)
   exchangeRate?: number;
@@ -76,6 +111,9 @@ export interface PublicTrackingData {
   quantity: number;
   currency: string;
   totalPrice: number;
+  totalPriceIqd?: number;
+  discountUsd?: number;
+  discountIqd?: number;
   originCountry: string;
   destinationCountry: string;
   shippingMethod: string;
@@ -325,6 +363,38 @@ export interface Customer {
   totalSpent?: number;
   archived?: boolean;
   archivedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface InvoiceItem {
+  productName: string;
+  quantity: number;
+  unitPriceUsd: number;
+  unitPriceIqd: number;
+  totalUsd: number;
+  totalIqd: number;
+}
+
+export interface AdminInvoice {
+  _id?: string;
+  invoiceId: string; // 6-digit YYMMDD
+  invoiceDate: string; // YYYY-MM-DD
+  customerId?: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  exchangeRate: number;
+  items: InvoiceItem[];
+  subtotalUsd: number;
+  subtotalIqd: number;
+  discountUsd: number;
+  discountIqd: number;
+  advancePaymentUsd: number;
+  advancePaymentIqd: number;
+  remainingBalanceUsd: number;
+  remainingBalanceIqd: number;
+  notes: string;
   createdAt?: string;
   updatedAt?: string;
 }

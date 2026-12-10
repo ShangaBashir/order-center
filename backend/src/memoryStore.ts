@@ -29,9 +29,37 @@ export interface OrderData {
   productImage: string;
   quantity: number;
   productPrice: number;
+  shippingWeightKg?: number;
   shippingFee: number;
+  shippingFeeIqd?: number;
+  shippingExchangeRate?: number;
+  shippingSourceCurrency?: 'USD' | 'IQD';
+  costShippingFeeUsd?: number;
+  costShippingFeeIqd?: number;
+  costShippingExchangeRate?: number;
+  costShippingSourceCurrency?: 'USD' | 'IQD';
+  sellShippingFeeUsd?: number;
+  sellShippingFeeIqd?: number;
+  sellShippingExchangeRate?: number;
+  sellShippingSourceCurrency?: 'USD' | 'IQD';
   totalPrice: number;
+  totalPriceIqd?: number;
   currency: string;
+  costPriceUsd?: number;
+  costPriceIqd?: number;
+  costExchangeRate?: number;
+  costFullAmount?: boolean;
+  costSourceCurrency?: 'USD' | 'IQD';
+  sellingPriceUsd?: number;
+  sellingPriceIqd?: number;
+  sellingExchangeRate?: number;
+  sellingFullAmount?: boolean;
+  sellingSourceCurrency?: 'USD' | 'IQD';
+  discountUsd?: number;
+  discountIqd?: number;
+  discountExchangeRate?: number;
+  discountFullAmount?: boolean;
+  discountSourceCurrency?: 'USD' | 'IQD';
   originCountry: string;
   destinationCountry: string;
   shippingMethod: string;
@@ -40,7 +68,10 @@ export interface OrderData {
   approximateDeliveryDate?: string;
   status: string;
   statusHistory: Array<{ status: string; date: string | Date; note?: string }>;
+  customerNote?: string;
+  internalNote?: string;
   notes?: string;
+  exchangeRate?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -432,9 +463,37 @@ class MemoryStore {
       productImage: data.productImage || '',
       quantity: Number(data.quantity) || 1,
       productPrice: Number(data.productPrice) || 0,
+      shippingWeightKg: Number(data.shippingWeightKg) || 0,
       shippingFee: Number(data.shippingFee) || 0,
-      totalPrice: data.totalPrice !== undefined ? Number(data.totalPrice) : ((Number(data.quantity) || 1) * (Number(data.productPrice) || 0) + (Number(data.shippingFee) || 0)),
+      shippingFeeIqd: Number(data.shippingFeeIqd) || 0,
+      ...(data.shippingExchangeRate ? { shippingExchangeRate: Number(data.shippingExchangeRate) } : {}),
+      shippingSourceCurrency: data.shippingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+      costShippingFeeUsd: Number(data.costShippingFeeUsd) || 0,
+      costShippingFeeIqd: Number(data.costShippingFeeIqd) || 0,
+      ...(data.costShippingExchangeRate ? { costShippingExchangeRate: Number(data.costShippingExchangeRate) } : {}),
+      costShippingSourceCurrency: data.costShippingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+      sellShippingFeeUsd: data.sellShippingFeeUsd !== undefined ? Number(data.sellShippingFeeUsd) : (Number(data.shippingFee) || 0),
+      sellShippingFeeIqd: data.sellShippingFeeIqd !== undefined ? Number(data.sellShippingFeeIqd) : (Number(data.shippingFeeIqd) || 0),
+      ...(data.sellShippingExchangeRate ? { sellShippingExchangeRate: Number(data.sellShippingExchangeRate) } : {}),
+      sellShippingSourceCurrency: data.sellShippingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+      totalPrice: data.totalPrice !== undefined ? Number(data.totalPrice) : Math.max(0, (Number(data.quantity) || 1) * (Number(data.productPrice) || 0) + (Number(data.shippingFee) || 0) - (Number(data.discountUsd) || 0)),
+      totalPriceIqd: data.totalPriceIqd !== undefined ? Number(data.totalPriceIqd) : undefined,
       currency: data.currency || 'USD',
+      costPriceUsd: Number(data.costPriceUsd) || 0,
+      costPriceIqd: Number(data.costPriceIqd) || 0,
+      ...(data.costExchangeRate ? { costExchangeRate: Number(data.costExchangeRate) } : {}),
+      costFullAmount: data.costFullAmount !== undefined ? Boolean(data.costFullAmount) : true,
+      costSourceCurrency: data.costSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+      sellingPriceUsd: data.sellingPriceUsd !== undefined ? Number(data.sellingPriceUsd) : (Number(data.productPrice) || 0),
+      sellingPriceIqd: Number(data.sellingPriceIqd) || 0,
+      ...(data.sellingExchangeRate ? { sellingExchangeRate: Number(data.sellingExchangeRate) } : {}),
+      sellingFullAmount: data.sellingFullAmount !== undefined ? Boolean(data.sellingFullAmount) : true,
+      sellingSourceCurrency: data.sellingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+      discountUsd: Number(data.discountUsd) || 0,
+      discountIqd: Number(data.discountIqd) || 0,
+      ...(data.discountExchangeRate ? { discountExchangeRate: Number(data.discountExchangeRate) } : {}),
+      discountFullAmount: data.discountFullAmount !== undefined ? Boolean(data.discountFullAmount) : true,
+      discountSourceCurrency: data.discountSourceCurrency === 'IQD' ? 'IQD' : 'USD',
       originCountry: data.originCountry || 'China',
       destinationCountry: data.destinationCountry || 'Iraq',
       shippingMethod: data.shippingMethod || 'Express Air',
@@ -449,7 +508,10 @@ class MemoryStore {
           note: 'Order registered in admin dashboard'
         }
       ],
+      customerNote: data.customerNote || '',
+      internalNote: data.internalNote || '',
       notes: data.notes || '',
+      ...(data.exchangeRate ? { exchangeRate: Number(data.exchangeRate) } : {}),
       ...(data.clientRequestId ? { clientRequestId: data.clientRequestId } : {}),
       createdAt: data.createdAt || now,
       updatedAt: data.updatedAt || now,

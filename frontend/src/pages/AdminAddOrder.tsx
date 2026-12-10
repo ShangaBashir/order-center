@@ -1,22 +1,141 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  PlusCircle, CheckCircle2, Copy, RefreshCw, User, Package, Truck, ArrowLeft, UserCheck, Hash
+  PlusCircle, Plus, Trash2, CheckCircle2, Copy, RefreshCw, User, Package, Truck, ArrowLeft, UserCheck, Hash, Settings2, MessageSquare, Lock
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ProductPhotoInput } from '../components/ProductPhotoInput';
+import {
+  DualCurrencyPriceInput,
+  ShippingFeeGroup,
+  MonetarySectionState,
+  createMonetaryState,
+  parseMonetaryNumber,
+  parseValidRate,
+  roundUsd,
+  validateMonetarySection,
+} from '../components/DualCurrencyPriceInput';
+import { ShippingMethodManagerModal } from '../components/ShippingMethodManager';
+import { ConfirmModal } from '../components/ConfirmModal';
 import { orderApi, customerApi } from '../api';
 import { Customer, OrderStatus } from '../types';
 import { useSettings } from '../context/SettingsContext';
 import { useUnsavedChangesCheck } from '../context/NavigationGuardContext';
 import { formatPhoneNumber } from '../utils/formatters';
 
+interface ProductOrderItem {
+  id: string;
+  productName: string;
+  productUrl: string;
+  productImage: string;
+  quantity: number;
+  shippingWeightKg: string;
+  costSection: MonetarySectionState;
+  sellingSection: MonetarySectionState;
+  costShippingSection: MonetarySectionState;
+  sellShippingSection: MonetarySectionState;
+  discountSection: MonetarySectionState;
+  ratesTouched: {
+    cost: boolean;
+    selling: boolean;
+    costShipping: boolean;
+    sellShipping: boolean;
+    discount: boolean;
+  };
+}
+
+interface CreatedOrderEntry {
+  orderId: string;
+  productName: string;
+}
+
+const createProductItem = (defaultRate: number): ProductOrderItem => ({
+  id: `item-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+  productName: '',
+  productUrl: '',
+  productImage: '',
+  quantity: 0,
+  shippingWeightKg: '',
+  costSection: createMonetaryState(0, 0, defaultRate, 'USD'),
+  sellingSection: createMonetaryState(0, 0, defaultRate, 'USD'),
+  costShippingSection: createMonetaryState(0, 0, defaultRate, 'USD'),
+  sellShippingSection: createMonetaryState(0, 0, defaultRate, 'USD'),
+  discountSection: createMonetaryState(0, 0, defaultRate, 'USD'),
+  ratesTouched: { cost: false, selling: false, costShipping: false, sellShipping: false, discount: false },
+});
+
+const computeItemTotals = (item: ProductOrderItem) => {
+  const qty = Number(item.quantity) || 0;
+  const weightKg = parseMonetaryNumber(item.shippingWeightKg);
+  const weightMult = weightKg > 0 ? weightKg : 1;
+
+  const costUnitUsd = roundUsd(parseMonetaryNumber(item.costSection.usd));
+  const costUnitIqd = Math.round(parseMonetaryNumber(item.costSection.iqd));
+  const sellingUnitUsd = roundUsd(parseMonetaryNumber(item.sellingSection.usd));
+  const sellingUnitIqd = Math.round(parseMonetaryNumber(item.sellingSection.iqd));
+
+  const costShippingUnitUsd = roundUsd(parseMonetaryNumber(item.costShippingSection.usd));
+  const costShippingUnitIqd = Math.round(parseMonetaryNumber(item.costShippingSection.iqd));
+  const sellShippingUnitUsd = roundUsd(parseMonetaryNumber(item.sellShippingSection.usd));
+  const sellShippingUnitIqd = Math.round(parseMonetaryNumber(item.sellShippingSection.iqd));
+
+  const costShippingTotalUsd = roundUsd(weightMult * costShippingUnitUsd);
+  const costShippingTotalIqd = Math.round(weightMult * costShippingUnitIqd);
+  const shippingTotalUsd = roundUsd(weightMult * sellShippingUnitUsd);
+  const shippingTotalIqd = Math.round(weightMult * sellShippingUnitIqd);
+
+  const discountUsd = roundUsd(parseMonetaryNumber(item.discountSection.usd));
+  const discountIqd = Math.round(parseMonetaryNumber(item.discountSection.iqd));
+
+  const costTotalUsd = roundUsd(qty * costUnitUsd);
+  const costTotalIqd = Math.round(qty * costUnitIqd);
+  const sellingTotalUsd = roundUsd(qty * sellingUnitUsd);
+  const sellingTotalIqd = Math.round(qty * sellingUnitIqd);
+
+  const grossTotalUsd = roundUsd(sellingTotalUsd + shippingTotalUsd);
+  const totalPriceUsd = Math.max(0, roundUsd(grossTotalUsd - discountUsd));
+  const totalPriceIqd = Math.max(0, Math.round(sellingTotalIqd + shippingTotalIqd - discountIqd));
+
+  const profitUsd = roundUsd(sellingTotalUsd + shippingTotalUsd - costTotalUsd - costShippingTotalUsd - discountUsd);
+  const profitIqd = Math.round(sellingTotalIqd + shippingTotalIqd - costTotalIqd - costShippingTotalIqd - discountIqd);
+
+  return {
+    qty,
+    weightKg,
+    costUnitUsd,
+    costUnitIqd,
+    sellingUnitUsd,
+    sellingUnitIqd,
+    costShippingUnitUsd,
+    costShippingUnitIqd,
+    sellShippingUnitUsd,
+    sellShippingUnitIqd,
+    costShippingTotalUsd,
+    costShippingTotalIqd,
+    shippingTotalUsd,
+    shippingTotalIqd,
+    discountUsd,
+    discountIqd,
+    costTotalUsd,
+    costTotalIqd,
+    sellingTotalUsd,
+    sellingTotalIqd,
+    grossTotalUsd,
+    totalPriceUsd,
+    totalPriceIqd,
+    profitUsd,
+    profitIqd,
+  };
+};
+
 export const AdminAddOrder: React.FC = () => {
   const navigate = useNavigate();
-  const { usdToIqdRate } = useSettings();
+  const { usdToIqdRate, shippingMethods, refreshShippingMethods } = useSettings();
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
+  const [manageShippingOpen, setManageShippingOpen] = useState(false);
+  const [pendingRemoveProduct, setPendingRemoveProduct] = useState<{ id: string; index: number; name: string } | null>(null);
 
   const [formData, setFormData] = useState({
     customerId: '',
@@ -25,14 +144,6 @@ export const AdminAddOrder: React.FC = () => {
     email: '',
     address: '',
 
-    productName: '',
-    productUrl: '',
-    productImage: '',
-    quantity: 0,
-    productPrice: 0,
-    productCurrency: 'USD',
-    shippingFee: 0,
-    shippingCurrency: 'USD',
     currency: 'USD',
 
     originCountry: '',
@@ -43,35 +154,115 @@ export const AdminAddOrder: React.FC = () => {
     approximateDeliveryDate: '',
 
     status: 'Purchased' as OrderStatus,
-    notes: '',
+    customerNote: '',
+    internalNote: '',
   });
 
+  // One or more product items sharing the same customer & shipping/status details
+  const [productItems, setProductItems] = useState<ProductOrderItem[]>(() => [
+    createProductItem(usdToIqdRate),
+  ]);
+  const [lastAddedItemId, setLastAddedItemId] = useState<string | null>(null);
+  const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  // Smoothly scroll down to a newly added product section right after it renders
+  useEffect(() => {
+    if (!lastAddedItemId) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const el = itemRefs.current[lastAddedItemId];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      setLastAddedItemId(null);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [lastAddedItemId, productItems]);
+
+  // If the site's default rate arrives asynchronously after initial mount, adopt it ONLY for untouched empty sections
+  useEffect(() => {
+    if (!(usdToIqdRate > 0)) return;
+    setProductItems(prev =>
+      prev.map(item => ({
+        ...item,
+        costSection:
+          !item.ratesTouched.cost && !item.costSection.usd && !item.costSection.iqd
+            ? { ...item.costSection, exchangeRate: String(usdToIqdRate) }
+            : item.costSection,
+        sellingSection:
+          !item.ratesTouched.selling && !item.sellingSection.usd && !item.sellingSection.iqd
+            ? { ...item.sellingSection, exchangeRate: String(usdToIqdRate) }
+            : item.sellingSection,
+        costShippingSection:
+          !item.ratesTouched.costShipping && !item.costShippingSection.usd && !item.costShippingSection.iqd
+            ? { ...item.costShippingSection, exchangeRate: String(usdToIqdRate) }
+            : item.costShippingSection,
+        sellShippingSection:
+          !item.ratesTouched.sellShipping && !item.sellShippingSection.usd && !item.sellShippingSection.iqd
+            ? { ...item.sellShippingSection, exchangeRate: String(usdToIqdRate) }
+            : item.sellShippingSection,
+        discountSection:
+          !item.ratesTouched.discount && !item.discountSection.usd && !item.discountSection.iqd
+            ? { ...item.discountSection, exchangeRate: String(usdToIqdRate) }
+            : item.discountSection,
+      }))
+    );
+  }, [usdToIqdRate]);
+
   const [submitting, setSubmitting] = useState(false);
-  const [createdResult, setCreatedResult] = useState<{ orderId: string; customerName: string } | null>(null);
+  const [createdResult, setCreatedResult] = useState<{
+    orders: CreatedOrderEntry[];
+    customerName: string;
+  } | null>(null);
+
+  const [photoProcessingMap, setPhotoProcessingMap] = useState<Record<string, boolean>>({});
+  const anyPhotoProcessing = Object.values(photoProcessingMap).some(Boolean);
+
+  const hasAnyProductInput = productItems.some(
+    item =>
+      item.productName ||
+      item.productUrl ||
+      item.shippingWeightKg ||
+      item.costSection.usd ||
+      item.sellingSection.usd ||
+      item.costShippingSection.usd ||
+      item.sellShippingSection.usd ||
+      item.discountSection.usd
+  );
+
   // Unsaved typed data (used if the admin session expires while filling in the form)
-  useUnsavedChangesCheck(!createdResult && !!(formData.customerName || formData.phone || formData.productName || formData.productUrl || formData.address));
-  const [copied, setCopied] = useState(false);
+  useUnsavedChangesCheck(
+    !createdResult &&
+      !!(
+        formData.customerName ||
+        formData.phone ||
+        formData.address ||
+        formData.customerNote ||
+        formData.internalNote ||
+        hasAnyProductInput
+      )
+  );
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
-  const [photoProcessing, setPhotoProcessing] = useState(false);
   // Blocks a second submit before React re-renders the disabled button (double click)
   const submittingRef = useRef(false);
-  // One id per order being filled in: if the same order is sent twice (double click, or saving
-  // again after a slow connection), the server returns the first order instead of a duplicate.
+  // One base id per form submission: each product item gets `${base}-${idx}` so retries never duplicate
   const newRequestId = () => `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const requestIdRef = useRef(newRequestId());
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        // No "next Order ID" preview: the real ID is assigned by the server when the order is saved
-        const custs = await customerApi.getCustomers();
+        const [custs] = await Promise.all([
+          customerApi.getCustomers(),
+          refreshShippingMethods().catch(() => []),
+        ]);
         setCustomers(custs);
       } catch (err) {
         console.error('Failed to load initial order data:', err);
       }
     };
     fetchData();
-  }, []);
+  }, [refreshShippingMethods]);
 
   const handleSelectCustomer = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const custId = e.target.value;
@@ -101,28 +292,67 @@ export const AdminAddOrder: React.FC = () => {
     }
   };
 
-  const qty = Number(formData.quantity) || 0;
-  const rawProdPrice = Number(formData.productPrice) || 0;
-  const rawShipFee = Number(formData.shippingFee) || 0;
+  const updateProductItem = (itemId: string, updater: (item: ProductOrderItem) => ProductOrderItem) => {
+    setProductItems(prev => prev.map(item => (item.id === itemId ? updater(item) : item)));
+  };
 
-  const productTotalUsd = formData.productCurrency === 'IQD'
-    ? (qty * rawProdPrice) / usdToIqdRate
-    : qty * rawProdPrice;
+  const handleAddProductItem = () => {
+    const newItem = createProductItem(usdToIqdRate);
+    setProductItems(prev => [...prev, newItem]);
+    setLastAddedItemId(newItem.id);
+  };
 
-  const shippingTotalUsd = formData.shippingCurrency === 'IQD'
-    ? rawShipFee / usdToIqdRate
-    : rawShipFee;
+  const handleRemoveProductItem = (itemId: string) => {
+    setProductItems(prev => (prev.length > 1 ? prev.filter(item => item.id !== itemId) : prev));
+    setPhotoProcessingMap(prev => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+  };
 
-  const totalPriceUsd = productTotalUsd + shippingTotalUsd;
-  const totalPriceIqd = Math.round(totalPriceUsd * usdToIqdRate);
+  // Combined totals across all product items (shown when > 1 product)
+  const itemCalculations = productItems.map(computeItemTotals);
+  const combinedTotals = itemCalculations.reduce(
+    (acc, cur) => ({
+      qty: acc.qty + cur.qty,
+      costUsd: roundUsd(acc.costUsd + cur.costTotalUsd),
+      costIqd: acc.costIqd + cur.costTotalIqd,
+      sellingUsd: roundUsd(acc.sellingUsd + cur.sellingTotalUsd),
+      sellingIqd: acc.sellingIqd + cur.sellingTotalIqd,
+      shippingUsd: roundUsd(acc.shippingUsd + cur.shippingTotalUsd),
+      shippingIqd: acc.shippingIqd + cur.shippingTotalIqd,
+      discountUsd: roundUsd(acc.discountUsd + cur.discountUsd),
+      discountIqd: acc.discountIqd + cur.discountIqd,
+      totalUsd: roundUsd(acc.totalUsd + cur.totalPriceUsd),
+      totalIqd: acc.totalIqd + cur.totalPriceIqd,
+      profitUsd: roundUsd(acc.profitUsd + cur.profitUsd),
+      profitIqd: acc.profitIqd + cur.profitIqd,
+    }),
+    {
+      qty: 0,
+      costUsd: 0,
+      costIqd: 0,
+      sellingUsd: 0,
+      sellingIqd: 0,
+      shippingUsd: 0,
+      shippingIqd: 0,
+      discountUsd: 0,
+      discountIqd: 0,
+      totalUsd: 0,
+      totalIqd: 0,
+      profitUsd: 0,
+      profitIqd: 0,
+    }
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingRef.current) return;
     setErrorMsg('');
 
-    if (photoProcessing) {
-      setErrorMsg('The product photo is still being prepared. Please wait a moment and save again.');
+    if (anyPhotoProcessing) {
+      setErrorMsg('A product photo is still being prepared. Please wait a moment and save again.');
       return;
     }
 
@@ -130,26 +360,64 @@ export const AdminAddOrder: React.FC = () => {
       setErrorMsg('Please enter all required customer details (Name, Phone, Address).');
       return;
     }
-    if (!formData.productName.trim()) {
-      setErrorMsg('Please enter a Product Name.');
-      return;
+
+    const multi = productItems.length > 1;
+    for (let idx = 0; idx < productItems.length; idx++) {
+      const item = productItems[idx];
+      const prefix = multi ? `Product #${idx + 1}: ` : '';
+      const calc = itemCalculations[idx];
+
+      if (!item.productName.trim()) {
+        setErrorMsg(`${prefix}Please enter a Product Name.`);
+        return;
+      }
+      if (!item.productImage?.trim()) {
+        setErrorMsg(`${prefix}Product Photo is required. Please provide a photo either by Link or by Upload.`);
+        return;
+      }
+      if (Number(item.quantity) <= 0) {
+        setErrorMsg(`${prefix}Please enter a valid Quantity (must be greater than 0).`);
+        return;
+      }
+
+      const costErr = validateMonetarySection(`${prefix}Product Cost Price`, item.costSection, false);
+      if (costErr) {
+        setErrorMsg(costErr);
+        return;
+      }
+      const sellingErr = validateMonetarySection(`${prefix}Product Selling Price`, item.sellingSection, true);
+      if (sellingErr) {
+        setErrorMsg(sellingErr);
+        return;
+      }
+      if (item.shippingWeightKg.trim() !== '') {
+        const w = Number(item.shippingWeightKg.trim());
+        if (!Number.isFinite(w) || w < 0) {
+          setErrorMsg(`${prefix}Shipping Quantity (kg) must be a valid non-negative number.`);
+          return;
+        }
+      }
+      const costShipErr = validateMonetarySection(`${prefix}Cost Shipping Fee`, item.costShippingSection, false);
+      if (costShipErr) {
+        setErrorMsg(costShipErr);
+        return;
+      }
+      const sellShipErr = validateMonetarySection(`${prefix}Sell Shipping Fee`, item.sellShippingSection, false);
+      if (sellShipErr) {
+        setErrorMsg(sellShipErr);
+        return;
+      }
+      const discountErr = validateMonetarySection(`${prefix}Discount`, item.discountSection, false);
+      if (discountErr) {
+        setErrorMsg(discountErr);
+        return;
+      }
+      if (calc.discountUsd > calc.grossTotalUsd + 0.01) {
+        setErrorMsg(`${prefix}Discount cannot exceed the order total (Selling Subtotal + Shipping Fee).`);
+        return;
+      }
     }
-    if (!formData.productUrl.trim()) {
-      setErrorMsg('Product Link / URL is required and cannot be empty.');
-      return;
-    }
-    if (!formData.productImage?.trim()) {
-      setErrorMsg('Product Photo is required. Please provide a photo either by Link or by Upload.');
-      return;
-    }
-    if (Number(formData.quantity) <= 0) {
-      setErrorMsg('Please enter a valid Quantity (must be greater than 0).');
-      return;
-    }
-    if (Number(formData.productPrice) <= 0) {
-      setErrorMsg('Please enter a valid Product Price (must be greater than 0).');
-      return;
-    }
+
     if (!formData.originCountry.trim() || !formData.destinationCountry.trim() || !formData.shippingMethod.trim() || !formData.estimatedDelivery.trim()) {
       setErrorMsg('Please fill in all shipping details (Origin Country, Destination Country, Shipping Method, Estimated Delivery Date).');
       return;
@@ -158,23 +426,83 @@ export const AdminAddOrder: React.FC = () => {
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const payload = {
-        ...formData,
-        customerId: selectedCustomerId || formData.customerId || '',
-        productUrl: formData.productUrl.trim(),
-        productPrice: formData.productCurrency === 'IQD' ? rawProdPrice / usdToIqdRate : rawProdPrice,
-        shippingFee: formData.shippingCurrency === 'IQD' ? rawShipFee / usdToIqdRate : rawShipFee,
-        currency: 'USD',
-        productImage: formData.productImage?.trim() || '',
-        // The USD->IQD rate in force when the order was saved
-        exchangeRate: usdToIqdRate,
-        clientRequestId: requestIdRef.current
-      };
-      const res = await orderApi.createOrder(payload as any);
-      requestIdRef.current = newRequestId(); // the next order gets a fresh id
+      const createdOrders: CreatedOrderEntry[] = [];
+      for (let idx = 0; idx < productItems.length; idx++) {
+        const item = productItems[idx];
+        const calc = itemCalculations[idx];
+        const costRate = parseValidRate(item.costSection.exchangeRate) || usdToIqdRate;
+        const sellingRate = parseValidRate(item.sellingSection.exchangeRate) || usdToIqdRate;
+        const costShippingRate = parseValidRate(item.costShippingSection.exchangeRate) || usdToIqdRate;
+        const sellShippingRate = parseValidRate(item.sellShippingSection.exchangeRate) || usdToIqdRate;
+        const discountRate = parseValidRate(item.discountSection.exchangeRate) || usdToIqdRate;
+
+        const payload = {
+          customerId: selectedCustomerId || formData.customerId || '',
+          customerName: formData.customerName,
+          phone: formData.phone,
+          email: formData.email,
+          address: formData.address,
+          productName: item.productName,
+          productUrl: item.productUrl.trim(),
+          productImage: item.productImage?.trim() || '',
+          quantity: calc.qty,
+          productPrice: calc.sellingUnitUsd,
+          shippingWeightKg: calc.weightKg,
+          shippingFee: calc.shippingTotalUsd,
+          shippingFeeIqd: calc.shippingTotalIqd,
+          shippingExchangeRate: sellShippingRate,
+          shippingSourceCurrency: item.sellShippingSection.sourceCurrency,
+          costShippingFeeUsd: calc.costShippingUnitUsd,
+          costShippingFeeIqd: calc.costShippingUnitIqd,
+          costShippingExchangeRate: costShippingRate,
+          costShippingSourceCurrency: item.costShippingSection.sourceCurrency,
+          sellShippingFeeUsd: calc.sellShippingUnitUsd,
+          sellShippingFeeIqd: calc.sellShippingUnitIqd,
+          sellShippingExchangeRate: sellShippingRate,
+          sellShippingSourceCurrency: item.sellShippingSection.sourceCurrency,
+          totalPrice: calc.totalPriceUsd,
+          totalPriceIqd: calc.totalPriceIqd,
+          currency: 'USD',
+          costPriceUsd: calc.costUnitUsd,
+          costPriceIqd: calc.costUnitIqd,
+          costExchangeRate: costRate,
+          costFullAmount: true,
+          costSourceCurrency: item.costSection.sourceCurrency,
+          sellingPriceUsd: calc.sellingUnitUsd,
+          sellingPriceIqd: calc.sellingUnitIqd,
+          sellingExchangeRate: sellingRate,
+          sellingFullAmount: true,
+          sellingSourceCurrency: item.sellingSection.sourceCurrency,
+          discountUsd: calc.discountUsd,
+          discountIqd: calc.discountIqd,
+          discountExchangeRate: discountRate,
+          discountFullAmount: true,
+          discountSourceCurrency: item.discountSection.sourceCurrency,
+          originCountry: formData.originCountry,
+          destinationCountry: formData.destinationCountry,
+          shippingMethod: formData.shippingMethod,
+          trackingNumber: formData.trackingNumber,
+          estimatedDelivery: formData.estimatedDelivery,
+          approximateDeliveryDate: formData.approximateDeliveryDate,
+          status: formData.status,
+          customerNote: formData.customerNote.trim(),
+          internalNote: formData.internalNote.trim(),
+          notes: formData.internalNote.trim(),
+          exchangeRate: sellingRate,
+          clientRequestId: `${requestIdRef.current}-${idx}`,
+        };
+
+        const res = await orderApi.createOrder(payload as any);
+        createdOrders.push({
+          orderId: res.orderId,
+          productName: item.productName,
+        });
+      }
+
+      requestIdRef.current = newRequestId();
       setCreatedResult({
-        orderId: res.orderId,
-        customerName: formData.customerName
+        orders: createdOrders,
+        customerName: formData.customerName,
       });
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to create order.');
@@ -184,12 +512,21 @@ export const AdminAddOrder: React.FC = () => {
     }
   };
 
-  const copyOrderId = () => {
-    if (createdResult?.orderId) {
-      navigator.clipboard.writeText(createdResult.orderId);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+  const copyText = (text: string, key: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(key);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const resetForAnotherOrder = () => {
+    setCreatedResult(null);
+    setFormData(prev => ({
+      ...prev,
+      customerNote: '',
+      internalNote: '',
+    }));
+    setProductItems([createProductItem(usdToIqdRate)]);
+    setPhotoProcessingMap({});
   };
 
   return (
@@ -224,36 +561,73 @@ export const AdminAddOrder: React.FC = () => {
               <div className="p-3 bg-emerald-500 text-white rounded-full">
                 <CheckCircle2 className="w-8 h-8" />
               </div>
-              <div className="flex-1">
-                <h3 className="text-lg font-bold text-emerald-800">Order created successfully.</h3>
-                <p className="text-xs text-emerald-700 mt-0.5">
-                  Order registered for <span className="font-semibold">{createdResult.customerName}</span>. Share the generated ID with the customer to allow order tracking.
-                </p>
-
-                {/* Big Order ID Card */}
-                <div className="mt-4 p-4 bg-white rounded-md border border-emerald-300 flex items-center justify-between shadow-sm">
-                  <div>
-                    <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">Generated Unique Order ID</span>
-                    <span className="text-2xl font-mono font-extrabold text-[#711612] tracking-wider">{createdResult.orderId}</span>
-                  </div>
-
-                  <button
-                    onClick={copyOrderId}
-                    className="px-4 py-2 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-md shadow flex items-center gap-1.5 transition"
-                  >
-                    <Copy className="w-4 h-4" />
-                    <span>{copied ? 'Copied!' : 'Copy Order ID'}</span>
-                  </button>
+              <div className="flex-1 space-y-3">
+                <div>
+                  <h3 className="text-lg font-bold text-emerald-800">
+                    {createdResult.orders.length > 1
+                      ? `${createdResult.orders.length} Orders created successfully.`
+                      : 'Order created successfully.'}
+                  </h3>
+                  <p className="text-xs text-emerald-700 mt-0.5">
+                    {createdResult.orders.length > 1 ? 'Orders' : 'Order'} registered for{' '}
+                    <span className="font-semibold">{createdResult.customerName}</span>. Share the generated ID
+                    {createdResult.orders.length > 1 ? 's' : ''} with the customer to allow order tracking.
+                  </p>
                 </div>
+
+                {/* Generated Order ID Card(s) */}
+                <div className="space-y-2.5">
+                  {createdResult.orders.map((entry, idx) => (
+                    <div
+                      key={entry.orderId}
+                      className="p-4 bg-white rounded-md border border-emerald-300 flex flex-wrap items-center justify-between gap-3 shadow-sm"
+                    >
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">
+                          {createdResult.orders.length > 1
+                            ? `Product #${idx + 1} — ${entry.productName}`
+                            : 'Generated Unique Order ID'}
+                        </span>
+                        <span className="text-2xl font-mono font-extrabold text-[#711612] tracking-wider">
+                          {entry.orderId}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => copyText(entry.orderId, entry.orderId)}
+                        className="px-4 py-2 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-md shadow flex items-center gap-1.5 transition"
+                      >
+                        <Copy className="w-4 h-4" />
+                        <span>{copiedId === entry.orderId ? 'Copied!' : 'Copy Order ID'}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                {createdResult.orders.length > 1 && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(
+                          createdResult.orders.map(o => `${o.orderId} (${o.productName})`).join('\n'),
+                          'ALL'
+                        )
+                      }
+                      className="px-3.5 py-1.5 bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-md flex items-center gap-1.5 transition"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{copiedId === 'ALL' ? 'Copied All!' : 'Copy All Order IDs'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
             <div className="flex justify-end gap-3 pt-2">
               <button
-                onClick={() => {
-                setCreatedResult(null);
-                setFormData(prev => ({ ...prev, productImage: '', productName: '', productUrl: '', quantity: 0, productPrice: 0, shippingFee: 0 }));
-              }}
+                onClick={resetForAnotherOrder}
                 className="px-4 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100 rounded-md"
               >
                 Create Another Order
@@ -372,151 +746,315 @@ export const AdminAddOrder: React.FC = () => {
               </div>
             </div>
 
-            {/* 2. ORDER INFORMATION */}
-            <div className="p-6 space-y-4">
-              <div className="flex items-center gap-2 text-[#711612] font-bold text-sm">
-                <Package className="w-4 h-4" />
-                <span>ORDER INFORMATION</span>
-              </div>
+            {/* 2. ORDER INFORMATION & PRICING (Repeatable Product Sections) */}
+            {productItems.map((item, idx) => {
+              const calc = itemCalculations[idx];
+              const isMultiple = productItems.length > 1;
+              return (
+                <div
+                  key={item.id}
+                  ref={(el) => {
+                    itemRefs.current[item.id] = el;
+                  }}
+                  data-testid={`product-section-${idx}`}
+                  className="p-6 space-y-4 scroll-mt-20"
+                >
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-2.5 text-[#711612] font-bold text-sm">
+                      <Package className="w-4 h-4" />
+                      <span>
+                        ORDER INFORMATION &amp; PRICING
+                        {isMultiple ? ` — PRODUCT #${idx + 1}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid={`add-product-btn-${idx}`}
+                        onClick={handleAddProductItem}
+                        title="Add another product for this customer"
+                        aria-label="Add another product"
+                        className="w-7 h-7 rounded-full bg-[#711612] hover:bg-[#57100d] text-white inline-flex items-center justify-center shadow-sm border border-[#D4AF37]/50 transition active:scale-95"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Product Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.productName}
-                    onChange={e => setFormData({ ...formData, productName: e.target.value })}
-                    placeholder=""
-                    className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm"
-                  />
-                </div>
+                    {isMultiple && (
+                      <button
+                        type="button"
+                        data-testid={`remove-product-btn-${idx}`}
+                        onClick={() =>
+                          setPendingRemoveProduct({
+                            id: item.id,
+                            index: idx + 1,
+                            name: item.productName.trim(),
+                          })
+                        }
+                        className="px-2.5 py-1.5 rounded-md text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 inline-flex items-center gap-1 transition"
+                        title={`Remove Product #${idx + 1}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remove Product</span>
+                      </button>
+                    )}
+                  </div>
 
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Product Link / URL *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.productUrl}
-                    onChange={e => setFormData({ ...formData, productUrl: e.target.value })}
-                    placeholder=""
-                    className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm"
-                  />
-                </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Product Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={item.productName}
+                        onChange={e =>
+                          updateProductItem(item.id, prev => ({ ...prev, productName: e.target.value }))
+                        }
+                        placeholder=""
+                        className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm"
+                      />
+                    </div>
 
-                {/* Product Photo with 2 options: By Link and By Upload */}
-                <ProductPhotoInput
-                  onProcessingChange={setPhotoProcessing}
-                  value={formData.productImage}
-                  onChange={(productImage) => setFormData(prev => ({ ...prev, productImage }))}
-                />
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Product Link / URL <span className="text-[10px] text-slate-400 font-normal">(Optional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={item.productUrl}
+                        onChange={e =>
+                          updateProductItem(item.id, prev => ({ ...prev, productUrl: e.target.value }))
+                        }
+                        placeholder=""
+                        className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Quantity *</label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    value={formData.quantity === 0 ? '' : formData.quantity}
-                    onChange={e => setFormData({ ...formData, quantity: e.target.value === '' ? 0 : parseInt(e.target.value) || 0 })}
-                    placeholder="0"
-                    className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono"
-                  />
-                </div>
+                    {/* Product Photo with 2 options: By Link and By Upload */}
+                    <ProductPhotoInput
+                      onProcessingChange={(busy) =>
+                        setPhotoProcessingMap(prev => ({ ...prev, [item.id]: busy }))
+                      }
+                      value={item.productImage}
+                      onChange={(productImage) =>
+                        updateProductItem(item.id, prev => ({ ...prev, productImage }))
+                      }
+                    />
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Product Price *</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Quantity *</label>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={item.quantity === 0 ? '' : item.quantity}
+                        onChange={e =>
+                          updateProductItem(item.id, prev => ({
+                            ...prev,
+                            quantity: e.target.value === '' ? 0 : parseInt(e.target.value) || 0,
+                          }))
+                        }
+                        placeholder="0"
+                        className="w-full sm:max-w-xs text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono"
+                      />
+                    </div>
+
+                    {/* 2A. Product Cost Price */}
+                    <DualCurrencyPriceInput
+                      idPrefix={`add-cost-price-${idx}`}
+                      sectionTitle="Product Cost Price"
+                      usdLabel="Product Cost Price ($)"
+                      iqdLabel="Product Cost Price (IQD)"
+                      value={item.costSection}
+                      onChange={(next) =>
+                        updateProductItem(item.id, prev => ({
+                          ...prev,
+                          costSection: next,
+                          ratesTouched: { ...prev.ratesTouched, cost: true },
+                        }))
+                      }
+                      accentClass="border-slate-200 bg-slate-50/70"
+                    />
+
+                    {/* 2B. Product Selling Price */}
+                    <DualCurrencyPriceInput
+                      idPrefix={`add-selling-price-${idx}`}
+                      sectionTitle="Product Selling Price"
+                      usdLabel="Selling Price ($)"
+                      iqdLabel="Selling Price (IQD)"
+                      value={item.sellingSection}
+                      onChange={(next) =>
+                        updateProductItem(item.id, prev => ({
+                          ...prev,
+                          sellingSection: next,
+                          ratesTouched: { ...prev.ratesTouched, selling: true },
+                        }))
+                      }
                       required
-                      value={formData.productPrice === 0 ? '' : formData.productPrice}
-                      onChange={e => setFormData({ ...formData, productPrice: e.target.value === '' ? 0 : parseFloat(e.target.value) || 0 })}
-                      placeholder="0"
-                      className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono"
+                      accentClass="border-[#D4AF37]/50 bg-amber-50/30"
                     />
-                    <select
-                      value={formData.productCurrency}
-                      onChange={e => setFormData({ ...formData, productCurrency: e.target.value })}
-                      className="text-xs border border-slate-300 rounded-md px-2 bg-white font-medium focus:border-[#711612] shadow-sm"
-                    >
-                      <option value="USD">USD ($)</option>
-                      <option value="IQD">IQD (د.ع)</option>
-                    </select>
+
+                    {/* 2C. Shipping Fee (Quantity in kg + Cost Shipping Fee $/IQD + Sell Shipping Fee $/IQD) */}
+                    <ShippingFeeGroup
+                      idPrefix={`add-shipping-fee-${idx}`}
+                      weightKg={item.shippingWeightKg}
+                      onWeightKgChange={(shippingWeightKg) =>
+                        updateProductItem(item.id, prev => ({ ...prev, shippingWeightKg }))
+                      }
+                      costShipping={item.costShippingSection}
+                      onCostShippingChange={(next) =>
+                        updateProductItem(item.id, prev => ({
+                          ...prev,
+                          costShippingSection: next,
+                          ratesTouched: { ...prev.ratesTouched, costShipping: true },
+                        }))
+                      }
+                      sellShipping={item.sellShippingSection}
+                      onSellShippingChange={(next) =>
+                        updateProductItem(item.id, prev => ({
+                          ...prev,
+                          sellShippingSection: next,
+                          ratesTouched: { ...prev.ratesTouched, sellShipping: true },
+                        }))
+                      }
+                    />
+
+                    {/* 2D. Discount */}
+                    <DualCurrencyPriceInput
+                      idPrefix={`add-discount-${idx}`}
+                      sectionTitle="Discount"
+                      usdLabel="Discount ($)"
+                      iqdLabel="Discount (IQD)"
+                      value={item.discountSection}
+                      onChange={(next) =>
+                        updateProductItem(item.id, prev => ({
+                          ...prev,
+                          discountSection: next,
+                          ratesTouched: { ...prev.ratesTouched, discount: true },
+                        }))
+                      }
+                      accentClass="border-emerald-200/80 bg-emerald-50/30"
+                    />
+
+                    {/* Calculated Price Summary for this Product */}
+                    <div className="sm:col-span-2 p-4 bg-[#EBEAE8]/80 border border-[#D4AF37]/50 rounded-md space-y-3 shadow-sm">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-300/60 pb-2">
+                        <div>
+                          <span className="text-xs font-bold text-slate-700 block">
+                            Calculated Price Summary{isMultiple ? ` (Product #${idx + 1})` : ''}
+                          </span>
+                          <span className="text-[10px] text-slate-500 block">
+                            Rates — Cost: {parseValidRate(item.costSection.exchangeRate).toLocaleString()} · Selling: {parseValidRate(item.sellingSection.exchangeRate).toLocaleString()} · Ship Cost: {parseValidRate(item.costShippingSection.exchangeRate).toLocaleString()} · Ship Sell: {parseValidRate(item.sellShippingSection.exchangeRate).toLocaleString()} · Discount: {parseValidRate(item.discountSection.exchangeRate).toLocaleString()} IQD/USD
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                        <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                          <span className="text-slate-500 block text-[11px] font-medium">Cost Subtotal ({calc.qty}x)</span>
+                          <span className="font-bold text-slate-700 text-xs block font-mono">
+                            ${calc.costTotalUsd.toFixed(2)} ({calc.costTotalIqd.toLocaleString()} IQD)
+                          </span>
+                        </div>
+
+                        <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                          <span className="text-slate-500 block text-[11px] font-medium">Selling Subtotal ({calc.qty}x)</span>
+                          <span className="font-bold text-slate-800 text-xs block font-mono">
+                            ${calc.sellingTotalUsd.toFixed(2)} ({calc.sellingTotalIqd.toLocaleString()} IQD)
+                          </span>
+                        </div>
+
+                        <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                          <span className="text-slate-500 block text-[11px] font-medium">
+                            Shipping Fee{calc.weightKg > 0 ? ` (${calc.weightKg} kg)` : ''}
+                          </span>
+                          <span className="font-bold text-slate-800 text-xs block font-mono">
+                            Sell: ${calc.shippingTotalUsd.toFixed(2)} ({calc.shippingTotalIqd.toLocaleString()} IQD)
+                          </span>
+                          <span className="text-[10px] text-slate-500 block font-mono">
+                            Cost: ${calc.costShippingTotalUsd.toFixed(2)} ({calc.costShippingTotalIqd.toLocaleString()} IQD)
+                          </span>
+                        </div>
+
+                        <div className="bg-white/70 p-2.5 rounded border border-emerald-200">
+                          <span className="text-emerald-700 block text-[11px] font-medium">Discount</span>
+                          <span className="font-bold text-emerald-700 text-xs block font-mono">
+                            -${calc.discountUsd.toFixed(2)} (-{calc.discountIqd.toLocaleString()} IQD)
+                          </span>
+                        </div>
+
+                        <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                          <span className="text-slate-500 block text-[11px] font-medium">Estimated Profit</span>
+                          <span className={`font-bold text-xs block font-mono ${calc.profitUsd >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                            {calc.profitUsd >= 0 ? '+' : ''}${calc.profitUsd.toFixed(2)} ({calc.profitIqd >= 0 ? '+' : ''}{calc.profitIqd.toLocaleString()} IQD)
+                          </span>
+                        </div>
+
+                        <div className="bg-white/95 p-2.5 rounded border border-[#D4AF37]">
+                          <span className="text-slate-600 block text-[11px] font-bold">Grand Total</span>
+                          <span className="font-extrabold text-[#711612] text-sm block font-mono">
+                            ${calc.totalPriceUsd.toFixed(2)} ({calc.totalPriceIqd.toLocaleString()} IQD)
+                          </span>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
+              );
+            })}
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Shipping Fee</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={formData.shippingFee === 0 ? '' : formData.shippingFee}
-                      onChange={e => setFormData({ ...formData, shippingFee: e.target.value === '' ? 0 : parseFloat(e.target.value) || 0 })}
-                      placeholder="0"
-                      className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono"
-                    />
-                    <select
-                      value={formData.shippingCurrency}
-                      onChange={e => setFormData({ ...formData, shippingCurrency: e.target.value })}
-                      className="text-xs border border-slate-300 rounded-md px-2 bg-white font-medium focus:border-[#711612] shadow-sm"
-                    >
-                      <option value="USD">USD ($)</option>
-                      <option value="IQD">IQD (د.ع)</option>
-                    </select>
+            {/* Combined Summary across all products when > 1 product */}
+            {productItems.length > 1 && (
+              <div className="px-6 py-4 bg-amber-50/70">
+                <div className="p-4 rounded-lg bg-white border-2 border-[#D4AF37]/70 shadow-sm space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                    <span className="text-xs font-extrabold text-[#711612] uppercase tracking-wider">
+                      Combined Summary — All {productItems.length} Products ({combinedTotals.qty} total qty)
+                    </span>
+                    <span className="font-extrabold text-[#711612] text-sm font-mono">
+                      Total: ${combinedTotals.totalUsd.toFixed(2)} ({combinedTotals.totalIqd.toLocaleString()} IQD)
+                    </span>
                   </div>
-                </div>
-
-                {/* Total Price Display */}
-                <div className="sm:col-span-2 p-4 bg-[#EBEAE8]/80 border border-[#D4AF37]/50 rounded-md space-y-3 shadow-sm">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-300/60 pb-2">
-                    <div>
-                      <span className="text-xs font-bold text-slate-700 block">Calculated Price Summary</span>
-                      <span className="text-[10px] text-slate-500 block">Exchange rate: 1 USD = {usdToIqdRate.toLocaleString()} IQD</span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                    <div className="bg-white/70 p-2.5 rounded border border-slate-200">
-                      <span className="text-slate-500 block text-[11px] font-medium">Product Subtotal ({qty}x)</span>
-                      <span className="font-bold text-slate-800 text-xs block">
-                        {formData.productCurrency === 'IQD'
-                          ? `${(qty * rawProdPrice).toLocaleString()} IQD ($${productTotalUsd.toFixed(2)})`
-                          : `$${productTotalUsd.toFixed(2)} (${Math.round(productTotalUsd * usdToIqdRate).toLocaleString()} IQD)`
-                        }
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="bg-slate-50 p-2 rounded border border-slate-200">
+                      <span className="text-slate-500 block text-[10px] font-medium">Total Cost</span>
+                      <span className="font-bold text-slate-800 font-mono">
+                        ${combinedTotals.costUsd.toFixed(2)} ({combinedTotals.costIqd.toLocaleString()} IQD)
                       </span>
                     </div>
-
-                    <div className="bg-white/70 p-2.5 rounded border border-slate-200">
-                      <span className="text-slate-500 block text-[11px] font-medium">Shipping Fee</span>
-                      <span className="font-bold text-slate-800 text-xs block">
-                        {formData.shippingCurrency === 'IQD'
-                          ? `${rawShipFee.toLocaleString()} IQD ($${shippingTotalUsd.toFixed(2)})`
-                          : `$${shippingTotalUsd.toFixed(2)} (${Math.round(shippingTotalUsd * usdToIqdRate).toLocaleString()} IQD)`
-                        }
+                    <div className="bg-slate-50 p-2 rounded border border-slate-200">
+                      <span className="text-slate-500 block text-[10px] font-medium">Total Selling</span>
+                      <span className="font-bold text-slate-800 font-mono">
+                        ${combinedTotals.sellingUsd.toFixed(2)} ({combinedTotals.sellingIqd.toLocaleString()} IQD)
                       </span>
                     </div>
-
-                    <div className="bg-white/90 p-2.5 rounded border border-[#D4AF37]">
-                      <span className="text-slate-600 block text-[11px] font-bold">Grand Total</span>
-                      <span className="font-extrabold text-[#711612] text-sm block">
-                        ${totalPriceUsd.toFixed(2)} ({totalPriceIqd.toLocaleString()} IQD)
+                    <div className="bg-slate-50 p-2 rounded border border-slate-200">
+                      <span className="text-slate-500 block text-[10px] font-medium">Total Shipping &amp; Discount</span>
+                      <span className="font-bold text-slate-800 font-mono">
+                        +${combinedTotals.shippingUsd.toFixed(2)} / -${combinedTotals.discountUsd.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="bg-slate-50 p-2 rounded border border-slate-200">
+                      <span className="text-slate-500 block text-[10px] font-medium">Total Profit</span>
+                      <span className={`font-bold font-mono ${combinedTotals.profitUsd >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                        {combinedTotals.profitUsd >= 0 ? '+' : ''}${combinedTotals.profitUsd.toFixed(2)} ({combinedTotals.profitIqd >= 0 ? '+' : ''}{combinedTotals.profitIqd.toLocaleString()} IQD)
                       </span>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
+            )}
 
-            {/* 3. SHIPPING & STATUS INFORMATION */}
+            {/* 3. SHIPPING & INITIAL STATUS */}
             <div className="p-6 space-y-4">
-              <div className="flex items-center gap-2 text-[#711612] font-bold text-sm">
-                <Truck className="w-4 h-4" />
-                <span>SHIPPING & INITIAL STATUS</span>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-[#711612] font-bold text-sm">
+                  <Truck className="w-4 h-4" />
+                  <span>SHIPPING &amp; INITIAL STATUS</span>
+                </div>
+                {productItems.length > 1 && (
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Applied to all {productItems.length} products above
+                  </span>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -545,17 +1083,36 @@ export const AdminAddOrder: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Shipping Method *</label>
-                  <input
-                    type="text"
+                  <div className="flex items-center justify-between mb-1 gap-2">
+                    <label htmlFor="add-shipping-method" className="block text-xs font-bold text-slate-700">
+                      Shipping Method *
+                    </label>
+                    <button
+                      type="button"
+                      data-testid="manage-shipping-methods-btn"
+                      onClick={() => setManageShippingOpen(true)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#711612] hover:underline"
+                    >
+                      <Settings2 className="w-3 h-3" />
+                      <span>Manage Methods</span>
+                    </button>
+                  </div>
+                  <select
+                    id="add-shipping-method"
+                    data-testid="shipping-method-select"
                     required
                     value={formData.shippingMethod}
                     onChange={e => setFormData({ ...formData, shippingMethod: e.target.value })}
-                    placeholder=""
-                    className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm"
-                  />
+                    className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] bg-white shadow-sm font-medium text-slate-800"
+                  >
+                    <option value="">Select Shipping Method</option>
+                    {shippingMethods.map((method) => (
+                      <option key={method} value={method}>
+                        {method}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Estimated Delivery Date *</label>
@@ -601,14 +1158,44 @@ export const AdminAddOrder: React.FC = () => {
                   </select>
                 </div>
 
+                {/* Customer Note (Dashboard only — not shown on website) */}
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Notes (Optional)</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="add-customer-note" className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5 text-sky-600" />
+                      <span>Customer Note</span>
+                    </label>
+                  </div>
                   <textarea
+                    id="add-customer-note"
+                    data-testid="customer-note-input"
                     rows={2}
-                    value={formData.notes}
-                    onChange={e => setFormData({ ...formData, notes: e.target.value })}
-                    placeholder=""
+                    value={formData.customerNote}
+                    onChange={e => setFormData({ ...formData, customerNote: e.target.value })}
+                    placeholder="Notes about the customer or order..."
                     className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] bg-white shadow-sm"
+                  />
+                </div>
+
+                {/* Internal Note (Admin & Staff Only) */}
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="add-internal-note" className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-[#711612]" />
+                      <span>Internal Note</span>
+                    </label>
+                    <span className="text-[10px] font-semibold text-[#711612] bg-amber-50 border border-[#D4AF37]/50 px-2 py-0.5 rounded-full">
+                      Admin &amp; Staff Only — Hidden from Customers
+                    </span>
+                  </div>
+                  <textarea
+                    id="add-internal-note"
+                    data-testid="internal-note-input"
+                    rows={2}
+                    value={formData.internalNote}
+                    onChange={e => setFormData({ ...formData, internalNote: e.target.value })}
+                    placeholder="Private internal notes for admin and staff only..."
+                    className="w-full text-sm border border-amber-300/80 rounded-md py-2 px-3 focus:border-[#711612] bg-amber-50/20 shadow-sm"
                   />
                 </div>
               </div>
@@ -630,7 +1217,7 @@ export const AdminAddOrder: React.FC = () => {
               </button>
               <button
                 type="submit"
-                disabled={submitting || photoProcessing}
+                disabled={submitting || anyPhotoProcessing}
                 className="px-6 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold uppercase tracking-wider rounded-md shadow flex items-center gap-2 border border-[#D4AF37]/30 transition disabled:opacity-60"
               >
                 {submitting ? (
@@ -638,7 +1225,11 @@ export const AdminAddOrder: React.FC = () => {
                 ) : (
                   <PlusCircle className="w-4 h-4" />
                 )}
-                <span>Generate Order & Save</span>
+                <span>
+                  {productItems.length > 1
+                    ? `Generate ${productItems.length} Orders & Save`
+                    : 'Generate Order & Save'}
+                </span>
               </button>
             </div>
 
@@ -646,7 +1237,45 @@ export const AdminAddOrder: React.FC = () => {
         )}
 
       </div>
+
+      {/* Confirm Remove Product Modal */}
+      <ConfirmModal
+        isOpen={!!pendingRemoveProduct}
+        title="Remove Product"
+        message={
+          pendingRemoveProduct
+            ? `Are you sure you want to remove Product #${pendingRemoveProduct.index}${
+                pendingRemoveProduct.name ? ` ("${pendingRemoveProduct.name}")` : ''
+              }? Any details entered for this product will be lost.`
+            : ''
+        }
+        confirmText="Yes, Remove Product"
+        cancelText="Cancel"
+        type="danger"
+        onConfirm={() => {
+          if (pendingRemoveProduct) {
+            handleRemoveProductItem(pendingRemoveProduct.id);
+          }
+          setPendingRemoveProduct(null);
+        }}
+        onCancel={() => setPendingRemoveProduct(null)}
+      />
+
+      {/* Shipping Method Management Modal (outside the <form> so Enter key never submits the order form) */}
+      <ShippingMethodManagerModal
+        isOpen={manageShippingOpen}
+        onClose={() => setManageShippingOpen(false)}
+        onAdded={(added) => {
+          setFormData(prev => ({ ...prev, shippingMethod: added }));
+        }}
+        onRemoved={(removed) => {
+          setFormData(prev => (
+            prev.shippingMethod.toLowerCase() === removed.toLowerCase()
+              ? { ...prev, shippingMethod: '' }
+              : prev
+          ));
+        }}
+      />
     </AdminLayout>
   );
 };
-

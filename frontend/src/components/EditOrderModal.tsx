@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { X, Save, RefreshCw, User, Package, Truck, ExternalLink } from 'lucide-react';
+import { X, Save, RefreshCw, User, Package, Truck, ExternalLink, Settings2, MessageSquare, Lock } from 'lucide-react';
 import { AdminOrder, Customer, OrderStatus } from '../types';
 import { customerApi, orderApi } from '../api';
 import { useUnsavedChangesCheck } from '../context/NavigationGuardContext';
@@ -8,6 +8,17 @@ import { useSettings } from '../context/SettingsContext';
 import { formatPhoneNumber } from '../utils/formatters';
 import { ProductPhotoInput } from './ProductPhotoInput';
 import { Skeleton, SkeletonRegion } from './skeleton';
+import {
+  DualCurrencyPriceInput,
+  ShippingFeeGroup,
+  MonetarySectionState,
+  createMonetaryState,
+  parseMonetaryNumber,
+  parseValidRate,
+  roundUsd,
+  validateMonetarySection,
+} from './DualCurrencyPriceInput';
+import { ShippingMethodManagerModal } from './ShippingMethodManager';
 
 interface EditOrderModalProps {
   order: AdminOrder | null;
@@ -33,9 +44,54 @@ const toDateInputValue = (val?: string): string => {
 export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, onSave }) => {
   if (!order) return null;
 
-  const { usdToIqdRate } = useSettings();
+  const { usdToIqdRate, shippingMethods, refreshShippingMethods } = useSettings();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
+  const [manageShippingOpen, setManageShippingOpen] = useState(false);
+
+  const buildMonetaryInitials = (ord: AdminOrder) => {
+    const baseRate = ord.exchangeRate || usdToIqdRate || 1500;
+    const cost = createMonetaryState(
+      ord.costPriceUsd ?? 0,
+      ord.costPriceIqd,
+      ord.costExchangeRate || baseRate,
+      ord.costSourceCurrency || 'USD'
+    );
+    const selling = createMonetaryState(
+      ord.sellingPriceUsd ?? ord.productPrice ?? 0,
+      ord.sellingPriceIqd,
+      ord.sellingExchangeRate || baseRate,
+      ord.sellingSourceCurrency || 'USD'
+    );
+    const costShipping = createMonetaryState(
+      ord.costShippingFeeUsd ?? 0,
+      ord.costShippingFeeIqd,
+      ord.costShippingExchangeRate || baseRate,
+      ord.costShippingSourceCurrency || 'USD'
+    );
+    const sellShipping = createMonetaryState(
+      ord.sellShippingFeeUsd ?? ord.shippingFee ?? 0,
+      ord.sellShippingFeeIqd ?? ord.shippingFeeIqd,
+      ord.sellShippingExchangeRate || ord.shippingExchangeRate || baseRate,
+      ord.sellShippingSourceCurrency || ord.shippingSourceCurrency || 'USD'
+    );
+    const discount = createMonetaryState(
+      ord.discountUsd ?? 0,
+      ord.discountIqd,
+      ord.discountExchangeRate || baseRate,
+      ord.discountSourceCurrency || 'USD'
+    );
+    const weightKg = ord.shippingWeightKg && ord.shippingWeightKg > 0 ? String(ord.shippingWeightKg) : '';
+    return { cost, selling, costShipping, sellShipping, discount, weightKg };
+  };
+
+  const initialMonetary = buildMonetaryInitials(order);
+  const [costSection, setCostSection] = useState<MonetarySectionState>(initialMonetary.cost);
+  const [sellingSection, setSellingSection] = useState<MonetarySectionState>(initialMonetary.selling);
+  const [shippingWeightKg, setShippingWeightKg] = useState<string>(initialMonetary.weightKg);
+  const [costShippingSection, setCostShippingSection] = useState<MonetarySectionState>(initialMonetary.costShipping);
+  const [sellShippingSection, setSellShippingSection] = useState<MonetarySectionState>(initialMonetary.sellShipping);
+  const [discountSection, setDiscountSection] = useState<MonetarySectionState>(initialMonetary.discount);
 
   const [formData, setFormData] = useState({
     customerId: order.customerId || '',
@@ -48,17 +104,14 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
     productUrl: order.productUrl || '',
     productImage: order.productImage || '',
     quantity: order.quantity || 1,
-    productPrice: order.productPrice || 0,
-    productCurrency: 'USD',
-    shippingFee: order.shippingFee || 0,
-    shippingCurrency: 'USD',
     currency: order.currency || 'USD',
     originCountry: order.originCountry || '',
     destinationCountry: order.destinationCountry || '',
     shippingMethod: order.shippingMethod || '',
     estimatedDelivery: toDateInputValue(order.estimatedDelivery),
     approximateDeliveryDate: toDateInputValue(order.approximateDeliveryDate),
-    notes: order.notes || '',
+    customerNote: order.customerNote || '',
+    internalNote: order.internalNote ?? order.notes ?? '',
   });
 
   const [saving, setSaving] = useState(false);
@@ -75,13 +128,22 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
   const originalPhotoRef = React.useRef<string>(order.productImage || '');
   const [initialSnapshot, setInitialSnapshot] = useState<string>('');
 
-  useUnsavedChangesCheck(!!initialSnapshot && JSON.stringify(formData) !== initialSnapshot);
+  const currentSnapshot = JSON.stringify({
+    formData,
+    costSection,
+    sellingSection,
+    shippingWeightKg,
+    costShippingSection,
+    sellShippingSection,
+    discountSection,
+  });
+  useUnsavedChangesCheck(!!initialSnapshot && currentSnapshot !== initialSnapshot);
 
   // The parent may hand over a fresh copy of the same order (e.g. the full order after the list
   // copy): never throw away what the admin already typed.
   const openedOrderIdRef = React.useRef<string>('');
   const dirtyRef = React.useRef(false);
-  dirtyRef.current = !!initialSnapshot && JSON.stringify(formData) !== initialSnapshot;
+  dirtyRef.current = !!initialSnapshot && currentSnapshot !== initialSnapshot;
 
   useEffect(() => {
     const sameOrder = openedOrderIdRef.current === order?.orderId;
@@ -97,6 +159,7 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
     }
     setCopyOffer(null);
     if (order) {
+      const m = buildMonetaryInitials(order);
       const initial = {
         customerId: order.customerId || '',
         status: (order.status || 'Purchased') as OrderStatus,
@@ -108,26 +171,40 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
         productUrl: order.productUrl || '',
         productImage: order.productImage || '',
         quantity: order.quantity || 1,
-        productPrice: order.productPrice || 0,
-        productCurrency: 'USD',
-        shippingFee: order.shippingFee || 0,
-        shippingCurrency: 'USD',
         currency: order.currency || 'USD',
         originCountry: order.originCountry || '',
         destinationCountry: order.destinationCountry || '',
         shippingMethod: order.shippingMethod || '',
         estimatedDelivery: toDateInputValue(order.estimatedDelivery),
         approximateDeliveryDate: toDateInputValue(order.approximateDeliveryDate),
-        notes: order.notes || '',
+        customerNote: order.customerNote || '',
+        internalNote: order.internalNote ?? order.notes ?? '',
       };
       setFormData(initial);
-      setInitialSnapshot(JSON.stringify(initial));
+      setCostSection(m.cost);
+      setSellingSection(m.selling);
+      setShippingWeightKg(m.weightKg);
+      setCostShippingSection(m.costShipping);
+      setSellShippingSection(m.sellShipping);
+      setDiscountSection(m.discount);
+      setInitialSnapshot(JSON.stringify({
+        formData: initial,
+        costSection: m.cost,
+        sellingSection: m.selling,
+        shippingWeightKg: m.weightKg,
+        costShippingSection: m.costShipping,
+        sellShippingSection: m.sellShipping,
+        discountSection: m.discount,
+      }));
       originalPhotoRef.current = order.productImage || '';
     }
 
     const fetchCustomers = async () => {
       try {
-        const custs = await customerApi.getCustomers();
+        const [custs] = await Promise.all([
+          customerApi.getCustomers(),
+          refreshShippingMethods().catch(() => []),
+        ]);
         setCustomers(custs);
         // Show the Customer ID the order is attached to. Never guess one from the name or phone:
         // saving would then attach the order (and show it) to the wrong customer.
@@ -137,7 +214,7 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
       }
     };
     fetchCustomers();
-  }, [order]);
+  }, [order, refreshShippingMethods]);
 
   // The order list leaves out uploaded photos: load this order's own photo (again on Retry)
   useEffect(() => {
@@ -153,7 +230,15 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
           // Only fill the photo if the admin has not chosen a new one meanwhile
           setFormData(prev => (prev.productImage ? prev : { ...prev, productImage: photo }));
           setInitialSnapshot(prev => {
-            try { const o = JSON.parse(prev); return JSON.stringify({ ...o, productImage: o.productImage || photo }); } catch (e) { return prev; }
+            try {
+              const snap = JSON.parse(prev);
+              return JSON.stringify({
+                ...snap,
+                formData: { ...snap.formData, productImage: snap.formData.productImage || photo },
+              });
+            } catch (e) {
+              return prev;
+            }
           });
         })
         .catch(() => {
@@ -211,19 +296,37 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
     : undefined;
 
   const qty = Number(formData.quantity) || 0;
-  const rawProdPrice = Number(formData.productPrice) || 0;
-  const rawShipFee = Number(formData.shippingFee) || 0;
+  const weightKgNum = parseMonetaryNumber(shippingWeightKg);
+  const weightMult = weightKgNum > 0 ? weightKgNum : 1;
 
-  const productTotalUsd = formData.productCurrency === 'IQD'
-    ? (qty * rawProdPrice) / usdToIqdRate
-    : qty * rawProdPrice;
+  const costUnitUsd = roundUsd(parseMonetaryNumber(costSection.usd));
+  const costUnitIqd = Math.round(parseMonetaryNumber(costSection.iqd));
+  const sellingUnitUsd = roundUsd(parseMonetaryNumber(sellingSection.usd));
+  const sellingUnitIqd = Math.round(parseMonetaryNumber(sellingSection.iqd));
 
-  const shippingTotalUsd = formData.shippingCurrency === 'IQD'
-    ? rawShipFee / usdToIqdRate
-    : rawShipFee;
+  const costShippingUnitUsd = roundUsd(parseMonetaryNumber(costShippingSection.usd));
+  const costShippingUnitIqd = Math.round(parseMonetaryNumber(costShippingSection.iqd));
+  const sellShippingUnitUsd = roundUsd(parseMonetaryNumber(sellShippingSection.usd));
+  const sellShippingUnitIqd = Math.round(parseMonetaryNumber(sellShippingSection.iqd));
 
-  const totalPriceUsd = productTotalUsd + shippingTotalUsd;
-  const totalPriceIqd = Math.round(totalPriceUsd * usdToIqdRate);
+  const costShippingTotalUsd = roundUsd(weightMult * costShippingUnitUsd);
+  const costShippingTotalIqd = Math.round(weightMult * costShippingUnitIqd);
+  const shippingTotalUsd = roundUsd(weightMult * sellShippingUnitUsd);
+  const shippingTotalIqd = Math.round(weightMult * sellShippingUnitIqd);
+
+  const discountUsd = roundUsd(parseMonetaryNumber(discountSection.usd));
+  const discountIqd = Math.round(parseMonetaryNumber(discountSection.iqd));
+
+  const costTotalUsd = roundUsd(qty * costUnitUsd);
+  const costTotalIqd = Math.round(qty * costUnitIqd);
+  const sellingTotalUsd = roundUsd(qty * sellingUnitUsd);
+  const sellingTotalIqd = Math.round(qty * sellingUnitIqd);
+
+  const grossTotalUsd = roundUsd(sellingTotalUsd + shippingTotalUsd);
+  const totalPriceUsd = Math.max(0, roundUsd(grossTotalUsd - discountUsd));
+  const totalPriceIqd = Math.max(0, Math.round(sellingTotalIqd + shippingTotalIqd - discountIqd));
+  const profitUsd = roundUsd(sellingTotalUsd + shippingTotalUsd - costTotalUsd - costShippingTotalUsd - discountUsd);
+  const profitIqd = Math.round(sellingTotalIqd + shippingTotalIqd - costTotalIqd - costShippingTotalIqd - discountIqd);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -269,11 +372,6 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
       setSaving(false);
       return;
     }
-    if (!formData.productUrl.trim()) {
-      setError('Please enter Product Link / URL (Product link is required).');
-      setSaving(false);
-      return;
-    }
     if (!formData.productImage?.trim()) {
       setError('Product Photo is required. Please provide a photo either by Link or by Upload.');
       setSaving(false);
@@ -284,13 +382,46 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
       setSaving(false);
       return;
     }
-    if (rawProdPrice <= 0) {
-      setError('Please enter a valid Product Price (must be greater than 0).');
+    const costErr = validateMonetarySection('Product Cost Price', costSection, false);
+    if (costErr) {
+      setError(costErr);
       setSaving(false);
       return;
     }
-    if (rawShipFee < 0) {
-      setError('Shipping Fee cannot be negative.');
+    const sellingErr = validateMonetarySection('Product Selling Price', sellingSection, true);
+    if (sellingErr) {
+      setError(sellingErr);
+      setSaving(false);
+      return;
+    }
+    if (shippingWeightKg.trim() !== '') {
+      const w = Number(shippingWeightKg.trim());
+      if (!Number.isFinite(w) || w < 0) {
+        setError('Shipping Quantity (kg) must be a valid non-negative number.');
+        setSaving(false);
+        return;
+      }
+    }
+    const costShipErr = validateMonetarySection('Cost Shipping Fee', costShippingSection, false);
+    if (costShipErr) {
+      setError(costShipErr);
+      setSaving(false);
+      return;
+    }
+    const sellShipErr = validateMonetarySection('Sell Shipping Fee', sellShippingSection, false);
+    if (sellShipErr) {
+      setError(sellShipErr);
+      setSaving(false);
+      return;
+    }
+    const discountErr = validateMonetarySection('Discount', discountSection, false);
+    if (discountErr) {
+      setError(discountErr);
+      setSaving(false);
+      return;
+    }
+    if (discountUsd > grossTotalUsd + 0.01) {
+      setError('Discount cannot exceed the order total (Selling Subtotal + Shipping Fee).');
       setSaving(false);
       return;
     }
@@ -305,7 +436,7 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
       return;
     }
     if (!formData.shippingMethod.trim()) {
-      setError('Please enter Shipping Method.');
+      setError('Please select a Shipping Method.');
       setSaving(false);
       return;
     }
@@ -316,8 +447,11 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
     }
 
     try {
-      const convertedProductPrice = formData.productCurrency === 'IQD' ? rawProdPrice / usdToIqdRate : rawProdPrice;
-      const convertedShippingFee = formData.shippingCurrency === 'IQD' ? rawShipFee / usdToIqdRate : rawShipFee;
+      const costRate = parseValidRate(costSection.exchangeRate) || usdToIqdRate;
+      const sellingRate = parseValidRate(sellingSection.exchangeRate) || usdToIqdRate;
+      const costShippingRate = parseValidRate(costShippingSection.exchangeRate) || usdToIqdRate;
+      const sellShippingRate = parseValidRate(sellShippingSection.exchangeRate) || usdToIqdRate;
+      const discountRate = parseValidRate(discountSection.exchangeRate) || usdToIqdRate;
 
       const updates: Partial<AdminOrder> = {
         ...formData,
@@ -325,15 +459,44 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
         customerId: selectedCustomerId,
         productUrl: formData.productUrl.trim(),
         productImage: formData.productImage?.trim() || '',
-        productPrice: convertedProductPrice,
-        shippingFee: convertedShippingFee,
+        productPrice: sellingUnitUsd,
+        shippingWeightKg: weightKgNum,
+        shippingFee: shippingTotalUsd,
+        shippingFeeIqd: shippingTotalIqd,
+        shippingExchangeRate: sellShippingRate,
+        shippingSourceCurrency: sellShippingSection.sourceCurrency,
+        costShippingFeeUsd: costShippingUnitUsd,
+        costShippingFeeIqd: costShippingUnitIqd,
+        costShippingExchangeRate: costShippingRate,
+        costShippingSourceCurrency: costShippingSection.sourceCurrency,
+        sellShippingFeeUsd: sellShippingUnitUsd,
+        sellShippingFeeIqd: sellShippingUnitIqd,
+        sellShippingExchangeRate: sellShippingRate,
+        sellShippingSourceCurrency: sellShippingSection.sourceCurrency,
         totalPrice: totalPriceUsd,
+        totalPriceIqd,
         currency: 'USD',
+        costPriceUsd: costUnitUsd,
+        costPriceIqd: costUnitIqd,
+        costExchangeRate: costRate,
+        costFullAmount: true,
+        costSourceCurrency: costSection.sourceCurrency,
+        sellingPriceUsd: sellingUnitUsd,
+        sellingPriceIqd: sellingUnitIqd,
+        sellingExchangeRate: sellingRate,
+        sellingFullAmount: true,
+        sellingSourceCurrency: sellingSection.sourceCurrency,
+        discountUsd,
+        discountIqd,
+        discountExchangeRate: discountRate,
+        discountFullAmount: true,
+        discountSourceCurrency: discountSection.sourceCurrency,
+        customerNote: formData.customerNote.trim(),
+        internalNote: formData.internalNote.trim(),
+        notes: formData.internalNote.trim(),
         // The USD->IQD rate in force when this edit was saved
-        exchangeRate: usdToIqdRate
+        exchangeRate: sellingRate,
       };
-      delete (updates as any).productCurrency;
-      delete (updates as any).shippingCurrency;
       // Never send the photo unless the admin changed it (an unchanged or unloaded photo stays as stored)
       if ((formData.productImage?.trim() || '') === (originalPhotoRef.current || '').trim()) {
         delete (updates as any).productImage;
@@ -553,10 +716,11 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1">Product Link / URL *</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Product Link / URL <span className="text-[10px] text-slate-400 font-normal">(Optional)</span>
+                </label>
                 <input
                   type="text"
-                  required
                   value={formData.productUrl}
                   onChange={e => setFormData({ ...formData, productUrl: e.target.value })}
                   placeholder="https://..."
@@ -605,7 +769,7 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
                 onProcessingChange={setPhotoProcessing}
               />}
 
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-slate-700 mb-1">Quantity *</label>
                 <input
                   type="number"
@@ -613,88 +777,110 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
                   required
                   value={formData.quantity === 0 ? '' : formData.quantity}
                   onChange={e => setFormData({ ...formData, quantity: e.target.value === '' ? 0 : parseInt(e.target.value) || 0 })}
-                  className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono"
+                  className="w-full sm:max-w-xs text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono"
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Product Price *</label>
-                <div className="flex gap-2">
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    required
-                    value={formData.productPrice === 0 ? '' : formData.productPrice}
-                    onChange={e => setFormData({ ...formData, productPrice: e.target.value === '' ? 0 : parseFloat(e.target.value) || 0 })}
-                    className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono"
-                  />
-                  <select
-                    value={formData.productCurrency}
-                    onChange={e => setFormData({ ...formData, productCurrency: e.target.value })}
-                    className="text-xs border border-slate-300 rounded-md px-2 bg-white font-medium focus:border-[#711612] shadow-sm"
-                  >
-                    <option value="USD">USD ($)</option>
-                    <option value="IQD">IQD (د.ع)</option>
-                  </select>
-                </div>
-              </div>
+              {/* Product Cost Price */}
+              <DualCurrencyPriceInput
+                idPrefix="edit-cost-price"
+                sectionTitle="Product Cost Price"
+                usdLabel="Product Cost Price ($)"
+                iqdLabel="Product Cost Price (IQD)"
+                value={costSection}
+                onChange={setCostSection}
+                accentClass="border-slate-200 bg-slate-50/70"
+              />
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Shipping Fee</label>
-                <div className="flex gap-2">
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={formData.shippingFee === 0 ? '' : formData.shippingFee}
-                    onChange={e => setFormData({ ...formData, shippingFee: e.target.value === '' ? 0 : parseFloat(e.target.value) || 0 })}
-                    className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono"
-                  />
-                  <select
-                    value={formData.shippingCurrency}
-                    onChange={e => setFormData({ ...formData, shippingCurrency: e.target.value })}
-                    className="text-xs border border-slate-300 rounded-md px-2 bg-white font-medium focus:border-[#711612] shadow-sm"
-                  >
-                    <option value="USD">USD ($)</option>
-                    <option value="IQD">IQD (د.ع)</option>
-                  </select>
-                </div>
-              </div>
+              {/* Product Selling Price */}
+              <DualCurrencyPriceInput
+                idPrefix="edit-selling-price"
+                sectionTitle="Product Selling Price"
+                usdLabel="Selling Price ($)"
+                iqdLabel="Selling Price (IQD)"
+                value={sellingSection}
+                onChange={setSellingSection}
+                required
+                accentClass="border-[#D4AF37]/50 bg-amber-50/30"
+              />
+
+              {/* Shipping Fee (Quantity in kg + Cost & Sell Shipping Fees) */}
+              <ShippingFeeGroup
+                idPrefix="edit-shipping-fee"
+                weightKg={shippingWeightKg}
+                onWeightKgChange={setShippingWeightKg}
+                costShipping={costShippingSection}
+                onCostShippingChange={setCostShippingSection}
+                sellShipping={sellShippingSection}
+                onSellShippingChange={setSellShippingSection}
+              />
+
+              {/* Discount */}
+              <DualCurrencyPriceInput
+                idPrefix="edit-discount"
+                sectionTitle="Discount"
+                usdLabel="Discount ($)"
+                iqdLabel="Discount (IQD)"
+                value={discountSection}
+                onChange={setDiscountSection}
+                accentClass="border-emerald-200/80 bg-emerald-50/30"
+              />
 
               {/* Total Price Display */}
               <div className="sm:col-span-2 p-4 bg-[#EBEAE8]/80 border border-[#D4AF37]/50 rounded-md space-y-3 shadow-sm">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-300/60 pb-2">
                   <div>
                     <span className="text-xs font-bold text-slate-700 block">Calculated Price Summary</span>
-                    <span className="text-[10px] text-slate-500 block">Exchange rate: 1 USD = {usdToIqdRate.toLocaleString()} IQD</span>
+                    <span className="text-[10px] text-slate-500 block">
+                      Rates — Cost: {parseValidRate(costSection.exchangeRate).toLocaleString()} · Selling: {parseValidRate(sellingSection.exchangeRate).toLocaleString()} · Ship Cost: {parseValidRate(costShippingSection.exchangeRate).toLocaleString()} · Ship Sell: {parseValidRate(sellShippingSection.exchangeRate).toLocaleString()} · Discount: {parseValidRate(discountSection.exchangeRate).toLocaleString()} IQD/USD
+                    </span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
                   <div className="bg-white/70 p-2.5 rounded border border-slate-200">
-                    <span className="text-slate-500 block text-[11px] font-medium">Product Subtotal ({qty}x)</span>
-                    <span className="font-bold text-slate-800 text-xs block">
-                      {formData.productCurrency === 'IQD'
-                        ? `${(qty * rawProdPrice).toLocaleString()} IQD ($${productTotalUsd.toFixed(2)})`
-                        : `$${productTotalUsd.toFixed(2)} (${Math.round(productTotalUsd * usdToIqdRate).toLocaleString()} IQD)`
-                      }
+                    <span className="text-slate-500 block text-[11px] font-medium">Cost Subtotal ({qty}x)</span>
+                    <span className="font-bold text-slate-700 text-xs block font-mono">
+                      ${costTotalUsd.toFixed(2)} ({costTotalIqd.toLocaleString()} IQD)
                     </span>
                   </div>
 
                   <div className="bg-white/70 p-2.5 rounded border border-slate-200">
-                    <span className="text-slate-500 block text-[11px] font-medium">Shipping Fee</span>
-                    <span className="font-bold text-slate-800 text-xs block">
-                      {formData.shippingCurrency === 'IQD'
-                        ? `${rawShipFee.toLocaleString()} IQD ($${shippingTotalUsd.toFixed(2)})`
-                        : `$${shippingTotalUsd.toFixed(2)} (${Math.round(shippingTotalUsd * usdToIqdRate).toLocaleString()} IQD)`
-                      }
+                    <span className="text-slate-500 block text-[11px] font-medium">Selling Subtotal ({qty}x)</span>
+                    <span className="font-bold text-slate-800 text-xs block font-mono">
+                      ${sellingTotalUsd.toFixed(2)} ({sellingTotalIqd.toLocaleString()} IQD)
                     </span>
                   </div>
 
-                  <div className="bg-white/90 p-2.5 rounded border border-[#D4AF37]">
+                  <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                    <span className="text-slate-500 block text-[11px] font-medium">
+                      Shipping Fee{weightKgNum > 0 ? ` (${weightKgNum} kg)` : ''}
+                    </span>
+                    <span className="font-bold text-slate-800 text-xs block font-mono">
+                      Sell: ${shippingTotalUsd.toFixed(2)} ({shippingTotalIqd.toLocaleString()} IQD)
+                    </span>
+                    <span className="text-[10px] text-slate-500 block font-mono">
+                      Cost: ${costShippingTotalUsd.toFixed(2)} ({costShippingTotalIqd.toLocaleString()} IQD)
+                    </span>
+                  </div>
+
+                  <div className="bg-white/70 p-2.5 rounded border border-emerald-200">
+                    <span className="text-emerald-700 block text-[11px] font-medium">Discount</span>
+                    <span className="font-bold text-emerald-700 text-xs block font-mono">
+                      -${discountUsd.toFixed(2)} (-{discountIqd.toLocaleString()} IQD)
+                    </span>
+                  </div>
+
+                  <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                    <span className="text-slate-500 block text-[11px] font-medium">Estimated Profit (Admin)</span>
+                    <span className={`font-bold text-xs block font-mono ${profitUsd >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                      {profitUsd >= 0 ? '+' : ''}${profitUsd.toFixed(2)} ({profitIqd >= 0 ? '+' : ''}{profitIqd.toLocaleString()} IQD)
+                    </span>
+                  </div>
+
+                  <div className="bg-white/95 p-2.5 rounded border border-[#D4AF37]">
                     <span className="text-slate-600 block text-[11px] font-bold">Grand Total</span>
-                    <span className="font-extrabold text-[#711612] text-sm block">
+                    <span className="font-extrabold text-[#711612] text-sm block font-mono">
                       ${totalPriceUsd.toFixed(2)} ({totalPriceIqd.toLocaleString()} IQD)
                     </span>
                   </div>
@@ -826,15 +1012,39 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Shipping Method *</label>
-                <input
-                  type="text"
+                <div className="flex items-center justify-between mb-1 gap-2">
+                  <label htmlFor="edit-shipping-method" className="block text-xs font-bold text-slate-700">
+                    Shipping Method *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setManageShippingOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#711612] hover:underline"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    <span>Manage</span>
+                  </button>
+                </div>
+                <select
+                  id="edit-shipping-method"
                   required
                   value={formData.shippingMethod}
                   onChange={e => setFormData({ ...formData, shippingMethod: e.target.value })}
-                  placeholder="e.g. Express Air"
-                  className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm"
-                />
+                  className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] bg-white shadow-sm font-medium text-slate-800"
+                >
+                  <option value="">Select Shipping Method</option>
+                  {formData.shippingMethod &&
+                    !shippingMethods.some(m => m.toLowerCase() === formData.shippingMethod.toLowerCase()) && (
+                      <option value={formData.shippingMethod}>
+                        {formData.shippingMethod} (archived)
+                      </option>
+                    )}
+                  {shippingMethods.map((method) => (
+                    <option key={method} value={method}>
+                      {method}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="sm:col-span-1">
@@ -862,13 +1072,39 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
               </div>
 
               <div className="sm:col-span-3">
-                <label className="block text-xs font-bold text-slate-700 mb-1">Notes (Optional)</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="edit-customer-note" className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Customer Note</span>
+                  </label>
+                </div>
                 <textarea
+                  id="edit-customer-note"
                   rows={2}
-                  value={formData.notes}
-                  onChange={e => setFormData({ ...formData, notes: e.target.value })}
-                  placeholder=""
+                  value={formData.customerNote}
+                  onChange={e => setFormData({ ...formData, customerNote: e.target.value })}
+                  placeholder="Notes about the customer or order..."
                   className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] bg-white shadow-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-3">
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="edit-internal-note" className="text-xs font-bold text-slate-700 inline-flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-[#711612]" />
+                    <span>Internal Note</span>
+                  </label>
+                  <span className="text-[10px] font-semibold text-[#711612] bg-amber-50 border border-[#D4AF37]/50 px-2 py-0.5 rounded-full">
+                    Admin & Staff Only — Hidden from Customers
+                  </span>
+                </div>
+                <textarea
+                  id="edit-internal-note"
+                  rows={2}
+                  value={formData.internalNote}
+                  onChange={e => setFormData({ ...formData, internalNote: e.target.value })}
+                  placeholder="Private internal notes for admin and staff only..."
+                  className="w-full text-sm border border-amber-300/80 rounded-md py-2 px-3 focus:border-[#711612] bg-amber-50/20 shadow-sm"
                 />
               </div>
             </div>
@@ -894,6 +1130,21 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
           </div>
         </form>
       </div>
+
+      <ShippingMethodManagerModal
+        isOpen={manageShippingOpen}
+        onClose={() => setManageShippingOpen(false)}
+        onAdded={(added) => {
+          setFormData(prev => ({ ...prev, shippingMethod: added }));
+        }}
+        onRemoved={(removed) => {
+          setFormData(prev => (
+            prev.shippingMethod.toLowerCase() === removed.toLowerCase()
+              ? { ...prev, shippingMethod: '' }
+              : prev
+          ));
+        }}
+      />
     </div>
   );
 };

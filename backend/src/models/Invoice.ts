@@ -1,0 +1,71 @@
+import mongoose from 'mongoose';
+
+export interface IInvoiceItem {
+  productName: string;
+  quantity: number;
+  unitPriceUsd: number;
+  unitPriceIqd: number;
+  totalUsd: number;
+  totalIqd: number;
+}
+
+export interface IInvoice {
+  _id?: string;
+  invoiceId: string; // Exactly 6 digits: YYMMDD (e.g. 261210)
+  invoiceDate: string; // YYYY-MM-DD
+  customerId?: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  exchangeRate: number;
+  items: IInvoiceItem[];
+  subtotalUsd: number;
+  subtotalIqd: number;
+  discountUsd: number;
+  discountIqd: number;
+  advancePaymentUsd: number;
+  advancePaymentIqd: number;
+  remainingBalanceUsd: number;
+  remainingBalanceIqd: number;
+  notes: string;
+  createdAt?: Date | string;
+  updatedAt?: Date | string;
+}
+
+const invoiceItemSchema = new mongoose.Schema(
+  {
+    productName: { type: String, required: true, trim: true },
+    quantity: { type: Number, required: true, min: 0.001, default: 1 },
+    unitPriceUsd: { type: Number, required: true, min: 0, default: 0 },
+    unitPriceIqd: { type: Number, required: true, min: 0, default: 0 },
+    totalUsd: { type: Number, required: true, min: 0, default: 0 },
+    totalIqd: { type: Number, required: true, min: 0, default: 0 },
+  },
+  { _id: false }
+);
+
+const invoiceSchema = new mongoose.Schema(
+  {
+    // 6-digit YYMMDD ID (not unique so multiple invoices created on the same day all follow YYMMDD)
+    invoiceId: { type: String, required: true, index: true },
+    invoiceDate: { type: String, required: true },
+    customerId: { type: String, default: '' },
+    customerName: { type: String, required: true, trim: true },
+    customerPhone: { type: String, default: '', trim: true },
+    customerAddress: { type: String, default: '', trim: true },
+    exchangeRate: { type: Number, required: true, min: 1, default: 1500 },
+    items: { type: [invoiceItemSchema], default: [] },
+    subtotalUsd: { type: Number, default: 0, min: 0 },
+    subtotalIqd: { type: Number, default: 0, min: 0 },
+    discountUsd: { type: Number, default: 0, min: 0 },
+    discountIqd: { type: Number, default: 0, min: 0 },
+    advancePaymentUsd: { type: Number, default: 0, min: 0 },
+    advancePaymentIqd: { type: Number, default: 0, min: 0 },
+    remainingBalanceUsd: { type: Number, default: 0 },
+    remainingBalanceIqd: { type: Number, default: 0 },
+    notes: { type: String, default: '' },
+  },
+  { timestamps: true }
+);
+
+export default mongoose.model<IInvoice & mongoose.Document>('Invoice', invoiceSchema);
