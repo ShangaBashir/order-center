@@ -845,20 +845,6 @@ export const AdminInvoices: React.FC = () => {
     );
   };
 
-  const handleDiscountUsdChange = (raw: string) => {
-    const clean = sanitizeDecimal(raw);
-    if (clean === null) return;
-    setDiscountUsd(clean);
-    setDiscountIqd(clean === '' ? '' : String(Math.round(Number(clean) * effectiveRate)));
-  };
-
-  const handleAdvanceUsdChange = (raw: string) => {
-    const clean = sanitizeDecimal(raw);
-    if (clean === null) return;
-    setAdvanceUsd(clean);
-    setAdvanceIqd(clean === '' ? '' : String(Math.round(Number(clean) * effectiveRate)));
-  };
-
   const saveInvoiceRecord = async (): Promise<boolean> => {
     setFormError(null);
 
@@ -1808,9 +1794,8 @@ export const AdminInvoices: React.FC = () => {
                 </div>
               </div>
 
-              {/* 3. FINANCIAL SUMMARY & NOTES */}
-              <div className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Notes */}
+              {/* 3. NOTES */}
+              <div className="p-6">
                 <div className="space-y-2">
                   <label htmlFor="invoice-notes" className="block text-xs font-bold text-slate-700">
                     Notes (تێبینی)
@@ -1824,61 +1809,6 @@ export const AdminInvoices: React.FC = () => {
                     className="w-full text-sm border border-slate-300 rounded-md py-2.5 px-3 focus:border-[#711612] bg-white shadow-sm"
                     dir="auto"
                   />
-                </div>
-
-                {/* Financial Summary Inputs + Auto Totals */}
-                <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
-                  <div className="text-xs font-extrabold text-[#711612] uppercase tracking-wider border-b border-slate-200 pb-2">
-                    Financial Summary
-                  </div>
-
-                  {/* Subtotal */}
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-600">Total (کۆی گشتی):</span>
-                    <span className="font-mono font-bold text-slate-900">
-                      ${computedDraftInvoice.subtotalUsd.toFixed(2)}
-                    </span>
-                  </div>
-
-                  {/* Discount ($) */}
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Discount ($) — داشکاندن
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={discountUsd}
-                      onChange={(e) => handleDiscountUsdChange(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 font-mono bg-white focus:border-[#711612]"
-                    />
-                  </div>
-
-                  {/* Advance Payment ($) */}
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Advance Payment ($) — بری پێشەکی
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={advanceUsd}
-                      onChange={(e) => handleAdvanceUsdChange(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 font-mono bg-white focus:border-[#711612]"
-                    />
-                  </div>
-
-                  {/* Remaining Balance */}
-                  <div className="pt-2 border-t border-slate-300 flex items-center justify-between">
-                    <span className="text-xs font-extrabold text-slate-800">
-                      Remaining Balance (بری ماوە):
-                    </span>
-                    <span className="text-sm font-mono font-extrabold text-[#711612]">
-                      ${computedDraftInvoice.remainingBalanceUsd.toFixed(2)}
-                    </span>
-                  </div>
                 </div>
               </div>
 
