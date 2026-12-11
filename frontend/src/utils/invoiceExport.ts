@@ -99,11 +99,13 @@ export async function downloadInvoicePdf(sourceEl: HTMLElement, filename: string
 export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoice'): Promise<void> {
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
+  iframe.style.left = '-10000px';
+  iframe.style.top = '0';
+  iframe.style.width = '210mm';
+  iframe.style.height = '297mm';
   iframe.style.border = '0';
+  iframe.style.opacity = '0';
+  iframe.style.pointerEvents = 'none';
   iframe.setAttribute('aria-hidden', 'true');
   document.body.appendChild(iframe);
 
@@ -140,23 +142,30 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
   <style>
     @page {
       size: A4 portrait;
-      margin: 0;
+      margin: 0mm !important;
+    }
+    * {
+      box-sizing: border-box !important;
     }
     html, body {
-      margin: 0;
-      padding: 0;
-      background: #ffffff;
+      width: 100% !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
     [data-invoice-document="true"] {
       display: block !important;
+      width: 100% !important;
       gap: 0 !important;
       margin: 0 !important;
       padding: 0 !important;
     }
     [data-invoice-page="true"] {
-      width: 210mm !important;
+      width: 100% !important;
+      min-width: 100% !important;
+      max-width: 100% !important;
       height: 297mm !important;
       min-height: 297mm !important;
       max-height: 297mm !important;

@@ -34,6 +34,7 @@ interface InvoicePageSlice {
   showPaymentTrail: boolean;
   noteLines: string[];
   isContinuedNotes: boolean;
+  usedHeight: number;
 }
 
 const fmtUsdClean = (n: number): string => {
@@ -100,121 +101,140 @@ const estimateItemRowHeight = (item: InvoiceItem): number => {
   return 22 + wrappedLines * 20;
 };
 
-// Paginate invoice blocks across exact A4 pages (794x1123px) so every page keeps its header & footer
-// without cutting text mid-line. Page 1 has less body room because of Customer Info + Invoice ID.
+// Paginate invoice blocks across exact A4 pages (794x1123px).
+// Footer (170px) ONLY renders on the LAST page, so non-last pages use the full height cleanly.
 const paginateInvoice = (
   items: InvoiceItem[],
   hasPayment: boolean,
   rawNotes: string
 ): InvoicePageSlice[] => {
-  // Conservative vertical budgets (px) leaving comfortable breathing room above the 186px footer
-  const PAGE_1_MAX_BODY = 585;
-  const PAGE_NEXT_MAX_BODY = 755;
+  const PAGE_1_WITH_FOOTER = 620;
+  const PAGE_1_NO_FOOTER = 775;
+  const PAGE_NEXT_NO_FOOTER = 925;
+  const PAGE_NEXT_WITH_FOOTER = 755;
 
-  const TABLE_TOP_MARGIN = 22;
-  const TABLE_HEADER_H = 48;
-  const SUMMARY_H = 132; // heading + 2x2 grid + top margin
-  const PAYMENT_TRAIL_H = hasPayment ? 148 : 86; // card + top margin
-  const NOTES_OVERHEAD_H = 56; // top margin + padding + heading
+  const TABLE_TOP_MARGIN = 20;
+  const TABLE_HEADER_H = 46;
+  const SUMMARY_H = 128;
+  const PAYMENT_TRAIL_H = hasPayment ? 142 : 82;
+  const NOTES_OVERHEAD_H = 54;
   const NOTE_LINE_H = 20;
 
-  const pages: InvoicePageSlice[] = [];
-  const createPage = (): InvoicePageSlice => ({
-    items: [],
-    itemStartIndex: 0,
-    showItemsTable: false,
-    showSummary: false,
-    showPaymentTrail: false,
-    noteLines: [],
-    isContinuedNotes: false,
-  });
+  const runLayout = (page1Max: number, pageNextMax: number): InvoicePageSlice[] => {
+    const pages: InvoicePageSlice[] = [];
+    const createPage = (): InvoicePageSlice => ({
+      items: [],
+      itemStartIndex: 0,
+      showItemsTable: false,
+      showSummary: false,
+      showPaymentTrail: false,
+      noteLines: [],
+      isContinuedNotes: false,
+      usedHeight: 0,
+    });
 
-  let currentPage = createPage();
-  let usedHeight = 0;
-  let pageIndex = 0;
+    let currentPage = createPage();
+    let pageIndex = 0;
 
-  const maxForCurrent = () => (pageIndex === 0 ? PAGE_1_MAX_BODY : PAGE_NEXT_MAX_BODY);
+    const maxForCurrent = () => (pageIndex === 0 ? page1Max : pageNextMax);
 
-  const pushAndStartNextPage = () => {
-    pages.push(currentPage);
-    currentPage = createPage();
-    usedHeight = 0;
-    pageIndex += 1;
-  };
+    const pushAndStartNextPage = () => {
+      pages.push(currentPage);
+      currentPage = createPage();
+      pageIndex += 1;
+    };
 
-  // 1. Paginate Product Rows
-  if (items.length === 0) {
-    currentPage.showItemsTable = true;
-    usedHeight += TABLE_TOP_MARGIN + TABLE_HEADER_H + 54;
-  } else {
-    let idx = 0;
-    while (idx < items.length) {
-      const rowH = estimateItemRowHeight(items[idx]);
-      const tableHeaderCost = currentPage.showItemsTable ? 0 : TABLE_TOP_MARGIN + TABLE_HEADER_H;
+    // 1. Paginate Product Rows
+    if (items.length === 0) {
+      currentPage.showItemsTable = true;
+      currentPage.usedHeight += TABLE_TOP_MARGIN + TABLE_HEADER_H + 54;
+    } else {
+      let idx = 0;
+      while (idx < items.length) {
+        const rowH = estimateItemRowHeight(items[idx]);
+        const tableHeaderCost = currentPage.showItemsTable ? 0 : TABLE_TOP_MARGIN + TABLE_HEADER_H;
 
-      if (usedHeight + tableHeaderCost + rowH > maxForCurrent() && usedHeight > 0) {
-        pushAndStartNextPage();
-        continue;
-      }
-
-      if (!currentPage.showItemsTable) {
-        currentPage.showItemsTable = true;
-        currentPage.itemStartIndex = idx;
-        usedHeight += TABLE_TOP_MARGIN + TABLE_HEADER_H;
-      }
-      currentPage.items.push(items[idx]);
-      usedHeight += rowH;
-      idx += 1;
-    }
-  }
-
-  // 2. Place Financial Report (ڕاپۆرتی کڕین)
-  if (usedHeight + SUMMARY_H > maxForCurrent() && usedHeight > 0) {
-    pushAndStartNextPage();
-  }
-  currentPage.showSummary = true;
-  usedHeight += SUMMARY_H;
-
-  // 3. Place Payment Trail Card
-  if (usedHeight + PAYMENT_TRAIL_H > maxForCurrent() && usedHeight > 0) {
-    pushAndStartNextPage();
-  }
-  currentPage.showPaymentTrail = true;
-  usedHeight += PAYMENT_TRAIL_H;
-
-  // 4. Paginate Notes Lines across pages cleanly
-  const trimmedNotes = (rawNotes || '').trim();
-  if (trimmedNotes.length > 0) {
-    const allNoteLines = wrapNoteLines(trimmedNotes);
-    let lineIdx = 0;
-    let firstNotesChunk = true;
-
-    while (lineIdx < allNoteLines.length) {
-      const available = maxForCurrent() - usedHeight - NOTES_OVERHEAD_H;
-      const linesFit = Math.floor(available / NOTE_LINE_H);
-
-      if (linesFit < 1) {
-        if (usedHeight > 0) {
+        if (currentPage.usedHeight + tableHeaderCost + rowH > maxForCurrent() && currentPage.usedHeight > 0) {
           pushAndStartNextPage();
           continue;
         }
-      }
 
-      const takeCount = Math.max(1, linesFit);
-      currentPage.noteLines = allNoteLines.slice(lineIdx, lineIdx + takeCount);
-      currentPage.isContinuedNotes = !firstNotesChunk;
-      usedHeight += NOTES_OVERHEAD_H + currentPage.noteLines.length * NOTE_LINE_H;
-      lineIdx += takeCount;
-      firstNotesChunk = false;
-
-      if (lineIdx < allNoteLines.length) {
-        pushAndStartNextPage();
+        if (!currentPage.showItemsTable) {
+          currentPage.showItemsTable = true;
+          currentPage.itemStartIndex = idx;
+          currentPage.usedHeight += TABLE_TOP_MARGIN + TABLE_HEADER_H;
+        }
+        currentPage.items.push(items[idx]);
+        currentPage.usedHeight += rowH;
+        idx += 1;
       }
     }
+
+    // 2. Place Financial Report (ڕاپۆرتی کڕین)
+    if (currentPage.usedHeight + SUMMARY_H > maxForCurrent() && currentPage.usedHeight > 0) {
+      pushAndStartNextPage();
+    }
+    currentPage.showSummary = true;
+    currentPage.usedHeight += SUMMARY_H;
+
+    // 3. Place Payment Trail Card
+    if (currentPage.usedHeight + PAYMENT_TRAIL_H > maxForCurrent() && currentPage.usedHeight > 0) {
+      pushAndStartNextPage();
+    }
+    currentPage.showPaymentTrail = true;
+    currentPage.usedHeight += PAYMENT_TRAIL_H;
+
+    // 4. Paginate Notes Lines across pages cleanly
+    const trimmedNotes = (rawNotes || '').trim();
+    if (trimmedNotes.length > 0) {
+      const allNoteLines = wrapNoteLines(trimmedNotes);
+      let lineIdx = 0;
+      let firstNotesChunk = true;
+
+      while (lineIdx < allNoteLines.length) {
+        const available = maxForCurrent() - currentPage.usedHeight - NOTES_OVERHEAD_H;
+        const linesFit = Math.floor(available / NOTE_LINE_H);
+
+        if (linesFit < 1 && currentPage.usedHeight > 0) {
+          pushAndStartNextPage();
+          continue;
+        }
+
+        const takeCount = Math.max(1, linesFit);
+        currentPage.noteLines = allNoteLines.slice(lineIdx, lineIdx + takeCount);
+        currentPage.isContinuedNotes = !firstNotesChunk;
+        currentPage.usedHeight += NOTES_OVERHEAD_H + currentPage.noteLines.length * NOTE_LINE_H;
+        lineIdx += takeCount;
+        firstNotesChunk = false;
+
+        if (lineIdx < allNoteLines.length) {
+          pushAndStartNextPage();
+        }
+      }
+    }
+
+    pages.push(currentPage);
+    return pages;
+  };
+
+  // Pass 1: check if everything fits cleanly on 1 single A4 page WITH the footer
+  const singlePass = runLayout(PAGE_1_WITH_FOOTER, PAGE_NEXT_WITH_FOOTER);
+  if (singlePass.length === 1) {
+    return singlePass;
   }
 
-  pages.push(currentPage);
-  return pages;
+  // Pass 2: multi-page invoice — non-last pages omit the footer so they fill cleanly;
+  // ensure the final page leaves room for the 170px footer.
+  const multiPages = runLayout(PAGE_1_NO_FOOTER, PAGE_NEXT_NO_FOOTER);
+  const lastPage = multiPages[multiPages.length - 1];
+  const lastMaxWithFooter = multiPages.length === 1 ? PAGE_1_WITH_FOOTER : PAGE_NEXT_WITH_FOOTER;
+
+  if (lastPage.usedHeight > lastMaxWithFooter) {
+    // Re-run with footer space reserved on continuation pages so the final page never collides with footer
+    return runLayout(PAGE_1_NO_FOOTER, PAGE_NEXT_WITH_FOOTER);
+  }
+
+  return multiPages;
 };
 
 export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentProps>(
@@ -271,6 +291,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
       >
         {pageSlices.map((slice, pageIdx) => {
           const isFirstPage = pageIdx === 0;
+          const isLastPage = pageIdx === pageSlices.length - 1;
           return (
             <div
               key={pageIdx}
@@ -298,7 +319,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 printColorAdjust: 'exact',
               }}
             >
-              {/* FULL-PAGE A4 WAVE BACKGROUND IMAGE ON EVERY PAGE */}
+              {/* FULL-PAGE A4 WAVE BACKGROUND IMAGE (edge-to-edge full A4 bleed) */}
               <img
                 src="/invoice-bg.png"
                 alt=""
@@ -310,18 +331,35 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                   left: 0,
                   width: '100%',
                   height: '100%',
-                  objectFit: 'cover',
+                  objectFit: 'fill',
                   pointerEvents: 'none',
                   zIndex: 0,
                 }}
               />
+
+              {/* On non-last pages of multi-page invoices, keep bottom clean (footer & bottom waves only on last page) */}
+              {!isLastPage && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: '200px',
+                    backgroundColor: '#ffffff',
+                    pointerEvents: 'none',
+                    zIndex: 0,
+                  }}
+                />
+              )}
 
               {/* MAIN CONTENT AREA */}
               <div
                 style={{
                   position: 'relative',
                   zIndex: 1,
-                  padding: '48px 44px 12px 44px',
+                  padding: isLastPage ? '42px 44px 10px 44px' : '42px 44px 30px 44px',
                   flex: 1,
                   display: 'flex',
                   flexDirection: 'column',
@@ -389,7 +427,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                   <div
                     dir="ltr"
                     style={{
-                      marginTop: '26px',
+                      marginTop: '20px',
                       display: 'flex',
                       alignItems: 'flex-end',
                       justifyContent: 'space-between',
@@ -1024,87 +1062,89 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 )}
               </div>
 
-              {/* G. FOOTER ON EVERY PAGE: Signature Line & Name + Bottom-Right Address & Logo */}
-              <div
-                style={{
-                  position: 'relative',
-                  zIndex: 1,
-                  height: '186px',
-                  flexShrink: 0,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'flex-end',
-                }}
-              >
-                {/* Bottom-Left Signature Line + Name (Handwritten scribble removed; line and name remain) */}
+              {/* G. FOOTER — ONLY ON THE LAST PAGE */}
+              {isLastPage && (
                 <div
-                  dir="ltr"
-                  style={{
-                    paddingLeft: '78px',
-                    paddingBottom: '22px',
-                  }}
-                >
-                  <div style={{ width: '150px', textAlign: 'center' }}>
-                    <div style={{ height: '54px' }} />
-                    <div
-                      style={{
-                        width: '100%',
-                        height: '1px',
-                        backgroundColor: '#777777',
-                      }}
-                    />
-                    <div
-                      dir="rtl"
-                      style={{
-                        marginTop: '10px',
-                        fontSize: '15px',
-                        fontWeight: 700,
-                        color: '#2b2b2b',
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      واژام یاسین قادر
-                    </div>
-                  </div>
-                </div>
-
-                {/* Bottom-Right Address & Circular Maroon Order Center Logo */}
-                <div
-                  dir="rtl"
                   style={{
                     position: 'relative',
                     zIndex: 1,
-                    padding: '0 28px 22px 28px',
+                    height: '170px',
+                    flexShrink: 0,
                     display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'flex-start',
-                    gap: '14px',
+                    flexDirection: 'column',
+                    justifyContent: 'flex-end',
                   }}
                 >
-                  <img
-                    src={biz.logoUrl}
-                    alt={biz.companyNameKu}
-                    crossOrigin="anonymous"
-                    style={{
-                      width: '56px',
-                      height: '56px',
-                      borderRadius: '50%',
-                      objectFit: 'contain',
-                      flexShrink: 0,
-                    }}
-                  />
+                  {/* Bottom-Left Signature Line + Name (Handwritten scribble removed; line and name remain) */}
                   <div
+                    dir="ltr"
                     style={{
-                      fontSize: '11.5px',
-                      fontWeight: 500,
-                      color: '#444444',
-                      lineHeight: 1.5,
+                      paddingLeft: '78px',
+                      paddingBottom: '18px',
                     }}
                   >
-                    ناونیشان/ {cleanAddress}
+                    <div style={{ width: '150px', textAlign: 'center' }}>
+                      <div style={{ height: '42px' }} />
+                      <div
+                        style={{
+                          width: '100%',
+                          height: '1px',
+                          backgroundColor: '#777777',
+                        }}
+                      />
+                      <div
+                        dir="rtl"
+                        style={{
+                          marginTop: '8px',
+                          fontSize: '15px',
+                          fontWeight: 700,
+                          color: '#2b2b2b',
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        واژام یاسین قادر
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bottom-Right Address & Circular Maroon Order Center Logo */}
+                  <div
+                    dir="rtl"
+                    style={{
+                      position: 'relative',
+                      zIndex: 1,
+                      padding: '0 28px 20px 28px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'flex-start',
+                      gap: '14px',
+                    }}
+                  >
+                    <img
+                      src={biz.logoUrl}
+                      alt={biz.companyNameKu}
+                      crossOrigin="anonymous"
+                      style={{
+                        width: '56px',
+                        height: '56px',
+                        borderRadius: '50%',
+                        objectFit: 'contain',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <div
+                      style={{
+                        fontSize: '11.5px',
+                        fontWeight: 500,
+                        color: '#444444',
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      ناونیشان/ {cleanAddress}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
           );
         })}

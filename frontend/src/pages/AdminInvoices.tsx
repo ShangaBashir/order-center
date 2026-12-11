@@ -71,7 +71,7 @@ const computeNextInvoiceId = (
 };
 
 const orderToInvoiceRows = (ord: AdminOrder, fallbackRate: number): EditableProductRow[] => {
-  const baseRate = ord.costExchangeRate || ord.exchangeRate || fallbackRate || 1500;
+  const baseRate = ord.sellingExchangeRate || ord.exchangeRate || fallbackRate || 1500;
   const metaParts = [
     ord.orderId,
     ord.shippingMethod,
@@ -83,11 +83,11 @@ const orderToInvoiceRows = (ord: AdminOrder, fallbackRate: number): EditableProd
   if (Array.isArray(ord.items) && ord.items.length > 0) {
     return ord.items.map((it, idx) => {
       const qty = it.quantity && it.quantity > 0 ? it.quantity : 1;
-      const rate = it.costExchangeRate || baseRate;
-      const unitUsd = round2(it.costPriceUsd ?? 0);
+      const rate = it.sellingExchangeRate || baseRate;
+      const unitUsd = round2(it.sellingPriceUsd ?? 0);
       const unitIqd =
-        it.costPriceIqd !== undefined && it.costPriceIqd > 0
-          ? Math.round(it.costPriceIqd)
+        it.sellingPriceIqd !== undefined && it.sellingPriceIqd > 0
+          ? Math.round(it.sellingPriceIqd)
           : Math.round(unitUsd * rate);
       return {
         id: `row-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
@@ -98,16 +98,17 @@ const orderToInvoiceRows = (ord: AdminOrder, fallbackRate: number): EditableProd
         quantity: String(qty),
         unitPriceUsd: String(unitUsd),
         unitPriceIqd: unitIqd > 0 ? String(unitIqd) : '0',
-        sourceCurrency: it.costSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+        sourceCurrency: it.sellingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
       };
     });
   }
 
   const qty = ord.quantity && ord.quantity > 0 ? ord.quantity : 1;
-  const unitUsd = round2(ord.costPriceUsd ?? 0);
+  const rawUnitUsd = ord.sellingPriceUsd ?? ord.productPrice ?? 0;
+  const unitUsd = rawUnitUsd > 0 ? round2(rawUnitUsd) : (ord.totalPrice > 0 ? round2(ord.totalPrice / qty) : 0);
   const unitIqd =
-    ord.costPriceIqd !== undefined && ord.costPriceIqd > 0
-      ? Math.round(ord.costPriceIqd)
+    ord.sellingPriceIqd !== undefined && ord.sellingPriceIqd > 0
+      ? Math.round(ord.sellingPriceIqd)
       : Math.round(unitUsd * baseRate);
 
   return [
@@ -120,7 +121,7 @@ const orderToInvoiceRows = (ord: AdminOrder, fallbackRate: number): EditableProd
       quantity: String(qty),
       unitPriceUsd: String(unitUsd),
       unitPriceIqd: unitIqd > 0 ? String(unitIqd) : '0',
-      sourceCurrency: ord.costSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+      sourceCurrency: ord.sellingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
     },
   ];
 };
@@ -489,7 +490,7 @@ export const AdminInvoices: React.FC = () => {
 
     const hasNoDataYet =
       rows.length === 1 && !rows[0].productName.trim() && !rows[0].unitPriceUsd && !rows[0].unitPriceIqd;
-    const orderRate = ord.costExchangeRate || ord.exchangeRate || effectiveRate;
+    const orderRate = ord.sellingExchangeRate || ord.exchangeRate || effectiveRate;
     if (hasNoDataYet && orderRate >= 1 && orderRate <= 1000000) {
       setExchangeRateInput(String(orderRate));
     }
@@ -559,7 +560,7 @@ export const AdminInvoices: React.FC = () => {
 
   const handleFillAllCustomerOrders = () => {
     if (customerOrders.length === 0) return;
-    const firstRate = customerOrders[0].costExchangeRate || customerOrders[0].exchangeRate || effectiveRate;
+    const firstRate = customerOrders[0].sellingExchangeRate || customerOrders[0].exchangeRate || effectiveRate;
     if (firstRate >= 1 && firstRate <= 1000000) {
       setExchangeRateInput(String(firstRate));
     }
@@ -1124,17 +1125,17 @@ export const AdminInvoices: React.FC = () => {
                               <option value="">-- Select an order to add as a new row --</option>
                               {customerOrders.map((ord) => {
                                 const hasMulti = Array.isArray(ord.items) && ord.items.length > 1;
-                                const costDisplay = hasMulti
-                                  ? round2(ord.items!.reduce((s, it) => s + (it.quantity || 1) * (it.costPriceUsd || 0), 0))
-                                  : round2(ord.costPriceUsd ?? 0);
+                                const sellDisplay = hasMulti
+                                  ? round2(ord.items!.reduce((s, it) => s + (it.quantity || 1) * (it.sellingPriceUsd || 0), 0))
+                                  : round2(ord.sellingPriceUsd ?? ord.productPrice ?? 0);
                                 const isAdded = isOrderInRows(ord, rows);
                                 return (
                                   <option key={ord.orderId} value={ord.orderId} disabled={isAdded}>
                                     {isAdded ? '✓ [Added] ' : '+ '}
                                     {ord.orderId} — {ord.productName} (
                                     {hasMulti
-                                      ? `${ord.items!.length} products · Total Cost: $${costDisplay.toFixed(2)}`
-                                      : `Qty: ${ord.quantity || 1} · Cost: $${costDisplay.toFixed(2)}`}
+                                      ? `${ord.items!.length} products · $${sellDisplay.toFixed(2)}`
+                                      : `Qty: ${ord.quantity || 1} · $${sellDisplay.toFixed(2)}`}
                                     {' · '}
                                     {ord.status})
                                   </option>
