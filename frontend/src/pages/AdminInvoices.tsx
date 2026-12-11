@@ -163,6 +163,56 @@ const sanitizeDecimal = (raw: string): string | null => {
   return trimmed;
 };
 
+const normalizeCustomerWhatsAppNumber = (rawPhone?: string): string | null => {
+  let digits = (rawPhone || '').replace(/\D/g, '');
+  if (!digits) return null;
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('0') && digits.length >= 10) {
+    digits = '964' + digits.slice(1);
+  } else if (digits.length === 10 && digits.startsWith('7')) {
+    digits = '964' + digits;
+  }
+  return digits.length >= 7 ? digits : null;
+};
+
+const buildInvoiceWhatsAppMessage = (inv: AdminInvoice): string => {
+  const fmtMoney = (n: number) =>
+    `$${(Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    })}`;
+
+  const itemLines = (inv.items || [])
+    .map(
+      (it, idx) =>
+        `${idx + 1}. ${it.productName} (×${it.quantity}) — ${fmtMoney(it.totalUsd)}`
+    )
+    .join('\n');
+
+  const lines = [
+    `*OrderCenter — پسوڵەی کڕین #${inv.invoiceId}*`,
+    `بەڕێز: ${inv.customerName}`,
+    `بەروار: ${inv.invoiceDate}`,
+    '',
+    itemLines || '—',
+    '',
+    `کۆی گشتی: ${fmtMoney(inv.subtotalUsd || 0)}`,
+    ...(inv.discountUsd > 0 ? [`داشکاندن: ${fmtMoney(inv.discountUsd)}`] : []),
+    `بڕی پێشەکی / پارەی دراو: ${fmtMoney(inv.advancePaymentUsd || 0)}`,
+    `بڕی ماوە: ${fmtMoney(inv.remainingBalanceUsd || 0)}`,
+    ...(inv.notes && inv.notes.trim() ? ['', `تێبینی: ${inv.notes.trim()}`] : []),
+    '',
+    'سوپاس بۆ متمانەتان بە ئۆردەر سەنتەر.',
+  ];
+  return lines.join('\n');
+};
+
+const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 32 32" fill="currentColor" className={className} aria-hidden="true">
+    <path d="M16.004 2.667C8.65 2.667 2.667 8.65 2.667 16c0 2.353.614 4.651 1.781 6.676L2.667 29.333l6.835-1.792A13.28 13.28 0 0 0 16.004 29.333C23.358 29.333 29.333 23.35 29.333 16S23.358 2.667 16.004 2.667zm0 24.426a11.08 11.08 0 0 1-5.647-1.547l-.405-.24-4.057 1.064 1.083-3.956-.264-.42a11.073 11.073 0 0 1-1.7-5.994c0-6.112 4.974-11.087 11.09-11.087 2.961 0 5.745 1.154 7.838 3.249a11.01 11.01 0 0 1 3.248 7.838c0 6.115-4.976 11.093-11.086 11.093zm6.085-8.308c-.334-.167-1.974-.974-2.28-1.085-.305-.111-.528-.167-.751.167-.222.333-.862 1.085-1.057 1.307-.194.222-.389.25-.722.083-.334-.167-1.409-.519-2.683-1.655-.992-.885-1.662-1.978-1.856-2.312-.195-.333-.021-.514.146-.68.15-.149.334-.389.5-.583.167-.195.223-.334.334-.556.111-.223.056-.417-.028-.584-.083-.167-.751-1.807-1.029-2.474-.271-.65-.546-.562-.751-.573l-.639-.011c-.223 0-.584.084-.89.417-.306.334-1.168 1.14-1.168 2.78 0 1.64 1.196 3.225 1.363 3.448.167.222 2.353 3.593 5.701 5.039.797.344 1.419.55 1.903.703.8.254 1.528.218 2.103.132.642-.096 1.974-.807 2.253-1.586.278-.779.278-1.446.195-1.586-.084-.139-.306-.222-.64-.389z" />
+  </svg>
+);
+
 interface InvoiceFormSnapshotState {
   customerName: string;
   invoiceDate: string;
@@ -962,6 +1012,68 @@ export const AdminInvoices: React.FC = () => {
     }
   };
 
+  // Send invoice via WhatsApp directly to the customer's WhatsApp number + download PDF for attachment
+  const handleSendInvoiceViaWhatsApp = async (inv: AdminInvoice, fromPreviewModal = false) => {
+    setActionError(null);
+
+    const matchedCust = customers.find(
+      (c) =>
+        (inv.customerId &&
+          ((c.customerId || '').toLowerCase() === inv.customerId.toLowerCase() || c._id === inv.customerId)) ||
+        (inv.customerName && (c.name || '').trim().toLowerCase() === inv.customerName.trim().toLowerCase())
+    );
+    const rawPhone = (inv.customerPhone || matchedCust?.phone || matchedCust?.secondaryPhone || '').trim();
+    const waDigits = normalizeCustomerWhatsAppNumber(rawPhone);
+
+    if (!waDigits) {
+      setActionError(
+        `No valid phone number found for ${inv.customerName || 'this customer'} (Invoice #${inv.invoiceId}). Please edit the invoice or customer profile to add a WhatsApp phone number.`
+      );
+      return;
+    }
+
+    const message = buildInvoiceWhatsAppMessage(inv);
+    const waUrl = `https://wa.me/${waDigits}?text=${encodeURIComponent(message)}`;
+
+    // Open WhatsApp synchronously during click gesture so browser popup blockers never block it
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+
+    // Also download the A4 PDF so the admin can immediately attach/drop it into that WhatsApp chat
+    const rowKey = inv._id || inv.invoiceId;
+    const key = `wa-${rowKey}`;
+    setExportingKey(key);
+    try {
+      const safeCustomer = (inv.customerName || 'customer')
+        .replace(/[^\w\u0600-\u06FF-]+/g, '_')
+        .slice(0, 32);
+      const filename = `Invoice_${inv.invoiceId}_${safeCustomer}.pdf`;
+
+      if (fromPreviewModal && previewSheetRef.current) {
+        await downloadInvoicePdf(previewSheetRef.current, filename);
+      } else {
+        setDirectExportInvoice(inv);
+        await new Promise((resolve) => setTimeout(resolve, 140));
+        if (directExportRef.current) {
+          await downloadInvoicePdf(directExportRef.current, filename);
+        }
+      }
+
+      setBannerSuccess(
+        `Opened WhatsApp for ${inv.customerName} (${rawPhone}) and downloaded ${filename} — attach the PDF in WhatsApp to send.`
+      );
+      setTimeout(() => setBannerSuccess(null), 6000);
+    } catch (err: any) {
+      setActionError(
+        err?.message || 'WhatsApp opened, but the invoice PDF could not be downloaded automatically.'
+      );
+    } finally {
+      setExportingKey(null);
+      if (!fromPreviewModal) {
+        setDirectExportInvoice(null);
+      }
+    }
+  };
+
   // Direct 1-click Print or Download PDF from any table row
   const handleDirectRowExport = async (inv: AdminInvoice, mode: 'print' | 'pdf') => {
     const key = `${mode}-${inv._id || inv.invoiceId}`;
@@ -1186,6 +1298,25 @@ export const AdminInvoices: React.FC = () => {
                             </td>
                             <td className="py-3.5 px-4 text-right whitespace-nowrap">
                               <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={exportingKey === `wa-${rowKey}`}
+                                  onClick={() => handleSendInvoiceViaWhatsApp(inv)}
+                                  className="w-9 h-9 flex items-center justify-center rounded bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white border border-[#25D366]/40 transition disabled:opacity-50"
+                                  title={
+                                    inv.customerPhone
+                                      ? `Send Invoice via WhatsApp (${inv.customerPhone})`
+                                      : 'Send Invoice via WhatsApp'
+                                  }
+                                  aria-label="Send Invoice via WhatsApp"
+                                  data-testid={`invoice-whatsapp-btn-${inv.invoiceId}`}
+                                >
+                                  {exportingKey === `wa-${rowKey}` ? (
+                                    <RefreshCw className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <WhatsAppIcon className="w-4 h-4" />
+                                  )}
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => openPaymentsPage(inv)}
@@ -1765,6 +1896,19 @@ export const AdminInvoices: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                disabled={!!exportingKey}
+                onClick={() => handleSendInvoiceViaWhatsApp(previewInvoice, true)}
+                className="px-4 py-2 rounded-md bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold flex items-center gap-1.5 shadow transition disabled:opacity-50"
+              >
+                {exportingKey?.startsWith('wa-') ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <WhatsAppIcon className="w-4 h-4" />
+                )}
+                <span>Send via WhatsApp</span>
+              </button>
               <button
                 type="button"
                 disabled={!!exportingKey}
