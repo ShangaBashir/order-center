@@ -2626,6 +2626,40 @@ export const invoiceApi = {
       throw apiError(err, 'Could not save invoice payments.');
     }
   },
+  async sendInvoiceWhatsApp(
+    id: string,
+    options?: { forceRetry?: boolean }
+  ): Promise<{
+    ok: boolean;
+    message: string;
+    deliveryStatus: string;
+    whatsappMessageId: string;
+    recipientPhone: string;
+    filename: string;
+    log?: any;
+  }> {
+    try {
+      const res = await api.post(`/invoices/${encodeURIComponent(id)}/send-whatsapp`, {
+        forceRetry: Boolean(options?.forceRetry),
+      });
+      return res.data;
+    } catch (err: any) {
+      const serverData = err?.response?.data;
+      const wrapped: any = apiError(err, 'Failed to send invoice PDF via WhatsApp.');
+      wrapped.code = serverData?.code || '';
+      wrapped.retryable = serverData?.retryable !== false;
+      wrapped.log = serverData?.log;
+      throw wrapped;
+    }
+  },
+  async getInvoiceWhatsAppLogs(id: string): Promise<any[]> {
+    try {
+      const res = await api.get(`/invoices/${encodeURIComponent(id)}/whatsapp-logs`);
+      return Array.isArray(res.data) ? res.data : [];
+    } catch (err) {
+      throw apiError(err, 'Could not load WhatsApp delivery logs.');
+    }
+  },
   async uploadInvoicePdf(
     id: string,
     payload: { pdfBase64: string; filename: string; customerPhone?: string }

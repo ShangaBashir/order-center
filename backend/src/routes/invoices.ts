@@ -8,11 +8,26 @@ import Customer from '../models/Customer';
 import { memoryStore } from '../memoryStore';
 import { adminOnly, AuthRequest } from '../middleware/auth';
 import { getSettings } from '../utils/featureFlags';
+import { getOrGenerateInvoicePdf } from '../services/invoicePdfService';
+import {
+  createWhatsAppLog,
+  formatCustomerWhatsAppPhone,
+  getLatestWhatsAppStatusByInvoiceIds,
+  getWhatsAppLogsForInvoice,
+  isWhatsAppCloudConfigured,
+  sendWhatsAppPdfDocument,
+  uploadPdfToWhatsAppMedia,
+} from '../services/whatsappCloudService';
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
 const LOCAL_INVOICES_FILE = path.join(__dirname, '../../data/invoices.json');
 const INVOICE_PDF_DIR = path.join(__dirname, '../../uploads/invoices');
+
+// Duplicate-send guards: prevents concurrent or rapid accidental double-clicks per invoice
+const inFlightWhatsAppSends = new Set<string>();
+const recentWhatsAppSendAt = new Map<string, number>();
+const DUPLICATE_SEND_COOLDOWN_MS = 15000;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -568,7 +583,21 @@ router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
           (inv.customerPhone || '').toLowerCase().includes(search)
       );
     }
-    return res.json(list);
+    const latestWaMap = await getLatestWhatsAppStatusByInvoiceIds(
+      list.map((inv) => String(inv.invoiceId || '')).filter(Boolean)
+    );
+    const enriched = list.map((inv) => {
+      const latest = latestWaMap.get(String(inv.invoiceId || ''));
+      if (!latest) return inv;
+      return {
+        ...inv,
+        lastWhatsAppStatus: latest.status,
+        lastWhatsAppSentAt: latest.sentAt,
+        lastWhatsAppMessageId: latest.whatsappMessageId,
+        lastWhatsAppError: latest.errorMessage || '',
+      };
+    });
+    return res.json(enriched);
   } catch (err: any) {
     console.error('Error fetching invoices:', err);
     return res.status(500).json({ message: 'Failed to load invoices.' });
@@ -595,7 +624,19 @@ router.get('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Invoice not found.' });
     }
     const [hydrated] = await hydrateInvoicesWithLiveCustomers([found]);
-    return res.json(hydrated || found);
+    const latestMap = await getLatestWhatsAppStatusByInvoiceIds([String((hydrated || found).invoiceId || '')]);
+    const latest = latestMap.get(String((hydrated || found).invoiceId || ''));
+    return res.json(
+      latest
+        ? {
+            ...(hydrated || found),
+            lastWhatsAppStatus: latest.status,
+            lastWhatsAppSentAt: latest.sentAt,
+            lastWhatsAppMessageId: latest.whatsappMessageId,
+            lastWhatsAppError: latest.errorMessage || '',
+          }
+        : hydrated || found
+    );
   } catch (err: any) {
     console.error('Error fetching invoice:', err);
     return res.status(500).json({ message: 'Failed to load invoice.' });
@@ -782,6 +823,289 @@ router.put('/:id/payments', adminOnly, async (req: AuthRequest, res: Response) =
   } catch (err: any) {
     console.error('Error updating invoice payments:', err);
     return res.status(500).json({ message: 'Failed to update invoice payments.' });
+  }
+});
+
+// POST /api/invoices/:id/send-whatsapp
+// Fully automated 1-click official Meta WhatsApp Business Cloud API PDF sender.
+// 1. Retrieves invoice & customer's registered WhatsApp number from database
+// 2. Generates or retrieves Kurdish A4 PDF purely on the backend (no browser download)
+// 3. Uploads PDF via official WhatsApp Media API
+// 4. Sends PDF document (or approved template) via official WhatsApp Messages API
+// 5. Persists full delivery log (invoice ID, customer ID, wamid, status, timestamp)
+router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Response) => {
+  const rawId = req.params.id.trim();
+  const forceRetry = Boolean(req.body?.forceRetry);
+
+  let found: any = null;
+  try {
+    if (isDbConnected()) {
+      if (mongoose.Types.ObjectId.isValid(rawId)) {
+        found = await Invoice.findById(rawId).lean();
+      }
+      if (!found) {
+        found = await Invoice.findOne({ invoiceId: rawId }).sort({ createdAt: -1 }).lean();
+      }
+    } else {
+      const list = readLocalInvoices();
+      found = list.find((inv) => inv._id === rawId) || list.find((inv) => inv.invoiceId === rawId) || null;
+    }
+  } catch (err) {
+    console.error('Error loading invoice for WhatsApp send:', err);
+    return res.status(500).json({ message: 'Could not load invoice from database.', retryable: true });
+  }
+
+  if (!found) {
+    return res.status(404).json({ message: 'Invoice not found.', retryable: false });
+  }
+
+  const lockKey = String(found._id || found.invoiceId);
+  if (inFlightWhatsAppSends.has(lockKey)) {
+    return res.status(409).json({
+      code: 'SEND_IN_PROGRESS',
+      message: `Invoice #${found.invoiceId} is already being sent via WhatsApp. Please wait a moment.`,
+      retryable: false,
+    });
+  }
+
+  const lastSentTs = recentWhatsAppSendAt.get(lockKey);
+  if (!forceRetry && lastSentTs && Date.now() - lastSentTs < DUPLICATE_SEND_COOLDOWN_MS) {
+    const waitSec = Math.ceil((DUPLICATE_SEND_COOLDOWN_MS - (Date.now() - lastSentTs)) / 1000);
+    return res.status(429).json({
+      code: 'DUPLICATE_PREVENTED',
+      message: `Invoice #${found.invoiceId} was just sent via WhatsApp. Please wait ${waitSec}s before sending again to prevent duplicate messages.`,
+      retryable: true,
+    });
+  }
+
+  inFlightWhatsAppSends.add(lockKey);
+  const sentAt = new Date().toISOString();
+  const sentBy = req.user?.email || req.user?.id || 'admin';
+
+  try {
+    // Hydrate with live Customer record from database so we always use the customer's registered phone
+    const [invoice] = await hydrateInvoicesWithLiveCustomers([found]);
+    let registeredCustomer: any = null;
+    const custList: any[] = isDbConnected()
+      ? await Customer.find().lean()
+      : memoryStore.getAllCustomers();
+
+    const invCid = String(invoice.customerId || '').trim().toLowerCase();
+    if (invCid) {
+      registeredCustomer =
+        custList.find(
+          (c) =>
+            String(c.customerId || '').trim().toLowerCase() === invCid ||
+            String(c._id || '').trim().toLowerCase() === invCid
+        ) || null;
+    }
+    if (!registeredCustomer && invoice.customerName) {
+      const nameKey = String(invoice.customerName).trim().toLowerCase();
+      const matchesByName = custList.filter((c) => String(c.name || '').trim().toLowerCase() === nameKey);
+      if (matchesByName.length === 1) {
+        registeredCustomer = matchesByName[0];
+      }
+    }
+
+    const customerId = String(registeredCustomer?.customerId || invoice.customerId || '').trim();
+    const customerName = String(registeredCustomer?.name || invoice.customerName || '').trim();
+    const registeredPhoneRaw = String(
+      registeredCustomer?.phone || invoice.customerPhone || registeredCustomer?.secondaryPhone || ''
+    ).trim();
+
+    const phoneResult = formatCustomerWhatsAppPhone(registeredPhoneRaw);
+    if (!phoneResult.ok) {
+      const failLog = await createWhatsAppLog({
+        invoiceId: invoice.invoiceId,
+        invoiceDbId: String(invoice._id || ''),
+        customerId,
+        customerName,
+        recipientPhone: registeredPhoneRaw,
+        whatsappMessageId: '',
+        mediaId: '',
+        filename: '',
+        messageType: 'document',
+        templateName: '',
+        status: 'failed',
+        errorCode: 'INVALID_CUSTOMER_PHONE',
+        errorMessage: phoneResult.message,
+        sentBy,
+        sentAt,
+        statusHistory: [{ status: 'failed', timestamp: sentAt, errorCode: 'INVALID_CUSTOMER_PHONE', errorMessage: phoneResult.message }],
+      });
+      return res.status(400).json({
+        code: 'INVALID_CUSTOMER_PHONE',
+        message: phoneResult.message,
+        retryable: false,
+        log: failLog,
+      });
+    }
+
+    if (!isWhatsAppCloudConfigured()) {
+      const notConfiguredMsg =
+        'WhatsApp Business Cloud API is not configured on the backend. Add WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID to backend/.env and restart the server.';
+      const failLog = await createWhatsAppLog({
+        invoiceId: invoice.invoiceId,
+        invoiceDbId: String(invoice._id || ''),
+        customerId,
+        customerName,
+        recipientPhone: phoneResult.e164Digits,
+        whatsappMessageId: '',
+        mediaId: '',
+        filename: '',
+        messageType: 'document',
+        templateName: '',
+        status: 'failed',
+        errorCode: 'WHATSAPP_NOT_CONFIGURED',
+        errorMessage: notConfiguredMsg,
+        sentBy,
+        sentAt,
+        statusHistory: [{ status: 'failed', timestamp: sentAt, errorCode: 'WHATSAPP_NOT_CONFIGURED', errorMessage: notConfiguredMsg }],
+      });
+      return res.status(503).json({
+        code: 'WHATSAPP_NOT_CONFIGURED',
+        message: notConfiguredMsg,
+        retryable: true,
+        log: failLog,
+      });
+    }
+
+    // Generate or retrieve the Kurdish A4 PDF purely on the backend (no download to admin's computer)
+    const { buffer: pdfBuffer, filename } = await getOrGenerateInvoicePdf(invoice);
+
+    // Step 1: Upload PDF via official Meta WhatsApp Media API
+    const uploadResult = await uploadPdfToWhatsAppMedia(pdfBuffer, filename);
+    if (!uploadResult.ok) {
+      const failLog = await createWhatsAppLog({
+        invoiceId: invoice.invoiceId,
+        invoiceDbId: String(invoice._id || ''),
+        customerId,
+        customerName,
+        recipientPhone: phoneResult.e164Digits,
+        whatsappMessageId: '',
+        mediaId: '',
+        filename,
+        messageType: 'document',
+        templateName: '',
+        status: 'failed',
+        errorCode: uploadResult.code,
+        errorMessage: uploadResult.message,
+        sentBy,
+        sentAt,
+        statusHistory: [{ status: 'failed', timestamp: sentAt, errorCode: uploadResult.code, errorMessage: uploadResult.message }],
+      });
+      return res.status(502).json({
+        code: uploadResult.code,
+        message: `WhatsApp media upload failed: ${uploadResult.message}`,
+        retryable: true,
+        log: failLog,
+      });
+    }
+
+    // Step 2: Send PDF document via official Meta WhatsApp Messages API
+    const sendResult = await sendWhatsAppPdfDocument({
+      recipientPhone: phoneResult.e164Digits,
+      mediaId: uploadResult.mediaId,
+      filename,
+      customerName,
+      invoiceId: invoice.invoiceId,
+    });
+
+    if (!sendResult.ok) {
+      const failLog = await createWhatsAppLog({
+        invoiceId: invoice.invoiceId,
+        invoiceDbId: String(invoice._id || ''),
+        customerId,
+        customerName,
+        recipientPhone: phoneResult.e164Digits,
+        whatsappMessageId: '',
+        mediaId: uploadResult.mediaId,
+        filename,
+        messageType: 'document',
+        templateName: '',
+        status: 'failed',
+        errorCode: sendResult.code,
+        errorMessage: sendResult.message,
+        sentBy,
+        sentAt,
+        statusHistory: [{ status: 'failed', timestamp: sentAt, errorCode: sendResult.code, errorMessage: sendResult.message }],
+      });
+      return res.status(502).json({
+        code: sendResult.code,
+        requiresTemplate: Boolean(sendResult.requiresTemplate),
+        message: sendResult.message,
+        retryable: true,
+        log: failLog,
+      });
+    }
+
+    // Meta accepted the message and issued a real wamid — record honest initial status ('accepted')
+    // Real downstream statuses ('sent' -> 'delivered' -> 'read' or 'failed') update via POST /api/whatsapp/webhook
+    recentWhatsAppSendAt.set(lockKey, Date.now());
+    const successLog = await createWhatsAppLog({
+      invoiceId: invoice.invoiceId,
+      invoiceDbId: String(invoice._id || ''),
+      customerId,
+      customerName,
+      recipientPhone: phoneResult.e164Digits,
+      whatsappMessageId: sendResult.whatsappMessageId,
+      mediaId: uploadResult.mediaId,
+      filename,
+      messageType: sendResult.messageType,
+      templateName: sendResult.templateName,
+      status: 'accepted',
+      errorCode: '',
+      errorMessage: '',
+      sentBy,
+      sentAt,
+      statusHistory: [{ status: 'accepted', timestamp: sentAt }],
+    });
+
+    return res.json({
+      ok: true,
+      message: 'Invoice PDF sent successfully via WhatsApp.',
+      deliveryStatus: 'accepted',
+      whatsappMessageId: sendResult.whatsappMessageId,
+      recipientPhone: phoneResult.e164Digits,
+      filename,
+      log: successLog,
+    });
+  } catch (err: any) {
+    console.error('Unexpected error sending invoice PDF via WhatsApp:', err);
+    return res.status(500).json({
+      code: 'INTERNAL_ERROR',
+      message: err?.message || 'Unexpected server error while sending invoice PDF via WhatsApp.',
+      retryable: true,
+    });
+  } finally {
+    inFlightWhatsAppSends.delete(lockKey);
+  }
+});
+
+// GET /api/invoices/:id/whatsapp-logs - Retrieve WhatsApp sending & webhook delivery log history for an invoice
+router.get('/:id/whatsapp-logs', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = req.params.id.trim();
+    let found: any = null;
+    if (isDbConnected()) {
+      if (mongoose.Types.ObjectId.isValid(rawId)) {
+        found = await Invoice.findById(rawId).lean();
+      }
+      if (!found) {
+        found = await Invoice.findOne({ invoiceId: rawId }).sort({ createdAt: -1 }).lean();
+      }
+    } else {
+      const list = readLocalInvoices();
+      found = list.find((inv) => inv._id === rawId) || list.find((inv) => inv.invoiceId === rawId) || null;
+    }
+
+    const invoiceId = found?.invoiceId || rawId;
+    const invoiceDbId = found?._id ? String(found._id) : undefined;
+    const logs = await getWhatsAppLogsForInvoice(invoiceId, invoiceDbId);
+    return res.json(logs);
+  } catch (err) {
+    console.error('Error fetching WhatsApp logs:', err);
+    return res.status(500).json({ message: 'Failed to load WhatsApp delivery logs.' });
   }
 });
 

@@ -14,6 +14,7 @@ import memberOrdersRoutes from './routes/memberOrders';
 import memberChatRoutes from './routes/memberChat';
 import dataExportRoutes from './routes/dataExport';
 import invoiceRoutes from './routes/invoices';
+import whatsappRoutes from './routes/whatsapp';
 import { adminOnly } from './middleware/auth';
 
 dotenv.config();
@@ -28,7 +29,15 @@ if (IS_PRODUCTION && (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'sup
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '25mb' }));
+app.use(
+  express.json({
+    limit: '25mb',
+    verify: (req: any, _res, buf) => {
+      // Preserve raw request body for cryptographic Meta WhatsApp webhook HMAC verification
+      req.rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
 // In production, refuse API requests while MongoDB is disconnected instead of letting the
@@ -53,6 +62,7 @@ app.use('/api/member-orders', memberOrdersRoutes);
 app.use('/api/member-chat', memberChatRoutes);
 app.use('/api/admin/export', dataExportRoutes);
 app.use('/api/invoices', invoiceRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
 
 // Root health check
 app.get('/api/health', (req, res) => {

@@ -12,7 +12,7 @@ import {
 } from '../components/InvoiceDocument';
 import { InvoicePaymentsView } from '../components/InvoicePaymentsView';
 import { InvoiceReportView } from '../components/InvoiceReportView';
-import { downloadInvoicePdf, generateInvoicePdfBlob, printInvoiceElement, triggerBlobDownload } from '../utils/invoiceExport';
+import { downloadInvoicePdf, printInvoiceElement } from '../utils/invoiceExport';
 import { invoiceApi, customerApi, orderApi, websiteContentApi } from '../api';
 import { AdminInvoice, AdminOrder, Customer, InvoiceItem } from '../types';
 import { useSettings } from '../context/SettingsContext';
@@ -163,44 +163,19 @@ const sanitizeDecimal = (raw: string): string | null => {
   return trimmed;
 };
 
-const normalizeCustomerWhatsAppNumber = (rawPhone?: string): string | null => {
-  let digits = (rawPhone || '').replace(/\D/g, '');
-  if (!digits) return null;
-  if (digits.startsWith('00')) digits = digits.slice(2);
-  if (digits.startsWith('0') && digits.length >= 10) {
-    digits = '964' + digits.slice(1);
-  } else if (digits.length === 10 && digits.startsWith('7')) {
-    digits = '964' + digits;
-  }
-  return digits.length >= 7 ? digits : null;
-};
-
-const isPublicHostedOrigin = (origin: string): boolean => {
-  try {
-    const u = new URL(origin);
-    const host = u.hostname.toLowerCase();
-    return host !== 'localhost' && host !== '127.0.0.1' && !host.startsWith('192.168.') && !host.startsWith('10.');
-  } catch {
-    return false;
-  }
-};
-
-const buildInvoicePdfWhatsAppCaption = (inv: AdminInvoice, publicPdfUrl?: string): string => {
-  if (publicPdfUrl) {
-    return [
-      `سڵاو بەڕێز ${inv.customerName}،`,
-      `فایلی PDF ی پسوڵەی کڕینی ژمارە #${inv.invoiceId} لە ئۆردەر سەنتەر:`,
-      publicPdfUrl,
-    ].join('\n');
-  }
-  return '';
-};
-
 const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 32 32" fill="currentColor" className={className} aria-hidden="true">
     <path d="M16.004 2.667C8.65 2.667 2.667 8.65 2.667 16c0 2.353.614 4.651 1.781 6.676L2.667 29.333l6.835-1.792A13.28 13.28 0 0 0 16.004 29.333C23.358 29.333 29.333 23.35 29.333 16S23.358 2.667 16.004 2.667zm0 24.426a11.08 11.08 0 0 1-5.647-1.547l-.405-.24-4.057 1.064 1.083-3.956-.264-.42a11.073 11.073 0 0 1-1.7-5.994c0-6.112 4.974-11.087 11.09-11.087 2.961 0 5.745 1.154 7.838 3.249a11.01 11.01 0 0 1 3.248 7.838c0 6.115-4.976 11.093-11.086 11.093zm6.085-8.308c-.334-.167-1.974-.974-2.28-1.085-.305-.111-.528-.167-.751.167-.222.333-.862 1.085-1.057 1.307-.194.222-.389.25-.722.083-.334-.167-1.409-.519-2.683-1.655-.992-.885-1.662-1.978-1.856-2.312-.195-.333-.021-.514.146-.68.15-.149.334-.389.5-.583.167-.195.223-.334.334-.556.111-.223.056-.417-.028-.584-.083-.167-.751-1.807-1.029-2.474-.271-.65-.546-.562-.751-.573l-.639-.011c-.223 0-.584.084-.89.417-.306.334-1.168 1.14-1.168 2.78 0 1.64 1.196 3.225 1.363 3.448.167.222 2.353 3.593 5.701 5.039.797.344 1.419.55 1.903.703.8.254 1.528.218 2.103.132.642-.096 1.974-.807 2.253-1.586.278-.779.278-1.446.195-1.586-.084-.139-.306-.222-.64-.389z" />
   </svg>
 );
+
+const WHATSAPP_STATUS_META: Record<string, { label: string; className: string }> = {
+  accepted: { label: 'WA Accepted', className: 'bg-sky-50 text-sky-700 border-sky-200' },
+  sent: { label: 'WA Sent', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  delivered: { label: 'WA Delivered', className: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  read: { label: 'WA Read', className: 'bg-teal-100 text-teal-800 border-teal-300' },
+  failed: { label: 'WA Failed', className: 'bg-red-50 text-red-700 border-red-200' },
+};
 
 interface InvoiceFormSnapshotState {
   customerName: string;
@@ -357,8 +332,10 @@ export const AdminInvoices: React.FC = () => {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [hasUnsavedChanges]);
 
-  // Export busy indicator & off-screen render target for direct row Print/PDF
+  // Export busy indicator, per-invoice WhatsApp send lock, retry target, & off-screen render target
   const [exportingKey, setExportingKey] = useState<string | null>(null);
+  const [sendingWhatsAppIds, setSendingWhatsAppIds] = useState<Record<string, boolean>>({});
+  const [failedWhatsAppRetry, setFailedWhatsAppRetry] = useState<{ invoice: AdminInvoice; message: string } | null>(null);
   const [directExportInvoice, setDirectExportInvoice] = useState<AdminInvoice | null>(null);
   const previewSheetRef = useRef<HTMLDivElement | null>(null);
   const directExportRef = useRef<HTMLDivElement | null>(null);
@@ -987,118 +964,65 @@ export const AdminInvoices: React.FC = () => {
     }
   };
 
-  // Send the PDF invoice directly to the customer's exact WhatsApp number (never opens a contact-search picker)
-  const handleSendInvoiceViaWhatsApp = async (inv: AdminInvoice, fromPreviewModal = false) => {
-    setActionError(null);
-
-    const matchedCust = customers.find(
-      (c) =>
-        (inv.customerId &&
-          ((c.customerId || '').toLowerCase() === inv.customerId.toLowerCase() || c._id === inv.customerId)) ||
-        (inv.customerName && (c.name || '').trim().toLowerCase() === inv.customerName.trim().toLowerCase())
-    );
-    const rawPhone = (inv.customerPhone || matchedCust?.phone || matchedCust?.secondaryPhone || '').trim();
-    const waDigits = normalizeCustomerWhatsAppNumber(rawPhone);
-
-    if (!waDigits) {
-      setActionError(
-        `No valid phone number found for ${inv.customerName || 'this customer'} (Invoice #${inv.invoiceId}). Please edit the customer profile to add a WhatsApp phone number.`
-      );
-      return;
-    }
-
+  // One-click official Meta WhatsApp Business Cloud API direct PDF invoice sender.
+  // Generates/retrieves the Kurdish A4 PDF on the backend, uploads to Meta Media API,
+  // and sends directly to the customer's registered WhatsApp number (no download, no WhatsApp Web redirect).
+  const handleSendInvoiceViaWhatsApp = async (inv: AdminInvoice, forceRetry = false) => {
     const rowKey = inv._id || inv.invoiceId;
-    const key = `wa-${rowKey}`;
-    setExportingKey(key);
+    if (!rowKey || sendingWhatsAppIds[rowKey]) return;
 
-    // Open a tab synchronously during the click gesture so popup blockers never block the direct customer chat
-    const waTab = window.open('about:blank', '_blank');
-    if (waTab) {
-      waTab.document.write(
-        '<!DOCTYPE html><html><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;color:#334155;">Opening customer WhatsApp chat & preparing PDF invoice...</body></html>'
-      );
-    }
+    setActionError(null);
+    setFailedWhatsAppRetry(null);
+    setBannerSuccess(null);
+    setSendingWhatsAppIds((prev) => ({ ...prev, [rowKey]: true }));
 
     try {
-      const safeCustomer = (inv.customerName || 'customer')
-        .replace(/[^\w\u0600-\u06FF-]+/g, '_')
-        .slice(0, 32);
-      const filename = `Invoice_${inv.invoiceId}_${safeCustomer}.pdf`;
+      const result = await invoiceApi.sendInvoiceWhatsApp(rowKey, { forceRetry });
 
-      let sourceEl: HTMLElement | null = null;
-      if (fromPreviewModal && previewSheetRef.current) {
-        sourceEl = previewSheetRef.current;
-      } else {
-        setDirectExportInvoice(inv);
-        await new Promise((resolve) => setTimeout(resolve, 140));
-        sourceEl = directExportRef.current;
-      }
-
-      if (!sourceEl) {
-        if (waTab && !waTab.closed) waTab.close();
-        throw new Error('Could not render invoice PDF.');
-      }
-
-      const { blob, filename: safeFile, base64 } = await generateInvoicePdfBlob(sourceEl, filename);
-
-      // Upload PDF to backend (sends PDF file directly via WhatsApp Cloud API if configured, and generates public PDF link)
-      let publicPdfUrl: string | undefined;
-      let sentViaCloudApi = false;
-      try {
-        const uploaded = await invoiceApi.uploadInvoicePdf(rowKey, {
-          pdfBase64: base64,
-          filename: safeFile,
-          customerPhone: waDigits,
-        });
-        sentViaCloudApi = Boolean(uploaded.sentViaCloudApi);
-        const apiOrigin =
-          import.meta.env.VITE_API_URL
-            ? new URL(import.meta.env.VITE_API_URL, window.location.origin).origin
-            : window.location.origin;
-        if (uploaded.pdfPath && isPublicHostedOrigin(apiOrigin)) {
-          publicPdfUrl = `${apiOrigin}${uploaded.pdfPath}`;
-        }
-      } catch {
-        // Non-blocking: local download + direct customer WhatsApp handoff still proceeds smoothly
-      }
-
-      // 1. If backend sent the PDF document directly via Meta WhatsApp Cloud API, we are done!
-      if (sentViaCloudApi) {
-        if (waTab && !waTab.closed) waTab.close();
-        setBannerSuccess(`PDF invoice (${safeFile}) was sent directly to ${inv.customerName} (${rawPhone}) on WhatsApp!`);
-        setTimeout(() => setBannerSuccess(null), 6000);
-        return;
-      }
-
-      // 2. Always open the customer's exact WhatsApp number directly (NEVER navigator.share contact picker)
-      //    and download the PDF file right away for immediate attachment.
-      triggerBlobDownload(blob, safeFile);
-
-      const caption = buildInvoicePdfWhatsAppCaption(inv, publicPdfUrl);
-      const waUrl = caption
-        ? `https://wa.me/${waDigits}?text=${encodeURIComponent(caption)}`
-        : `https://wa.me/${waDigits}`;
-
-      if (waTab && !waTab.closed) {
-        waTab.location.href = waUrl;
-      } else {
-        window.open(waUrl, '_blank', 'noopener,noreferrer');
-      }
+      setInvoices((prev) =>
+        prev.map((item) =>
+          (item._id || item.invoiceId) === rowKey || item.invoiceId === inv.invoiceId
+            ? {
+                ...item,
+                lastWhatsAppStatus: (result.deliveryStatus as any) || 'accepted',
+                lastWhatsAppSentAt: result.log?.sentAt || new Date().toISOString(),
+                lastWhatsAppMessageId: result.whatsappMessageId || '',
+                lastWhatsAppError: '',
+              }
+            : item
+        )
+      );
 
       setBannerSuccess(
-        publicPdfUrl
-          ? `Opened WhatsApp directly for ${inv.customerName} (${rawPhone}) with PDF link & downloaded ${safeFile}.`
-          : `Opened WhatsApp directly for ${inv.customerName} (${rawPhone}) & downloaded ${safeFile} — attach/drop the downloaded PDF in this chat to send.`
+        `Invoice PDF sent successfully via WhatsApp. (${inv.customerName} · +${result.recipientPhone}${
+          result.whatsappMessageId ? ` · ID: ${result.whatsappMessageId.slice(0, 18)}…` : ''
+        })`
       );
-      setTimeout(() => setBannerSuccess(null), 8000);
+      setTimeout(() => setBannerSuccess(null), 6500);
     } catch (err: any) {
-      if (waTab && !waTab.closed) waTab.close();
-      setActionError(err?.message || 'Could not prepare the PDF invoice for WhatsApp.');
-    } finally {
-      setExportingKey(null);
-      if (!fromPreviewModal) {
-        setDirectExportInvoice(null);
+      const errMsg = err?.message || 'Failed to send invoice PDF via WhatsApp.';
+      setActionError(errMsg);
+      if (err?.retryable !== false) {
+        setFailedWhatsAppRetry({ invoice: inv, message: errMsg });
       }
+      setInvoices((prev) =>
+        prev.map((item) =>
+          (item._id || item.invoiceId) === rowKey || item.invoiceId === inv.invoiceId
+            ? {
+                ...item,
+                lastWhatsAppStatus: 'failed',
+                lastWhatsAppSentAt: err?.log?.sentAt || new Date().toISOString(),
+                lastWhatsAppError: errMsg,
+              }
+            : item
+        )
+      );
+    } finally {
+      setSendingWhatsAppIds((prev) => {
+        const next = { ...prev };
+        delete next[rowKey];
+        return next;
+      });
     }
   };
 
@@ -1182,14 +1106,34 @@ export const AdminInvoices: React.FC = () => {
           </div>
         )}
         {actionError && (
-          <div role="alert" className="p-3.5 bg-red-50 border border-red-300 text-red-800 text-xs font-bold rounded-lg flex items-center justify-between gap-2 shadow-sm">
-            <span className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-red-600" />
-              {actionError}
+          <div role="alert" className="p-3.5 bg-red-50 border border-red-300 text-red-800 text-xs font-bold rounded-lg flex flex-wrap items-center justify-between gap-2 shadow-sm">
+            <span className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />
+              <span>{actionError}</span>
             </span>
-            <button type="button" onClick={() => setActionError(null)} className="underline text-[11px]">
-              Dismiss
-            </button>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              {failedWhatsAppRetry && (
+                <button
+                  type="button"
+                  disabled={!!sendingWhatsAppIds[failedWhatsAppRetry.invoice._id || failedWhatsAppRetry.invoice.invoiceId]}
+                  onClick={() => handleSendInvoiceViaWhatsApp(failedWhatsAppRetry.invoice, true)}
+                  className="px-3 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry Send</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActionError(null);
+                  setFailedWhatsAppRetry(null);
+                }}
+                className="underline text-[11px]"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
@@ -1289,6 +1233,22 @@ export const AdminInvoices: React.FC = () => {
                               <span className="px-2.5 py-1 rounded bg-amber-50 border border-[#D4AF37]/50 text-xs">
                                 #{inv.invoiceId}
                               </span>
+                              {inv.lastWhatsAppStatus && WHATSAPP_STATUS_META[inv.lastWhatsAppStatus] && (
+                                <div className="mt-1">
+                                  <span
+                                    title={
+                                      inv.lastWhatsAppError
+                                        ? `${WHATSAPP_STATUS_META[inv.lastWhatsAppStatus].label}: ${inv.lastWhatsAppError}`
+                                        : inv.lastWhatsAppMessageId
+                                          ? `${WHATSAPP_STATUS_META[inv.lastWhatsAppStatus].label} (${inv.lastWhatsAppMessageId})`
+                                          : WHATSAPP_STATUS_META[inv.lastWhatsAppStatus].label
+                                    }
+                                    className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-sans font-bold ${WHATSAPP_STATUS_META[inv.lastWhatsAppStatus].className}`}
+                                  >
+                                    {WHATSAPP_STATUS_META[inv.lastWhatsAppStatus].label}
+                                  </span>
+                                </div>
+                              )}
                             </td>
                             <td className="py-3.5 px-4 max-w-[14rem]">
                               <Link
@@ -1328,18 +1288,20 @@ export const AdminInvoices: React.FC = () => {
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
-                                  disabled={exportingKey === `wa-${rowKey}`}
+                                  disabled={!!sendingWhatsAppIds[rowKey]}
                                   onClick={() => handleSendInvoiceViaWhatsApp(inv)}
                                   className="w-9 h-9 flex items-center justify-center rounded bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white border border-[#25D366]/40 transition disabled:opacity-50"
                                   title={
-                                    inv.customerPhone
-                                      ? `Send Invoice via WhatsApp (${inv.customerPhone})`
-                                      : 'Send Invoice via WhatsApp'
+                                    sendingWhatsAppIds[rowKey]
+                                      ? 'Sending PDF via WhatsApp...'
+                                      : inv.customerPhone
+                                        ? `Send PDF Invoice directly via WhatsApp (${inv.customerPhone})`
+                                        : 'Send PDF Invoice directly via WhatsApp'
                                   }
-                                  aria-label="Send Invoice via WhatsApp"
+                                  aria-label="Send PDF Invoice via WhatsApp"
                                   data-testid={`invoice-whatsapp-btn-${inv.invoiceId}`}
                                 >
-                                  {exportingKey === `wa-${rowKey}` ? (
+                                  {sendingWhatsAppIds[rowKey] ? (
                                     <RefreshCw className="w-4 h-4 animate-spin" />
                                   ) : (
                                     <WhatsAppIcon className="w-4 h-4" />
@@ -1870,16 +1832,29 @@ export const AdminInvoices: React.FC = () => {
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                disabled={!!exportingKey}
-                onClick={() => handleSendInvoiceViaWhatsApp(previewInvoice, true)}
+                disabled={
+                  !!exportingKey ||
+                  !previewInvoice._id ||
+                  !!sendingWhatsAppIds[previewInvoice._id || previewInvoice.invoiceId]
+                }
+                onClick={() => handleSendInvoiceViaWhatsApp(previewInvoice)}
+                title={
+                  !previewInvoice._id
+                    ? 'Save the invoice first before sending via WhatsApp'
+                    : 'Send PDF Invoice directly via WhatsApp'
+                }
                 className="px-4 py-2 rounded-md bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold flex items-center gap-1.5 shadow transition disabled:opacity-50"
               >
-                {exportingKey?.startsWith('wa-') ? (
+                {sendingWhatsAppIds[previewInvoice._id || previewInvoice.invoiceId] ? (
                   <RefreshCw className="w-4 h-4 animate-spin" />
                 ) : (
                   <WhatsAppIcon className="w-4 h-4" />
                 )}
-                <span>Send via WhatsApp</span>
+                <span>
+                  {sendingWhatsAppIds[previewInvoice._id || previewInvoice.invoiceId]
+                    ? 'Sending PDF...'
+                    : 'Send PDF via WhatsApp'}
+                </span>
               </button>
               <button
                 type="button"

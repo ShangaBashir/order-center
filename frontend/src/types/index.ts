@@ -420,6 +420,39 @@ export interface InvoicePaymentEntry {
   adminNote: string; // Admin-only note (never shown on customer invoice)
 }
 
+export type WhatsAppDeliveryStatus =
+  | 'pending'
+  | 'accepted'
+  | 'sent'
+  | 'delivered'
+  | 'read'
+  | 'failed';
+
+export interface WhatsAppSendLog {
+  _id?: string;
+  invoiceId: string;
+  invoiceDbId: string;
+  customerId: string;
+  customerName: string;
+  recipientPhone: string;
+  whatsappMessageId: string;
+  mediaId: string;
+  filename: string;
+  messageType: 'document' | 'template';
+  templateName: string;
+  status: WhatsAppDeliveryStatus;
+  errorCode: string;
+  errorMessage: string;
+  sentBy: string;
+  sentAt: string;
+  statusHistory: Array<{
+    status: WhatsAppDeliveryStatus;
+    timestamp: string;
+    errorCode?: string;
+    errorMessage?: string;
+  }>;
+}
+
 export interface AdminInvoice {
   _id?: string;
   invoiceId: string; // 6-digit YYMMNN
@@ -441,6 +474,10 @@ export interface AdminInvoice {
   paymentMode?: 'partial' | 'full';
   payments?: InvoicePaymentEntry[];
   notes: string;
+  lastWhatsAppStatus?: WhatsAppDeliveryStatus;
+  lastWhatsAppSentAt?: string;
+  lastWhatsAppMessageId?: string;
+  lastWhatsAppError?: string;
   createdAt?: string;
   updatedAt?: string;
 }
