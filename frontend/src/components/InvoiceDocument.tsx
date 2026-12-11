@@ -18,7 +18,7 @@ export const DEFAULT_INVOICE_BUSINESS_INFO: InvoiceBusinessInfo = {
   phones: ['0770-156-6233', '0751-194-6651'],
   email: 'Wazhamyassin98@gmail.com',
   addressKu: 'سلێمانی - بەختیاری تازە - خوار زانکۆی پۆلەتەکنیکی سلێمانی - خوار فەلافیلۆ',
-  logoUrl: '/logo.png',
+  logoUrl: '/invoice-logo.png',
 };
 
 interface InvoiceDocumentProps {
@@ -108,63 +108,30 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
           printColorAdjust: 'exact',
         }}
       >
-        {/* TOP SILKY LIGHT-GREY WAVE DECORATIONS */}
-        <svg
-          viewBox="0 0 794 220"
-          preserveAspectRatio="none"
+        {/* FULL-PAGE A4 WAVE BACKGROUND IMAGE */}
+        <img
+          src="/invoice-bg.png"
+          alt=""
           aria-hidden="true"
+          crossOrigin="anonymous"
           style={{
             position: 'absolute',
             top: 0,
             left: 0,
             width: '100%',
-            height: '220px',
+            height: '100%',
+            objectFit: 'cover',
             pointerEvents: 'none',
             zIndex: 0,
           }}
-        >
-          <defs>
-            <linearGradient id="topWaveGrad1" x1="0%" y1="0%" x2="100%" y2="80%">
-              <stop offset="0%" stopColor="#ececec" stopOpacity="0.55" />
-              <stop offset="55%" stopColor="#dcdcdc" stopOpacity="0.45" />
-              <stop offset="100%" stopColor="#efefef" stopOpacity="0.7" />
-            </linearGradient>
-            <linearGradient id="topWaveGrad2" x1="15%" y1="0%" x2="100%" y2="60%">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.1" />
-              <stop offset="45%" stopColor="#d4d4d4" stopOpacity="0.45" />
-              <stop offset="100%" stopColor="#e5e5e5" stopOpacity="0.75" />
-            </linearGradient>
-            <linearGradient id="topWaveGrad3" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#e4e4e4" stopOpacity="0.5" />
-              <stop offset="60%" stopColor="#cfcfcf" stopOpacity="0.32" />
-              <stop offset="100%" stopColor="#f5f5f5" stopOpacity="0.1" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M0,0 L794,0 L794,185 C675,198 585,125 460,82 C325,36 160,65 0,40 Z"
-            fill="url(#topWaveGrad1)"
-          />
-          <path
-            d="M0,0 L794,0 L794,132 C665,155 565,86 430,48 C295,10 145,42 0,18 Z"
-            fill="url(#topWaveGrad2)"
-          />
-          <path
-            d="M0,18 C165,48 310,12 455,68 C580,116 685,134 794,95 L794,116 C680,152 570,132 445,84 C300,28 155,64 0,34 Z"
-            fill="url(#topWaveGrad3)"
-          />
-          <path
-            d="M0,48 C155,72 300,38 450,94 C585,144 685,172 794,142 L794,158 C680,188 575,160 442,108 C295,52 150,86 0,62 Z"
-            fill="#e2e2e2"
-            fillOpacity="0.4"
-          />
-        </svg>
+        />
 
         {/* MAIN CONTENT AREA */}
         <div
           style={{
             position: 'relative',
             zIndex: 1,
-            padding: '44px 44px 20px 44px',
+            padding: '54px 44px 16px 44px',
             flex: 1,
             display: 'flex',
             flexDirection: 'column',
@@ -934,67 +901,58 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
           )}
         </div>
 
-        {/* G. FOOTER: Bottom Silky Waves + Bottom-Right Address & Circular Logo (No Signature Area) */}
+        {/* G. FOOTER: Bottom-Left Signature Line & Name (No Handwritten Scribble) + Bottom-Right Address & Logo */}
         <div
           style={{
             position: 'relative',
             zIndex: 1,
-            minHeight: '175px',
             marginTop: 'auto',
+            paddingTop: '12px',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'flex-end',
           }}
         >
-          {/* Bottom Silky Light-Grey Wave Decorations */}
-          <svg
-            viewBox="0 0 794 210"
-            preserveAspectRatio="none"
-            aria-hidden="true"
+          {/* Bottom-Left Signature Line + Name (Handwritten scribble removed; line and name remain) */}
+          <div
+            dir="ltr"
             style={{
-              position: 'absolute',
-              bottom: 0,
-              left: 0,
-              width: '100%',
-              height: '210px',
-              pointerEvents: 'none',
-              zIndex: 0,
+              paddingLeft: '78px',
+              paddingBottom: '26px',
             }}
           >
-            <defs>
-              <linearGradient id="botWaveGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#e8e8e8" stopOpacity="0.65" />
-                <stop offset="55%" stopColor="#dedede" stopOpacity="0.35" />
-                <stop offset="100%" stopColor="#f2f2f2" stopOpacity="0.5" />
-              </linearGradient>
-              <linearGradient id="botWaveGrad2" x1="0%" y1="20%" x2="90%" y2="100%">
-                <stop offset="0%" stopColor="#d6d6d6" stopOpacity="0.45" />
-                <stop offset="60%" stopColor="#eaeaea" stopOpacity="0.4" />
-                <stop offset="100%" stopColor="#f7f7f7" stopOpacity="0.2" />
-              </linearGradient>
-            </defs>
-            <path
-              d="M0,45 C140,28 245,95 390,136 C535,176 665,148 794,162 L794,210 L0,210 Z"
-              fill="url(#botWaveGrad1)"
-            />
-            <path
-              d="M0,92 C145,78 260,136 420,168 C565,196 685,176 794,186 L794,210 L0,210 Z"
-              fill="url(#botWaveGrad2)"
-            />
-            <path
-              d="M0,66 C135,54 250,118 405,154 C548,186 670,166 794,174 L794,184 C668,176 542,196 398,164 C245,128 130,68 0,80 Z"
-              fill="#dcdcdc"
-              fillOpacity="0.45"
-            />
-          </svg>
+            <div style={{ width: '150px', textAlign: 'center' }}>
+              {/* Blank space above line for manual signature */}
+              <div style={{ height: '56px' }} />
+              <div
+                style={{
+                  width: '100%',
+                  height: '1px',
+                  backgroundColor: '#777777',
+                }}
+              />
+              <div
+                dir="rtl"
+                style={{
+                  marginTop: '10px',
+                  fontSize: '15px',
+                  fontWeight: 700,
+                  color: '#2b2b2b',
+                  lineHeight: 1.4,
+                }}
+              >
+                واژام یاسین قادر
+              </div>
+            </div>
+          </div>
 
-          {/* Bottom-Right Address & Circular Order Center Logo */}
+          {/* Bottom-Right Address & Circular Maroon Order Center Logo */}
           <div
             dir="rtl"
             style={{
               position: 'relative',
               zIndex: 1,
-              padding: '0 32px 24px 32px',
+              padding: '0 28px 22px 28px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'flex-start',
@@ -1006,13 +964,11 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
               alt={biz.companyNameKu}
               crossOrigin="anonymous"
               style={{
-                width: '54px',
-                height: '54px',
+                width: '56px',
+                height: '56px',
                 borderRadius: '50%',
-                objectFit: 'cover',
+                objectFit: 'contain',
                 flexShrink: 0,
-                border: '1.5px solid #711612',
-                backgroundColor: '#ffffff',
               }}
             />
             <div

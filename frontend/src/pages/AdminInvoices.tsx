@@ -177,7 +177,7 @@ export const AdminInvoices: React.FC = () => {
           phones: phones.length >= 2 ? phones : DEFAULT_INVOICE_BUSINESS_INFO.phones,
           email: g.email || DEFAULT_INVOICE_BUSINESS_INFO.email,
           addressKu: DEFAULT_INVOICE_BUSINESS_INFO.addressKu,
-          logoUrl: '/logo.png',
+          logoUrl: '/invoice-logo.png',
         });
       }
       setActionError(null);
