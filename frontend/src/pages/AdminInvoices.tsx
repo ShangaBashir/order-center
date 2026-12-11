@@ -87,7 +87,7 @@ const orderToInvoiceRows = (ord: AdminOrder, fallbackRate: number): EditableProd
     ord.status,
   ].filter(Boolean);
 
-  const rows: EditableProductRow[] = [
+  return [
     {
       id: `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
       sourceOrderId: ord.orderId,
@@ -100,41 +100,6 @@ const orderToInvoiceRows = (ord: AdminOrder, fallbackRate: number): EditableProd
       sourceCurrency: ord.sellingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
     },
   ];
-
-  // Include shipping fee row automatically when the order has a shipping fee
-  const totalShipUsd = round2(ord.shippingFee || 0);
-  const sellUnitShipUsd = round2(ord.sellShippingFeeUsd || 0);
-  const weightKg = ord.shippingWeightKg && ord.shippingWeightKg > 0 ? ord.shippingWeightKg : 0;
-  const shipRate = ord.sellShippingExchangeRate || ord.shippingExchangeRate || rate;
-
-  if (totalShipUsd > 0 || sellUnitShipUsd > 0) {
-    const useWeight = weightKg > 0 && sellUnitShipUsd > 0;
-    const shipQty = useWeight ? weightKg : 1;
-    const shipUnitUsd = useWeight ? sellUnitShipUsd : (totalShipUsd > 0 ? totalShipUsd : sellUnitShipUsd);
-    const shipUnitIqd = useWeight
-      ? (ord.sellShippingFeeIqd && ord.sellShippingFeeIqd > 0
-          ? Math.round(ord.sellShippingFeeIqd)
-          : Math.round(shipUnitUsd * shipRate))
-      : (ord.shippingFeeIqd && ord.shippingFeeIqd > 0
-          ? Math.round(ord.shippingFeeIqd)
-          : Math.round(shipUnitUsd * shipRate));
-
-    rows.push({
-      id: `row-ship-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-      sourceOrderId: ord.orderId,
-      rowKind: 'shipping',
-      orderMeta: `Shipping for ${ord.orderId}${ord.shippingMethod ? ` (${ord.shippingMethod})` : ''}`,
-      productName: useWeight
-        ? `Shipping — ${ord.productName} (${weightKg} kg)`
-        : `Shipping — ${ord.productName}`,
-      quantity: String(shipQty),
-      unitPriceUsd: shipUnitUsd > 0 ? String(shipUnitUsd) : '',
-      unitPriceIqd: shipUnitIqd > 0 ? String(shipUnitIqd) : '',
-      sourceCurrency: ord.sellShippingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
-    });
-  }
-
-  return rows;
 };
 
 const makeEmptyRow = (): EditableProductRow => ({
@@ -531,6 +496,41 @@ export const AdminInvoices: React.FC = () => {
     );
     if (uniqueNotes.length > 0) {
       setNotes(uniqueNotes.join('\n'));
+    }
+  };
+
+  // Remove a row (or clear all written content if it is the only row so the empty row stays)
+  const handleDeleteOrClearRow = (row: EditableProductRow) => {
+    const remaining = rows.filter((r) => r.id !== row.id);
+    const nextRows = remaining.length > 0 ? remaining : [makeEmptyRow()];
+    setRows(nextRows);
+
+    if (row.sourceOrderId) {
+      if (nextRows.every((r) => !r.sourceOrderId)) {
+        setDiscountUsd('');
+        setDiscountIqd('');
+      } else {
+        syncDiscountsFromOrderRows(nextRows, effectiveRate);
+      }
+
+      const removedOrder =
+        customerOrders.find((o) => o.orderId === row.sourceOrderId) ||
+        orders.find((o) => o.orderId === row.sourceOrderId);
+      const ordNote = (removedOrder?.customerNote || '').trim();
+      if (ordNote) {
+        const remainingIds = new Set(nextRows.map((r) => r.sourceOrderId).filter(Boolean));
+        const stillUsed = customerOrders.some(
+          (o) => remainingIds.has(o.orderId) && (o.customerNote || '').trim() === ordNote
+        );
+        if (!stillUsed) {
+          setNotes((prev) =>
+            prev
+              .split('\n')
+              .filter((line) => line.trim() !== ordNote)
+              .join('\n')
+          );
+        }
+      }
     }
   };
 
@@ -1047,13 +1047,11 @@ export const AdminInvoices: React.FC = () => {
                               <option value="">-- Select an order to add as a new row --</option>
                               {customerOrders.map((ord) => {
                                 const unitUsd = ord.sellingPriceUsd ?? ord.productPrice ?? 0;
-                                const shipUsd = ord.shippingFee || 0;
                                 const isAdded = rows.some((r) => r.sourceOrderId === ord.orderId);
                                 return (
                                   <option key={ord.orderId} value={ord.orderId} disabled={isAdded}>
                                     {isAdded ? '✓ [Added] ' : '+ '}
-                                    {ord.orderId} — {ord.productName} (Qty: {ord.quantity || 1} · ${unitUsd.toFixed(2)}
-                                    {shipUsd > 0 ? ` + Ship $${shipUsd.toFixed(2)}` : ''} · {ord.status})
+                                    {ord.orderId} — {ord.productName} (Qty: {ord.quantity || 1} · ${unitUsd.toFixed(2)} · {ord.status})
                                   </option>
                                 );
                               })}
@@ -1224,16 +1222,15 @@ export const AdminInvoices: React.FC = () => {
                               ${rowTotalUsd.toFixed(2)}
                             </td>
                             <td className="p-2 text-center">
-                              {rows.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setRows((prev) => prev.filter((r) => r.id !== row.id))}
-                                  className="p-1.5 rounded text-red-500 hover:bg-red-50 transition"
-                                  title="Remove row"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteOrClearRow(row)}
+                                className="p-1.5 rounded text-red-500 hover:bg-red-50 transition"
+                                title={rows.length > 1 ? 'Remove row' : 'Clear row info'}
+                                aria-label={rows.length > 1 ? 'Remove row' : 'Clear row info'}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </td>
                           </tr>
                         );
