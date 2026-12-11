@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, AlertTriangle, UserCheck, ArrowLeft, Package, ExternalLink
+  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, AlertTriangle, UserCheck, ArrowLeft, Package, ExternalLink, Wallet, FileBarChart2
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -10,6 +10,8 @@ import {
   InvoiceBusinessInfo,
   DEFAULT_INVOICE_BUSINESS_INFO,
 } from '../components/InvoiceDocument';
+import { InvoicePaymentsView } from '../components/InvoicePaymentsView';
+import { InvoiceReportView } from '../components/InvoiceReportView';
 import { downloadInvoicePdf, printInvoiceElement } from '../utils/invoiceExport';
 import { invoiceApi, customerApi, orderApi, websiteContentApi } from '../api';
 import { AdminInvoice, AdminOrder, Customer, InvoiceItem } from '../types';
@@ -208,8 +210,9 @@ export const AdminInvoices: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // View state: 'list' or 'form' (Create / Edit)
-  const [viewMode, setViewMode] = useState<'list' | 'form'>('list');
+  // View state: 'list', 'form' (Create/Edit), 'payments' (Partial/Full Payment Manager), or 'report' (Full Report)
+  const [viewMode, setViewMode] = useState<'list' | 'form' | 'payments' | 'report'>('list');
+  const [activeSubPageInvoiceKey, setActiveSubPageInvoiceKey] = useState<string | null>(null);
   const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
   const [editingOriginalInvoiceId, setEditingOriginalInvoiceId] = useState<string | null>(null);
 
@@ -994,6 +997,35 @@ export const AdminInvoices: React.FC = () => {
     );
   }, [invoices, searchQuery]);
 
+  const activeSubPageInvoice = useMemo(() => {
+    if (!activeSubPageInvoiceKey) return null;
+    return (
+      invoices.find(
+        (inv) => (inv._id || inv.invoiceId) === activeSubPageInvoiceKey || inv.invoiceId === activeSubPageInvoiceKey
+      ) || null
+    );
+  }, [invoices, activeSubPageInvoiceKey]);
+
+  const openPaymentsPage = (inv: AdminInvoice) => {
+    setActiveSubPageInvoiceKey(inv._id || inv.invoiceId);
+    setViewMode('payments');
+  };
+
+  const openReportPage = (inv: AdminInvoice) => {
+    setActiveSubPageInvoiceKey(inv._id || inv.invoiceId);
+    setViewMode('report');
+    orderApi.getOrders().then(setOrders).catch(() => {});
+    customerApi.getCustomers().then(setCustomers).catch(() => {});
+  };
+
+  const handlePaymentsSaved = (updated: AdminInvoice) => {
+    setInvoices((prev) =>
+      prev.map((inv) =>
+        inv._id === updated._id || inv.invoiceId === updated.invoiceId ? updated : inv
+      )
+    );
+  };
+
   return (
     <AdminLayout title="Invoices">
       <div className="max-w-6xl mx-auto space-y-6">
@@ -1156,6 +1188,26 @@ export const AdminInvoices: React.FC = () => {
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
+                                  onClick={() => openPaymentsPage(inv)}
+                                  className="w-9 h-9 flex items-center justify-center rounded bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 transition"
+                                  title="Manage Payments (Partial / Full)"
+                                  aria-label="Manage Payments"
+                                  data-testid={`invoice-payments-btn-${inv.invoiceId}`}
+                                >
+                                  <Wallet className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openReportPage(inv)}
+                                  className="w-9 h-9 flex items-center justify-center rounded bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 transition"
+                                  title="Full Invoice & Order Report"
+                                  aria-label="Full Invoice & Order Report"
+                                  data-testid={`invoice-report-btn-${inv.invoiceId}`}
+                                >
+                                  <FileBarChart2 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => setPreviewInvoice(inv)}
                                   className="w-9 h-9 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
                                   title="View Invoice"
@@ -1220,6 +1272,35 @@ export const AdminInvoices: React.FC = () => {
               </div>
             </div>
           </>
+        )}
+
+        {/* ==================== PAYMENTS MANAGEMENT VIEW ==================== */}
+        {viewMode === 'payments' && activeSubPageInvoice && (
+          <InvoicePaymentsView
+            invoice={activeSubPageInvoice}
+            defaultExchangeRate={usdToIqdRate || 1500}
+            onBack={() => {
+              setViewMode('list');
+              setActiveSubPageInvoiceKey(null);
+            }}
+            onSaved={handlePaymentsSaved}
+            onOpenReport={(inv) => openReportPage(inv)}
+          />
+        )}
+
+        {/* ==================== FULL INVOICE & ORDER REPORT VIEW ==================== */}
+        {viewMode === 'report' && activeSubPageInvoice && (
+          <InvoiceReportView
+            invoice={activeSubPageInvoice}
+            orders={orders}
+            customers={customers}
+            defaultExchangeRate={usdToIqdRate || 1500}
+            onBack={() => {
+              setViewMode('list');
+              setActiveSubPageInvoiceKey(null);
+            }}
+            onOpenPayments={(inv) => openPaymentsPage(inv)}
+          />
         )}
 
         {/* ==================== CREATE / EDIT FORM VIEW ==================== */}

@@ -48,6 +48,13 @@ const formatDateDDMMYYYY = (raw?: string): string => {
   const trimmed = (raw || '').trim();
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
   if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  const d = new Date(trimmed);
+  if (!isNaN(d.getTime())) {
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const year = d.getFullYear();
+    return `${day}/${month}/${year}`;
+  }
   return trimmed || '—';
 };
 
@@ -105,7 +112,7 @@ const estimateItemRowHeight = (item: InvoiceItem): number => {
 // Footer ONLY renders on the LAST page, so non-last pages use the full height cleanly.
 const paginateInvoice = (
   items: InvoiceItem[],
-  hasPayment: boolean,
+  paymentEntryCount: number,
   rawNotes: string
 ): InvoicePageSlice[] => {
   const PAGE_1_WITH_FOOTER = 585;
@@ -116,7 +123,7 @@ const paginateInvoice = (
   const TABLE_TOP_MARGIN = 22;
   const TABLE_HEADER_H = 46;
   const SUMMARY_H = 138;
-  const PAYMENT_TRAIL_H = hasPayment ? 152 : 88;
+  const PAYMENT_TRAIL_H = paymentEntryCount > 0 ? 92 + paymentEntryCount * 60 : 88;
   const NOTES_OVERHEAD_H = 54;
   const NOTE_LINE_H = 20;
 
@@ -262,8 +269,30 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
     const remainingIqd = Math.max(0, Math.round(Number(invoice.remainingBalanceIqd) || 0));
     const remainingUsd = Math.max(0, Number(invoice.remainingBalanceUsd) || 0);
 
+    const recordedPayments = Array.isArray(invoice.payments)
+      ? invoice.payments.filter((p) => (Number(p.amountUsd) || 0) > 0)
+      : [];
+    const displayPaymentEntries =
+      recordedPayments.length > 0
+        ? recordedPayments.map((p, idx) => ({
+            num: idx + 1,
+            dateLabel: formatDateDDMMYYYY(p.paidAt || invoice.invoiceDate),
+            amountUsd: Number(p.amountUsd) || 0,
+            isFullType: p.paymentType === 'full',
+          }))
+        : advanceUsd > 0 || advanceIqd > 0
+          ? [
+              {
+                num: 1,
+                dateLabel: displayDate,
+                amountUsd: advanceUsd,
+                isFullType: remainingUsd <= 0 && remainingIqd <= 0,
+              },
+            ]
+          : [];
+
     const netTotalUsd = Math.max(0, subtotalUsd - discountUsd);
-    const hasPayment = advanceUsd > 0 || advanceIqd > 0;
+    const hasPayment = displayPaymentEntries.length > 0;
     const isPaid = remainingUsd <= 0 && remainingIqd <= 0;
     const collectedPercent =
       netTotalUsd > 0
@@ -276,7 +305,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
       .replace(/^ناونیشان\s*[/:\-]\s*/u, '')
       .trim();
 
-    const pageSlices = paginateInvoice(items, hasPayment, invoice.notes || '');
+    const pageSlices = paginateInvoice(items, displayPaymentEntries.length, invoice.notes || '');
 
     return (
       <div
@@ -923,11 +952,12 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             flexShrink: 0,
                           }}
                         >
-                          {hasPayment ? 1 : 0}
+                          {displayPaymentEntries.length}
                         </div>
                         <div>
                           <div style={{ fontSize: '13px', fontWeight: 700, color: '#222222', lineHeight: 1.3 }}>
-                            Payment trail · {hasPayment ? '1 entry' : '0 entries'}
+                            Payment trail · {displayPaymentEntries.length}{' '}
+                            {displayPaymentEntries.length === 1 ? 'entry' : 'entries'}
                           </div>
                           <div style={{ fontSize: '11.5px', color: '#777777', marginTop: '2px' }}>
                             {remainingUsd > 0
@@ -971,69 +1001,80 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                       </div>
                     </div>
 
-                    {/* Payment Entry Row (when advance payment > 0) */}
+                    {/* Payment Entry Rows (Admin-only notes are intentionally NEVER displayed here) */}
                     {hasPayment && (
-                      <div
-                        style={{
-                          marginTop: '16px',
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          justifyContent: 'space-between',
-                          gap: '16px',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-                          <div
-                            style={{
-                              width: '24px',
-                              height: '24px',
-                              borderRadius: '50%',
-                              border: '1px solid #d4d4d4',
-                              backgroundColor: '#ffffff',
-                              color: '#555555',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: '11px',
-                              fontWeight: 600,
-                              marginTop: '2px',
-                              marginLeft: '3px',
-                              flexShrink: 0,
-                            }}
-                          >
-                            1
-                          </div>
-                          <div>
-                            <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
-                              {displayDate}
-                            </div>
-                            <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
-                              ${fmtUsdClean(advanceUsd)}
-                            </div>
-                          </div>
-                        </div>
+                      <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                        {displayPaymentEntries.map((entry, eIdx) => {
+                          const entryIsFinalPaid =
+                            isPaid && (eIdx === displayPaymentEntries.length - 1 || entry.isFullType);
+                          return (
+                            <div
+                              key={entry.num}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'flex-start',
+                                justifyContent: 'space-between',
+                                gap: '16px',
+                                paddingTop: eIdx > 0 ? '10px' : 0,
+                                borderTop: eIdx > 0 ? '1px solid #f0f0f0' : 'none',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                                <div
+                                  style={{
+                                    width: '24px',
+                                    height: '24px',
+                                    borderRadius: '50%',
+                                    border: '1px solid #d4d4d4',
+                                    backgroundColor: '#ffffff',
+                                    color: '#555555',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    marginTop: '2px',
+                                    marginLeft: '3px',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {entry.num}
+                                </div>
+                                <div>
+                                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
+                                    {entry.dateLabel}
+                                  </div>
+                                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
+                                    ${fmtUsdClean(entry.amountUsd)}
+                                  </div>
+                                </div>
+                              </div>
 
-                        <div style={{ textAlign: 'right' }}>
-                          <span
-                            style={{
-                              display: 'inline-block',
-                              padding: '2px 10px',
-                              fontSize: '10.5px',
-                              fontWeight: 700,
-                              letterSpacing: '0.5px',
-                              textTransform: 'uppercase',
-                              border: isPaid ? '1px solid #86efac' : '1px solid #d4b072',
-                              backgroundColor: isPaid ? '#f0fdf4' : '#fdf9f0',
-                              color: isPaid ? '#166534' : '#9a6b24',
-                              borderRadius: '2px',
-                            }}
-                          >
-                            {isPaid ? 'PAID' : 'PARTIAL'}
-                          </span>
-                          <div style={{ fontSize: '11px', color: '#888888', marginTop: '6px' }}>
-                            Cash · PAY-{invoiceYear}-{invoice.invoiceId}
-                          </div>
-                        </div>
+                              <div style={{ textAlign: 'right' }}>
+                                <span
+                                  style={{
+                                    display: 'inline-block',
+                                    padding: '2px 10px',
+                                    fontSize: '10.5px',
+                                    fontWeight: 700,
+                                    letterSpacing: '0.5px',
+                                    textTransform: 'uppercase',
+                                    border: entryIsFinalPaid ? '1px solid #86efac' : '1px solid #d4b072',
+                                    backgroundColor: entryIsFinalPaid ? '#f0fdf4' : '#fdf9f0',
+                                    color: entryIsFinalPaid ? '#166534' : '#9a6b24',
+                                    borderRadius: '2px',
+                                  }}
+                                >
+                                  {entryIsFinalPaid ? 'PAID' : 'PARTIAL'}
+                                </span>
+                                <div style={{ fontSize: '11px', color: '#888888', marginTop: '6px' }}>
+                                  Cash · PAY-{invoiceYear}-{invoice.invoiceId}
+                                  {displayPaymentEntries.length > 1 ? `-${entry.num}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

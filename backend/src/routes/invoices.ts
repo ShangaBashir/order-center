@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { Router, Response } from 'express';
 import mongoose from 'mongoose';
-import Invoice, { IInvoice, IInvoiceItem } from '../models/Invoice';
+import Invoice, { IInvoice, IInvoiceItem, IInvoicePaymentEntry } from '../models/Invoice';
 import { adminOnly, AuthRequest } from '../middleware/auth';
 import { getSettings } from '../utils/featureFlags';
 
@@ -89,10 +89,58 @@ const parseNonNegative = (v: unknown): number | null => {
   return n;
 };
 
+function sanitizePaymentEntries(
+  rawPayments: unknown,
+  fallbackMode: 'partial' | 'full',
+  fallbackRate: number
+): { ok: true; entries: IInvoicePaymentEntry[] } | { ok: false; message: string } {
+  if (!Array.isArray(rawPayments)) {
+    return { ok: true, entries: [] };
+  }
+  const entries: IInvoicePaymentEntry[] = [];
+  for (let i = 0; i < rawPayments.length; i++) {
+    const p: any = rawPayments[i] || {};
+    const amtUsd = parseNonNegative(p.amountUsd);
+    const amtIqdRaw =
+      p.amountIqd !== undefined && p.amountIqd !== null && p.amountIqd !== ''
+        ? parseNonNegative(p.amountIqd)
+        : null;
+    if (amtUsd === null || (p.amountIqd !== undefined && p.amountIqd !== null && p.amountIqd !== '' && amtIqdRaw === null)) {
+      return { ok: false, message: `Payment #${i + 1}: Amounts must be valid non-negative numbers.` };
+    }
+    const rawRate = Number(p.exchangeRate);
+    const rate = Number.isFinite(rawRate) && rawRate >= 1 && rawRate <= 1000000 ? rawRate : fallbackRate;
+    const finalUsd = round2(amtUsd);
+    const finalIqd = amtIqdRaw !== null ? Math.round(amtIqdRaw) : Math.round(finalUsd * rate);
+    const paymentType: 'partial' | 'full' = p.paymentType === 'full' ? 'full' : fallbackMode;
+    const paidAt =
+      typeof p.paidAt === 'string' && p.paidAt.trim()
+        ? p.paidAt.trim()
+        : new Date().toISOString();
+    const id =
+      typeof p.id === 'string' && p.id.trim()
+        ? p.id.trim()
+        : `pay_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+    const adminNote = typeof p.adminNote === 'string' ? p.adminNote.trim() : '';
+
+    entries.push({
+      id,
+      paymentType,
+      amountUsd: finalUsd,
+      amountIqd: finalIqd,
+      exchangeRate: rate,
+      paidAt,
+      adminNote,
+    });
+  }
+  return { ok: true, entries };
+}
+
 async function buildValidatedInvoicePayload(
   body: any,
-  existingInvoiceId?: string
+  existingInvoice?: IInvoice | null
 ): Promise<{ ok: true; data: Omit<IInvoice, '_id' | 'createdAt' | 'updatedAt'> } | { ok: false; message: string }> {
+  const existingInvoiceId = existingInvoice?.invoiceId;
   const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
   if (!customerName) {
     return { ok: false, message: 'Customer name is required.' };
@@ -181,6 +229,24 @@ async function buildValidatedInvoicePayload(
   const remainingBalanceUsd = Math.max(0, round2(subtotalUsd - discountUsd - advancePaymentUsd));
   const remainingBalanceIqd = Math.max(0, Math.round(subtotalIqd - discountIqd - advancePaymentIqd));
 
+  const paymentMode: 'partial' | 'full' =
+    body.paymentMode === 'full'
+      ? 'full'
+      : body.paymentMode === 'partial'
+        ? 'partial'
+        : existingInvoice?.paymentMode === 'full'
+          ? 'full'
+          : 'partial';
+
+  let payments: IInvoicePaymentEntry[] = Array.isArray(existingInvoice?.payments)
+    ? existingInvoice!.payments
+    : [];
+  if (Array.isArray(body.payments)) {
+    const parsed = sanitizePaymentEntries(body.payments, paymentMode, exchangeRate);
+    if (!parsed.ok) return parsed;
+    payments = parsed.entries;
+  }
+
   return {
     ok: true,
     data: {
@@ -200,6 +266,8 @@ async function buildValidatedInvoicePayload(
       advancePaymentIqd,
       remainingBalanceUsd,
       remainingBalanceIqd,
+      paymentMode,
+      payments,
       notes: typeof body.notes === 'string' ? body.notes.trim() : '',
     },
   };
@@ -316,7 +384,7 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Invoice not found.' });
     }
 
-    const validated = await buildValidatedInvoicePayload(req.body || {}, existing.invoiceId);
+    const validated = await buildValidatedInvoicePayload(req.body || {}, existing);
     if (!validated.ok) {
       return res.status(400).json({ message: validated.message });
     }
@@ -353,6 +421,93 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
   } catch (err: any) {
     console.error('Error updating invoice:', err);
     return res.status(500).json({ message: 'Failed to update invoice.' });
+  }
+});
+
+// PUT /api/invoices/:id/payments - save partial or full payment records for an invoice
+router.put('/:id/payments', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = req.params.id.trim();
+
+    let existing: any = null;
+    if (isDbConnected()) {
+      if (mongoose.Types.ObjectId.isValid(id)) {
+        existing = await Invoice.findById(id).lean();
+      }
+      if (!existing) {
+        existing = await Invoice.findOne({ invoiceId: id }).lean();
+      }
+    } else {
+      const list = readLocalInvoices();
+      existing = list.find((inv) => inv._id === id || inv.invoiceId === id) || null;
+    }
+
+    if (!existing) {
+      return res.status(404).json({ message: 'Invoice not found.' });
+    }
+
+    const body = req.body || {};
+    const paymentMode: 'partial' | 'full' = body.paymentMode === 'full' ? 'full' : 'partial';
+    const fallbackRate = Number(existing.exchangeRate) >= 1 ? Number(existing.exchangeRate) : 1500;
+    const parsed = sanitizePaymentEntries(body.payments, paymentMode, fallbackRate);
+    if (!parsed.ok) {
+      return res.status(400).json({ message: parsed.message });
+    }
+
+    const entries = paymentMode === 'full' ? parsed.entries.slice(0, 1) : parsed.entries;
+    const totalPaidUsd = round2(entries.reduce((s, p) => s + p.amountUsd, 0));
+    const totalPaidIqd = Math.round(entries.reduce((s, p) => s + p.amountIqd, 0));
+    const subtotalUsd = Number(existing.subtotalUsd) || 0;
+    const subtotalIqd = Number(existing.subtotalIqd) || 0;
+    const discountUsd = Number(existing.discountUsd) || 0;
+    const discountIqd = Number(existing.discountIqd) || 0;
+
+    const remainingBalanceUsd = Math.max(0, round2(subtotalUsd - discountUsd - totalPaidUsd));
+    const remainingBalanceIqd = Math.max(0, Math.round(subtotalIqd - discountIqd - totalPaidIqd));
+
+    const updateFields = {
+      paymentMode,
+      payments: entries,
+      advancePaymentUsd: totalPaidUsd,
+      advancePaymentIqd: totalPaidIqd,
+      remainingBalanceUsd,
+      remainingBalanceIqd,
+    };
+
+    let updated: any = null;
+    if (isDbConnected()) {
+      updated = await Invoice.findByIdAndUpdate(
+        existing._id,
+        { $set: updateFields },
+        { new: true, runValidators: true }
+      ).lean();
+    } else {
+      const list = readLocalInvoices();
+      const idx = list.findIndex((inv) => inv._id === existing._id || inv.invoiceId === existing.invoiceId);
+      if (idx !== -1) {
+        const now = new Date().toISOString();
+        updated = {
+          ...list[idx],
+          ...updateFields,
+          updatedAt: now,
+        };
+        const nextList = [...list];
+        nextList[idx] = updated;
+        writeLocalInvoices(nextList);
+      }
+    }
+
+    if (!updated) {
+      return res.status(404).json({ message: 'Invoice not found.' });
+    }
+
+    return res.json({
+      message: 'Invoice payments saved successfully.',
+      invoice: updated,
+    });
+  } catch (err: any) {
+    console.error('Error updating invoice payments:', err);
+    return res.status(500).json({ message: 'Failed to update invoice payments.' });
   }
 });
 

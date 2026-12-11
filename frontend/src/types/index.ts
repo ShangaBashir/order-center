@@ -410,9 +410,19 @@ export interface InvoiceItem {
   totalIqd: number;
 }
 
+export interface InvoicePaymentEntry {
+  id: string;
+  paymentType: 'partial' | 'full';
+  amountUsd: number;
+  amountIqd: number;
+  exchangeRate: number;
+  paidAt: string; // Real-time ISO date-time string
+  adminNote: string; // Admin-only note (never shown on customer invoice)
+}
+
 export interface AdminInvoice {
   _id?: string;
-  invoiceId: string; // 6-digit YYMMDD
+  invoiceId: string; // 6-digit YYMMNN
   invoiceDate: string; // YYYY-MM-DD
   customerId?: string;
   customerName: string;
@@ -428,6 +438,8 @@ export interface AdminInvoice {
   advancePaymentIqd: number;
   remainingBalanceUsd: number;
   remainingBalanceIqd: number;
+  paymentMode?: 'partial' | 'full';
+  payments?: InvoicePaymentEntry[];
   notes: string;
   createdAt?: string;
   updatedAt?: string;

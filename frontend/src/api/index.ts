@@ -2609,6 +2609,17 @@ export const invoiceApi = {
       throw apiError(err, 'Could not update invoice.');
     }
   },
+  async updateInvoicePayments(
+    id: string,
+    payload: { paymentMode: 'partial' | 'full'; payments: AdminInvoice['payments'] }
+  ): Promise<AdminInvoice> {
+    try {
+      const res = await api.put(`/invoices/${encodeURIComponent(id)}/payments`, payload);
+      return res.data.invoice || res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not save invoice payments.');
+    }
+  },
   async deleteInvoice(id: string): Promise<void> {
     try {
       await api.delete(`/invoices/${encodeURIComponent(id)}`);
