@@ -98,25 +98,25 @@ const wrapNoteLines = (rawNotes: string, maxCharsPerLine = 82): string[] => {
 const estimateItemRowHeight = (item: InvoiceItem): number => {
   const nameLen = (item.productName || '').trim().length;
   const wrappedLines = Math.max(1, Math.ceil(nameLen / 28));
-  return 22 + wrappedLines * 20;
+  return 22 + wrappedLines * 21;
 };
 
-// Paginate invoice blocks across exact A4 pages (794x1123px).
-// Footer (170px) ONLY renders on the LAST page, so non-last pages use the full height cleanly.
+// Paginate invoice blocks cleanly across full-page sheets (fits both A4 210x297mm and Letter 215.9x279.4mm without bottom clipping).
+// Footer ONLY renders on the LAST page, so non-last pages use the full height cleanly.
 const paginateInvoice = (
   items: InvoiceItem[],
   hasPayment: boolean,
   rawNotes: string
 ): InvoicePageSlice[] => {
-  const PAGE_1_WITH_FOOTER = 620;
-  const PAGE_1_NO_FOOTER = 775;
-  const PAGE_NEXT_NO_FOOTER = 925;
-  const PAGE_NEXT_WITH_FOOTER = 755;
+  const PAGE_1_WITH_FOOTER = 585;
+  const PAGE_1_NO_FOOTER = 715;
+  const PAGE_NEXT_NO_FOOTER = 860;
+  const PAGE_NEXT_WITH_FOOTER = 720;
 
-  const TABLE_TOP_MARGIN = 20;
+  const TABLE_TOP_MARGIN = 22;
   const TABLE_HEADER_H = 46;
-  const SUMMARY_H = 128;
-  const PAYMENT_TRAIL_H = hasPayment ? 142 : 82;
+  const SUMMARY_H = 138;
+  const PAYMENT_TRAIL_H = hasPayment ? 152 : 88;
   const NOTES_OVERHEAD_H = 54;
   const NOTE_LINE_H = 20;
 
@@ -319,18 +319,21 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 printColorAdjust: 'exact',
               }}
             >
-              {/* FULL-PAGE A4 WAVE BACKGROUND IMAGE (edge-to-edge full A4 bleed) */}
+              {/* FULL-PAGE WAVE BACKGROUND IMAGE (edge-to-edge full page bleed) */}
               <img
+                data-invoice-bg="true"
                 src="/invoice-bg.png"
                 alt=""
                 aria-hidden="true"
                 crossOrigin="anonymous"
                 style={{
                   position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  width: '100%',
-                  height: '100%',
+                  top: '-1px',
+                  left: '-1px',
+                  width: 'calc(100% + 2px)',
+                  height: 'calc(100% + 2px)',
+                  maxWidth: 'none',
+                  maxHeight: 'none',
                   objectFit: 'fill',
                   pointerEvents: 'none',
                   zIndex: 0,
@@ -359,7 +362,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 style={{
                   position: 'relative',
                   zIndex: 1,
-                  padding: isLastPage ? '42px 44px 10px 44px' : '42px 44px 30px 44px',
+                  padding: isLastPage ? '36px 44px 10px 44px' : '36px 44px 28px 44px',
                   flex: 1,
                   display: 'flex',
                   flexDirection: 'column',
@@ -1079,7 +1082,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                   style={{
                     position: 'relative',
                     zIndex: 1,
-                    height: '170px',
+                    height: '156px',
                     flexShrink: 0,
                     display: 'flex',
                     flexDirection: 'column',
@@ -1091,11 +1094,11 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     dir="ltr"
                     style={{
                       paddingLeft: '78px',
-                      paddingBottom: '18px',
+                      paddingBottom: '16px',
                     }}
                   >
                     <div style={{ width: '150px', textAlign: 'center' }}>
-                      <div style={{ height: '42px' }} />
+                      <div style={{ height: '32px' }} />
                       <div
                         style={{
                           width: '100%',

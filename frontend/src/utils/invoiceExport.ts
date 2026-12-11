@@ -121,6 +121,22 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
   clone.style.gap = '0';
   clone.style.boxShadow = 'none';
 
+  // Strip fixed screen-preview pixel dimensions so print CSS fills 100% edge-to-edge on any portrait paper (A4 or Letter)
+  const clonedPages = clone.matches('[data-invoice-page="true"]')
+    ? [clone]
+    : Array.from(clone.querySelectorAll<HTMLElement>('[data-invoice-page="true"]'));
+  for (const page of clonedPages) {
+    page.style.width = '';
+    page.style.minWidth = '';
+    page.style.maxWidth = '';
+    page.style.height = '';
+    page.style.minHeight = '';
+    page.style.maxHeight = '';
+    page.style.margin = '0';
+    page.style.boxShadow = 'none';
+    page.style.border = 'none';
+  }
+
   // Ensure absolute URLs for all images (background & logo) inside the print iframe
   const imgs = Array.from(clone.querySelectorAll('img'));
   for (const img of imgs) {
@@ -141,8 +157,8 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+Arabic:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     @page {
-      size: A4 portrait;
-      margin: 0mm !important;
+      size: portrait;
+      margin: 0 !important;
     }
     * {
       box-sizing: border-box !important;
@@ -163,12 +179,13 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
       padding: 0 !important;
     }
     [data-invoice-page="true"] {
-      width: 100% !important;
-      min-width: 100% !important;
-      max-width: 100% !important;
-      height: 297mm !important;
-      min-height: 297mm !important;
-      max-height: 297mm !important;
+      position: relative !important;
+      width: 100vw !important;
+      min-width: 100vw !important;
+      max-width: 100vw !important;
+      height: calc(100vh - 0.5px) !important;
+      min-height: calc(100vh - 0.5px) !important;
+      max-height: calc(100vh - 0.5px) !important;
       margin: 0 !important;
       box-shadow: none !important;
       border: none !important;
@@ -181,6 +198,16 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
     [data-invoice-page="true"]:last-child {
       page-break-after: auto;
       break-after: auto;
+    }
+    [data-invoice-bg="true"] {
+      position: absolute !important;
+      top: -1px !important;
+      left: -1px !important;
+      width: calc(100% + 2px) !important;
+      height: calc(100% + 2px) !important;
+      max-width: none !important;
+      max-height: none !important;
+      object-fit: fill !important;
     }
   </style>
 </head>
