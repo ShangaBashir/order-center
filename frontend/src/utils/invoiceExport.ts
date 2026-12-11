@@ -7,8 +7,13 @@ const A4_WIDTH_PX = 794;
 const A4_HEIGHT_PX = 1123;
 
 async function waitForAssets(container: HTMLElement) {
-  if (document.fonts && document.fonts.ready) {
+  if (document.fonts) {
     try {
+      await Promise.all([
+        document.fonts.load('400 16px "NRT Kurdish"', 'کوردی'),
+        document.fonts.load('700 16px "NRT Kurdish"', 'کوردی'),
+        document.fonts.load('400 16px "NRT"', 'کوردی'),
+      ]);
       await document.fonts.ready;
     } catch {}
   }
@@ -146,6 +151,8 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
     }
   }
 
+  const fontUrl = `${window.location.origin}/fonts/NRT-Reg.ttf`;
+
   doc.open();
   doc.write(`<!DOCTYPE html>
 <html lang="ckb" dir="rtl">
@@ -154,8 +161,23 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
   <title>${title.replace(/</g, '&lt;')}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+Arabic:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet" />
   <style>
+    @font-face {
+      font-family: 'NRT';
+      src: url('${fontUrl}') format('truetype');
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'NRT Kurdish';
+      src: url('${fontUrl}') format('truetype');
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+      unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
+    }
     @page {
       size: portrait;
       margin: 0 !important;
@@ -218,7 +240,12 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
   await new Promise<void>((resolve) => {
     const finish = async () => {
       try {
-        if (doc.fonts && doc.fonts.ready) {
+        if (doc.fonts) {
+          await Promise.all([
+            doc.fonts.load('400 16px "NRT Kurdish"', 'کوردی'),
+            doc.fonts.load('700 16px "NRT Kurdish"', 'کوردی'),
+            doc.fonts.load('400 16px "NRT"', 'کوردی'),
+          ]).catch(() => {});
           await doc.fonts.ready;
         }
         const iframeImgs = Array.from(doc.querySelectorAll('img'));

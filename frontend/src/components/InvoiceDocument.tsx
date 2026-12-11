@@ -352,7 +352,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 maxHeight: '1123px',
                 backgroundColor: '#ffffff',
                 color: '#2b2b2b',
-                fontFamily: "'Noto Sans Arabic', 'Inter', 'Segoe UI', Tahoma, sans-serif",
+                fontFamily: "'NRT Kurdish', 'NRT', 'Inter', 'Segoe UI', Tahoma, sans-serif",
                 position: 'relative',
                 overflow: 'hidden',
                 boxSizing: 'border-box',

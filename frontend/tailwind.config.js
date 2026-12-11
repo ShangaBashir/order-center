@@ -44,8 +44,9 @@ export default {
         },
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', 'sans-serif'],
-        display: ['Playfair Display', 'Georgia', 'serif'],
+        sans: ['NRT Kurdish', 'Inter', 'system-ui', 'sans-serif'],
+        display: ['NRT Kurdish', 'Playfair Display', 'Georgia', 'serif'],
+        kurdish: ['NRT Kurdish', 'NRT', 'Inter', 'sans-serif'],
       },
       animation: {
         'fade-in': 'fadeIn 0.5s ease-out',

@@ -13,12 +13,12 @@
   --ln-glass: rgba(14, 22, 42, 0.55);
   background: var(--ln-bg);
   color: var(--ln-text);
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: 'NRT Kurdish', 'Inter', system-ui, sans-serif;
   overflow-x: clip;
   min-height: 100vh;
 }
 .ln-root[dir='rtl'] {
-  font-family: 'Noto Kufi Arabic', 'Inter', Tahoma, sans-serif;
+  font-family: 'NRT Kurdish', 'NRT', 'Noto Kufi Arabic', 'Inter', Tahoma, sans-serif;
 }
 
 .ln-root h1,
@@ -28,14 +28,14 @@
   font-family: inherit;
 }
 .ln-root .ln-display {
-  font-family: 'Oswald', 'Arial Narrow', 'Inter', sans-serif;
+  font-family: 'NRT Kurdish', 'Oswald', 'Arial Narrow', 'Inter', sans-serif;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: -0.01em;
   line-height: 0.95;
 }
 .ln-root[dir='rtl'] .ln-display {
-  font-family: 'Noto Kufi Arabic', 'Oswald', sans-serif;
+  font-family: 'NRT Kurdish', 'NRT', 'Noto Kufi Arabic', 'Oswald', sans-serif;
   font-weight: 800;
   letter-spacing: 0;
   line-height: 1.25;
