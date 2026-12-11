@@ -807,7 +807,13 @@ export const customerApi = {
     }
   },
 
-  async updateCustomer(id: string, custData: Partial<Customer>): Promise<{ message: string; customer: Customer; ordersWithOtherPhone?: number }> {
+  async updateCustomer(id: string, custData: Partial<Customer>): Promise<{
+    message: string;
+    customer: Customer;
+    ordersWithOtherPhone?: number;
+    updatedOrdersCount?: number;
+    updatedInvoicesCount?: number;
+  }> {
     if (custData.phone !== undefined) {
       const cleanPhone = custData.phone.replace(/\D/g, '');
       if (cleanPhone.length < 10) {

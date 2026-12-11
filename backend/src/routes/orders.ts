@@ -609,14 +609,61 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
   }
 });
 
+async function hydrateOrdersWithLiveCustomers(list: any[]): Promise<any[]> {
+  if (!Array.isArray(list) || list.length === 0) return list;
+  try {
+    const custs: any[] = isDbConnected()
+      ? await Customer.find().lean()
+      : memoryStore.getAllCustomers();
+    if (!custs || custs.length === 0) return list;
+
+    const byCid = new Map<string, any>();
+    const byNameCount = new Map<string, number>();
+    const byName = new Map<string, any>();
+    for (const c of custs) {
+      const cid = String(c.customerId || '').trim().toLowerCase();
+      if (cid) byCid.set(cid, c);
+      if (c._id) byCid.set(String(c._id).trim().toLowerCase(), c);
+      const nk = String(c.name || '').trim().toLowerCase();
+      if (nk) {
+        byNameCount.set(nk, (byNameCount.get(nk) || 0) + 1);
+        byName.set(nk, c);
+      }
+    }
+
+    return list.map((ord) => {
+      if (!ord) return ord;
+      const ordCid = String(ord.customerId || '').trim().toLowerCase();
+      let cust = ordCid ? byCid.get(ordCid) : null;
+      if (!cust && !ordCid) {
+        const nk = String(ord.customerName || '').trim().toLowerCase();
+        if (nk && byNameCount.get(nk) === 1) {
+          cust = byName.get(nk);
+        }
+      }
+      if (!cust) return ord;
+      return {
+        ...ord,
+        customerId: cust.customerId || ord.customerId,
+        customerName: cust.name || ord.customerName,
+        phone: cust.phone || ord.phone,
+        email: cust.email !== undefined && cust.email !== '' ? cust.email : ord.email,
+        address: cust.address || ord.address,
+      };
+    });
+  } catch {
+    return list;
+  }
+}
+
 // Every order (MongoDB when connected, otherwise the in-memory copy)
 async function loadAllOrders(): Promise<any[]> {
   // With MongoDB connected (production) the in-memory demo orders must never be returned,
   // not even when the database has no orders yet.
-  if (isDbConnected()) {
-    return (await Order.find().sort({ createdAt: -1 }).lean()) || [];
-  }
-  return memoryStore.getAllOrders();
+  const raw = isDbConnected()
+    ? (await Order.find().sort({ createdAt: -1 }).lean()) || []
+    : memoryStore.getAllOrders();
+  return hydrateOrdersWithLiveCustomers(raw);
 }
 
 // 2. GET /api/orders (all orders for admins; for customers only the orders the shared ownership
@@ -739,7 +786,8 @@ router.get('/:orderId', authMiddleware, async (req: AuthRequest, res: Response) 
       }
     }
 
-    const order = await findOrderByAnyId(rawId);
+    const rawOrder = await findOrderByAnyId(rawId);
+    const [order] = rawOrder ? await hydrateOrdersWithLiveCustomers([rawOrder]) : [null];
 
     if (admin) {
       if (!order) return res.status(404).json({ message: 'Order not found.' });

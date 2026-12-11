@@ -3,6 +3,8 @@ import path from 'path';
 import { Router, Response } from 'express';
 import mongoose from 'mongoose';
 import Invoice, { IInvoice, IInvoiceItem, IInvoicePaymentEntry } from '../models/Invoice';
+import Customer from '../models/Customer';
+import { memoryStore } from '../memoryStore';
 import { adminOnly, AuthRequest } from '../middleware/auth';
 import { getSettings } from '../utils/featureFlags';
 
@@ -79,6 +81,130 @@ function writeLocalInvoices(list: IInvoice[]) {
     fs.writeFileSync(LOCAL_INVOICES_FILE, JSON.stringify(list, null, 2), 'utf-8');
   } catch (e) {
     console.error('Failed to persist local invoices:', e);
+  }
+}
+
+const cleanPhoneTail = (p?: string) => String(p || '').replace(/\D/g, '').slice(-10);
+
+/**
+ * Propagates updated customer details (name, phone, address, customerId)
+ * to every invoice belonging to that customer (both MongoDB and local JSON store).
+ */
+export async function syncCustomerAcrossInvoices(
+  prevCust: { customerId?: string; _id?: string; name?: string; phone?: string; secondaryPhone?: string } | null,
+  nextCust: { customerId: string; name: string; phone: string; address: string }
+): Promise<number> {
+  const idCandidates = Array.from(
+    new Set(
+      [nextCust.customerId, prevCust?.customerId, prevCust?._id]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean)
+    )
+  );
+  const idSetLower = new Set(idCandidates.map((v) => v.toLowerCase()));
+  const oldPhones = new Set(
+    [cleanPhoneTail(prevCust?.phone), cleanPhoneTail(prevCust?.secondaryPhone), cleanPhoneTail(nextCust.phone)]
+      .filter((k) => k.length >= 7)
+  );
+  const oldNameLower = String(prevCust?.name || '').trim().toLowerCase();
+
+  const matchesInvoice = (inv: any): boolean => {
+    const invCid = String(inv?.customerId || '').trim().toLowerCase();
+    if (invCid) return idSetLower.has(invCid);
+    const invPhone = cleanPhoneTail(inv?.customerPhone);
+    if (invPhone.length >= 7 && oldPhones.has(invPhone)) return true;
+    const invName = String(inv?.customerName || '').trim().toLowerCase();
+    if (oldNameLower && invName === oldNameLower) return true;
+    return false;
+  };
+
+  let updatedCount = 0;
+
+  if (isDbConnected()) {
+    const allInvs = await Invoice.find().lean();
+    const matchingIds = allInvs.filter(matchesInvoice).map((inv: any) => inv._id);
+    if (matchingIds.length > 0) {
+      const res = await Invoice.updateMany(
+        { _id: { $in: matchingIds } },
+        {
+          $set: {
+            customerId: nextCust.customerId,
+            customerName: nextCust.name,
+            customerPhone: nextCust.phone,
+            customerAddress: nextCust.address,
+          },
+        }
+      );
+      updatedCount = res.modifiedCount || matchingIds.length;
+    }
+  } else {
+    const list = readLocalInvoices();
+    const now = new Date().toISOString();
+    let changed = false;
+    const nextList = list.map((inv) => {
+      if (!matchesInvoice(inv)) return inv;
+      changed = true;
+      updatedCount += 1;
+      return {
+        ...inv,
+        customerId: nextCust.customerId,
+        customerName: nextCust.name,
+        customerPhone: nextCust.phone,
+        customerAddress: nextCust.address,
+        updatedAt: now,
+      };
+    });
+    if (changed) {
+      writeLocalInvoices(nextList);
+    }
+  }
+
+  return updatedCount;
+}
+
+async function hydrateInvoicesWithLiveCustomers(list: any[]): Promise<any[]> {
+  if (!Array.isArray(list) || list.length === 0) return list;
+  try {
+    const custs: any[] = isDbConnected()
+      ? await Customer.find().lean()
+      : memoryStore.getAllCustomers();
+    if (!custs || custs.length === 0) return list;
+
+    const byCid = new Map<string, any>();
+    const byNameCount = new Map<string, number>();
+    const byName = new Map<string, any>();
+    for (const c of custs) {
+      const cid = String(c.customerId || '').trim().toLowerCase();
+      if (cid) byCid.set(cid, c);
+      if (c._id) byCid.set(String(c._id).trim().toLowerCase(), c);
+      const nk = String(c.name || '').trim().toLowerCase();
+      if (nk) {
+        byNameCount.set(nk, (byNameCount.get(nk) || 0) + 1);
+        byName.set(nk, c);
+      }
+    }
+
+    return list.map((inv) => {
+      if (!inv) return inv;
+      const invCid = String(inv?.customerId || '').trim().toLowerCase();
+      let cust = invCid ? byCid.get(invCid) : null;
+      if (!cust && !invCid) {
+        const nk = String(inv?.customerName || '').trim().toLowerCase();
+        if (nk && byNameCount.get(nk) === 1) {
+          cust = byName.get(nk);
+        }
+      }
+      if (!cust) return inv;
+      return {
+        ...inv,
+        customerId: cust.customerId || inv.customerId,
+        customerName: cust.name || inv.customerName,
+        customerPhone: cust.phone || inv.customerPhone,
+        customerAddress: cust.address || inv.customerAddress,
+      };
+    });
+  } catch {
+    return list;
   }
 }
 
@@ -287,6 +413,7 @@ router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
         return tb - ta;
       });
     }
+    list = await hydrateInvoicesWithLiveCustomers(list);
     if (search) {
       list = list.filter(
         (inv) =>
@@ -321,7 +448,8 @@ router.get('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
     if (!found) {
       return res.status(404).json({ message: 'Invoice not found.' });
     }
-    return res.json(found);
+    const [hydrated] = await hydrateInvoicesWithLiveCustomers([found]);
+    return res.json(hydrated || found);
   } catch (err: any) {
     console.error('Error fetching invoice:', err);
     return res.status(500).json({ message: 'Failed to load invoice.' });

@@ -211,17 +211,22 @@ export const AdminCustomers: React.FC = () => {
     try {
       const targetId = editCustomer._id || editCustomer.customerId;
       const result = await customerApi.updateCustomer(targetId, editForm);
-      const otherPhone = result?.ordersWithOtherPhone || 0;
-      // Orders keep their own phone; tell the admin which ones still show another number
-      setSaveSuccess(otherPhone > 0
-        ? `Customer details updated. ${otherPhone} order${otherPhone === 1 ? '' : 's'} of this customer still ${otherPhone === 1 ? 'has' : 'have'} a different phone. Orders keep their own phone: open Edit Order and press "Use this number" to change it.`
-        : 'Customer details updated successfully!');
+      const syncedOrders = result?.updatedOrdersCount || 0;
+      const syncedInvoices = result?.updatedInvoicesCount || 0;
+      const syncParts: string[] = [];
+      if (syncedOrders > 0) syncParts.push(`${syncedOrders} ${syncedOrders === 1 ? 'order' : 'orders'}`);
+      if (syncedInvoices > 0) syncParts.push(`${syncedInvoices} ${syncedInvoices === 1 ? 'invoice' : 'invoices'}`);
+      setSaveSuccess(
+        syncParts.length > 0
+          ? `Customer details updated and synced across ${syncParts.join(' & ')}!`
+          : 'Customer details updated successfully!'
+      );
       await loadCustomers();
       setTimeout(() => {
         setEditCustomer(null);
         setSaveSuccess('');
         setEditError('');
-      }, otherPhone > 0 ? 6000 : 1000);
+      }, syncParts.length > 0 ? 1600 : 1000);
     } catch (err: any) {
       console.error('Failed to update customer:', err);
       setEditError(err.message || 'Failed to update customer.');

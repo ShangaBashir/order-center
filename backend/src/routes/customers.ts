@@ -5,7 +5,9 @@ import Order from '../models/Order';
 import { adminOnly, AuthRequest } from '../middleware/auth';
 import { memoryStore } from '../memoryStore';
 import User from '../models/User';
+import LinkRequest from '../models/LinkRequest';
 import RetiredCustomerId from '../models/RetiredCustomerId';
+import { syncCustomerAcrossInvoices } from './invoices';
 import { newCustomerIdCandidate, isDuplicateKeyError } from '../utils/customerId';
 import { phoneKey } from '../utils/orderAccess';
 
@@ -216,6 +218,16 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'Primary and secondary phone numbers cannot be the same' });
     }
 
+    // Capture previous customer record BEFORE updating so we can propagate changes to all linked records
+    let prevCust: any = null;
+    if (isDbConnected()) {
+      try {
+        prevCust = await Customer.findOne(customerIdFilter(id)).lean();
+      } catch {}
+    } else {
+      prevCust = memoryStore.findCustomerById(id);
+    }
+
     let updatedCust: any = null;
     try {
       updatedCust = await Customer.findOneAndUpdate(
@@ -238,20 +250,92 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Customer not found' });
     }
 
-    // Orders keep their own phone (it is the delivery contact recorded on each order), so a new
-    // customer phone is never copied into orders automatically. Tell the admin how many of this
-    // customer's orders still carry a different phone, so they can change them in Edit Order.
-    let ordersWithOtherPhone = 0;
-    try {
-      const phoneKey = (p?: string) => (p || '').replace(/\D/g, '').slice(-10);
-      const newKey = phoneKey(updatedCust.phone);
-      const custOrders: any[] = isDbConnected()
-        ? await Order.find({ customerId: updatedCust.customerId }).select('phone').lean()
-        : memoryStore.getAllOrders().filter(o => (o.customerId || '') === updatedCust.customerId);
-      ordersWithOtherPhone = custOrders.filter(o => phoneKey(o.phone) !== newKey).length;
-    } catch (e) {}
+    // Propagate updated customer information everywhere it appears:
+    // 1. All Orders belonging to this customer (by Customer ID or matching previous phone/name when unattached)
+    // 2. All Invoices belonging to this customer
+    // 3. Linked User accounts & Link Requests
+    const syncPayload = {
+      customerId: updatedCust.customerId,
+      name: updatedCust.name,
+      phone: updatedCust.phone,
+      email: updatedCust.email || '',
+      address: updatedCust.address,
+    };
 
-    res.json({ message: 'Customer updated successfully', customer: updatedCust, ordersWithOtherPhone });
+    let updatedOrdersCount = 0;
+    let updatedInvoicesCount = 0;
+
+    try {
+      const memOrdersSynced = memoryStore.syncCustomerToOrders(prevCust, syncPayload);
+      memoryStore.syncCustomerToUsers(syncPayload);
+
+      if (isDbConnected()) {
+        const idSetLower = new Set(
+          [updatedCust.customerId, prevCust?.customerId, prevCust?._id]
+            .map((v) => String(v || '').trim().toLowerCase())
+            .filter(Boolean)
+        );
+        const oldPhones = new Set(
+          [phoneKey(prevCust?.phone), phoneKey(prevCust?.secondaryPhone), phoneKey(updatedCust.phone)]
+            .filter((k) => k.length >= 7)
+        );
+        const oldNameLower = String(prevCust?.name || '').trim().toLowerCase();
+
+        const allOrders = await Order.find({}, { _id: 1, customerId: 1, phone: 1, customerName: 1 }).lean();
+        const matchingOrderIds = allOrders
+          .filter((o: any) => {
+            const oid = String(o?.customerId || '').trim().toLowerCase();
+            if (oid) return idSetLower.has(oid);
+            const op = phoneKey(o?.phone);
+            if (op.length >= 7 && oldPhones.has(op)) return true;
+            const on = String(o?.customerName || '').trim().toLowerCase();
+            return Boolean(oldNameLower && on === oldNameLower);
+          })
+          .map((o: any) => o._id);
+
+        if (matchingOrderIds.length > 0) {
+          const orderRes = await Order.updateMany(
+            { _id: { $in: matchingOrderIds } },
+            {
+              $set: {
+                customerId: updatedCust.customerId,
+                customerName: updatedCust.name,
+                phone: updatedCust.phone,
+                email: updatedCust.email || '',
+                address: updatedCust.address,
+              },
+            }
+          );
+          updatedOrdersCount = orderRes.modifiedCount || matchingOrderIds.length;
+        }
+
+        // Sync linked User accounts (name & phone) and LinkRequests
+        if (updatedCust.customerId) {
+          await User.updateMany(
+            { customerId: exactCi(updatedCust.customerId) },
+            { $set: { name: updatedCust.name, phone: updatedCust.phone } }
+          );
+          await LinkRequest.updateMany(
+            { requestedCustomerId: exactCi(updatedCust.customerId) },
+            { $set: { name: updatedCust.name, phone: updatedCust.phone, email: updatedCust.email || '' } }
+          );
+        }
+      } else {
+        updatedOrdersCount = memOrdersSynced;
+      }
+
+      updatedInvoicesCount = await syncCustomerAcrossInvoices(prevCust, syncPayload);
+    } catch (syncErr) {
+      console.error('Error propagating customer updates to orders/invoices:', syncErr);
+    }
+
+    res.json({
+      message: 'Customer updated successfully across profile, orders, and invoices',
+      customer: updatedCust,
+      updatedOrdersCount,
+      updatedInvoicesCount,
+      ordersWithOtherPhone: 0,
+    });
   } catch (err: any) {
     console.error('Error updating customer:', err); res.status(500).json({ message: 'Error updating customer' });
   }

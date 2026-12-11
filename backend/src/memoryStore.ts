@@ -674,6 +674,84 @@ class MemoryStore {
     return cust;
   }
 
+  public syncCustomerToOrders(
+    prevCust: { customerId?: string; _id?: string; name?: string; phone?: string; secondaryPhone?: string } | null,
+    nextCust: { customerId: string; name: string; phone: string; email?: string; address: string }
+  ): number {
+    const cleanPhoneKey = (p?: string) => String(p || '').replace(/\D/g, '').slice(-10);
+    const idCandidates = new Set(
+      [nextCust.customerId, prevCust?.customerId, prevCust?._id]
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const oldPhones = new Set(
+      [cleanPhoneKey(prevCust?.phone), cleanPhoneKey(prevCust?.secondaryPhone), cleanPhoneKey(nextCust.phone)]
+        .filter((k) => k.length >= 7)
+    );
+    const oldNameKey = String(prevCust?.name || '').trim().toLowerCase();
+
+    let count = 0;
+    const now = new Date().toISOString();
+    for (let i = 0; i < this.orders.length; i++) {
+      const ord = this.orders[i];
+      const ordCid = String(ord.customerId || '').trim().toLowerCase();
+      let matches = false;
+
+      if (ordCid) {
+        matches = idCandidates.has(ordCid);
+      } else {
+        const ordPhone = cleanPhoneKey(ord.phone);
+        const ordName = String(ord.customerName || '').trim().toLowerCase();
+        if (ordPhone.length >= 7 && oldPhones.has(ordPhone)) {
+          matches = true;
+        } else if (oldNameKey && ordName === oldNameKey) {
+          matches = true;
+        }
+      }
+
+      if (matches) {
+        this.orders[i] = {
+          ...ord,
+          customerId: nextCust.customerId,
+          customerName: nextCust.name,
+          phone: nextCust.phone,
+          email: nextCust.email ?? ord.email ?? '',
+          address: nextCust.address,
+          updatedAt: now,
+        };
+        count += 1;
+      }
+    }
+
+    if (count > 0) {
+      this.saveOrdersToFile();
+    }
+    return count;
+  }
+
+  public syncCustomerToUsers(
+    nextCust: { customerId: string; name: string; phone: string }
+  ): number {
+    const targetCid = String(nextCust.customerId || '').trim().toLowerCase();
+    if (!targetCid) return 0;
+    let count = 0;
+    for (let i = 0; i < this.users.length; i++) {
+      const u = this.users[i];
+      if (String(u.customerId || '').trim().toLowerCase() === targetCid) {
+        this.users[i] = {
+          ...u,
+          name: nextCust.name,
+          phone: nextCust.phone,
+        };
+        count += 1;
+      }
+    }
+    if (count > 0) {
+      this.saveUsersToFile();
+    }
+    return count;
+  }
+
   public deleteCustomer(idOrCustomerId: string): boolean {
     const initialLen = this.customers.length;
     this.customers = this.customers.filter(
