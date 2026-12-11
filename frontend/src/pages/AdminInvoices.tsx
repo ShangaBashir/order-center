@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, Calculator, CheckCircle2, AlertCircle, UserCheck, ArrowLeft, Package, ExternalLink
+  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, UserCheck, ArrowLeft, Package, ExternalLink
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -180,10 +180,8 @@ export const AdminInvoices: React.FC = () => {
   const [rows, setRows] = useState<EditableProductRow[]>([makeEmptyRow()]);
   const [discountUsd, setDiscountUsd] = useState('');
   const [discountIqd, setDiscountIqd] = useState('');
-  const [discountSource, setDiscountSource] = useState<'USD' | 'IQD'>('USD');
   const [advanceUsd, setAdvanceUsd] = useState('');
   const [advanceIqd, setAdvanceIqd] = useState('');
-  const [advanceSource, setAdvanceSource] = useState<'USD' | 'IQD'>('USD');
   const [notes, setNotes] = useState('');
 
   const [saving, setSaving] = useState(false);
@@ -356,10 +354,8 @@ export const AdminInvoices: React.FC = () => {
     setRows([makeEmptyRow()]);
     setDiscountUsd('');
     setDiscountIqd('');
-    setDiscountSource('USD');
     setAdvanceUsd('');
     setAdvanceIqd('');
-    setAdvanceSource('USD');
     setNotes('');
     setFormError(null);
   };
@@ -394,10 +390,8 @@ export const AdminInvoices: React.FC = () => {
     );
     setDiscountUsd(inv.discountUsd ? String(inv.discountUsd) : '');
     setDiscountIqd(inv.discountIqd ? String(Math.round(inv.discountIqd)) : '');
-    setDiscountSource('USD');
     setAdvanceUsd(inv.advancePaymentUsd ? String(inv.advancePaymentUsd) : '');
     setAdvanceIqd(inv.advancePaymentIqd ? String(Math.round(inv.advancePaymentIqd)) : '');
-    setAdvanceSource('USD');
     setNotes(inv.notes || '');
     setFormError(null);
     setViewMode('form');
@@ -442,7 +436,6 @@ export const AdminInvoices: React.FC = () => {
     );
 
     if (totalDiscUsd > 0 || totalDiscIqd > 0) {
-      setDiscountSource('USD');
       setDiscountUsd(totalDiscUsd > 0 ? String(totalDiscUsd) : '');
       setDiscountIqd(totalDiscIqd > 0 ? String(totalDiscIqd) : '');
     }
@@ -464,12 +457,16 @@ export const AdminInvoices: React.FC = () => {
     setRows(nextRows);
     syncDiscountsFromOrderRows(nextRows, orderRate);
 
-    // Append order's customer note into invoice notes if present and not already included
+    // Copy the order's exact customer note into the invoice notes
     const ordNote = (ord.customerNote || '').trim();
     if (ordNote) {
       setNotes((prev) => {
-        if (prev.includes(ordNote)) return prev;
-        return prev.trim() ? `${prev.trim()}\n${ord.orderId}: ${ordNote}` : `${ord.orderId}: ${ordNote}`;
+        const existingLines = prev
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (existingLines.includes(ordNote)) return prev;
+        return prev.trim() ? `${prev.trim()}\n${ordNote}` : ordNote;
       });
     }
   };
@@ -497,6 +494,21 @@ export const AdminInvoices: React.FC = () => {
       } else {
         syncDiscountsFromOrderRows(nextRows, effectiveRate);
       }
+      const ordNote = (ord.customerNote || '').trim();
+      if (ordNote) {
+        const remainingIds = new Set(nextRows.map((r) => r.sourceOrderId).filter(Boolean));
+        const stillUsed = customerOrders.some(
+          (o) => remainingIds.has(o.orderId) && (o.customerNote || '').trim() === ordNote
+        );
+        if (!stillUsed) {
+          setNotes((prev) =>
+            prev
+              .split('\n')
+              .filter((line) => line.trim() !== ordNote)
+              .join('\n')
+          );
+        }
+      }
       setSelectedOrderId('');
       return;
     }
@@ -514,47 +526,15 @@ export const AdminInvoices: React.FC = () => {
     setSelectedOrderId('');
     syncDiscountsFromOrderRows(allRows, firstRate);
 
-    const combinedNotes = customerOrders
-      .filter((o) => (o.customerNote || '').trim())
-      .map((o) => `${o.orderId}: ${(o.customerNote || '').trim()}`)
-      .join('\n');
-    if (combinedNotes) {
-      setNotes(combinedNotes);
-    }
-  };
-
-  // Update invoice exchange rate and recalculate secondary currencies cleanly (no loops)
-  const handleExchangeRateChange = (raw: string) => {
-    const clean = sanitizeDecimal(raw);
-    if (clean === null) return;
-    setExchangeRateInput(clean);
-    const newRate = Number(clean);
-    if (!Number.isFinite(newRate) || newRate < 1) return;
-
-    setRows((prev) =>
-      prev.map((r) => {
-        if (r.sourceCurrency === 'USD' && r.unitPriceUsd.trim() !== '') {
-          return { ...r, unitPriceIqd: String(Math.round(parsePos(r.unitPriceUsd) * newRate)) };
-        }
-        if (r.sourceCurrency === 'IQD' && r.unitPriceIqd.trim() !== '') {
-          return { ...r, unitPriceUsd: String(round2(parsePos(r.unitPriceIqd) / newRate)) };
-        }
-        return r;
-      })
+    const uniqueNotes = Array.from(
+      new Set(customerOrders.map((o) => (o.customerNote || '').trim()).filter(Boolean))
     );
-    if (discountSource === 'USD' && discountUsd.trim() !== '') {
-      setDiscountIqd(String(Math.round(parsePos(discountUsd) * newRate)));
-    } else if (discountSource === 'IQD' && discountIqd.trim() !== '') {
-      setDiscountUsd(String(round2(parsePos(discountIqd) / newRate)));
-    }
-    if (advanceSource === 'USD' && advanceUsd.trim() !== '') {
-      setAdvanceIqd(String(Math.round(parsePos(advanceUsd) * newRate)));
-    } else if (advanceSource === 'IQD' && advanceIqd.trim() !== '') {
-      setAdvanceUsd(String(round2(parsePos(advanceIqd) / newRate)));
+    if (uniqueNotes.length > 0) {
+      setNotes(uniqueNotes.join('\n'));
     }
   };
 
-  // Product row handlers
+  // Product row handler
   const handleRowUsdChange = (rowId: string, raw: string) => {
     const clean = sanitizeDecimal(raw);
     if (clean === null) return;
@@ -572,53 +552,18 @@ export const AdminInvoices: React.FC = () => {
     );
   };
 
-  const handleRowIqdChange = (rowId: string, raw: string) => {
-    const clean = sanitizeDecimal(raw);
-    if (clean === null) return;
-    setRows((prev) =>
-      prev.map((r) => {
-        if (r.id !== rowId) return r;
-        if (clean === '') return { ...r, unitPriceUsd: '', unitPriceIqd: '', sourceCurrency: 'IQD' };
-        return {
-          ...r,
-          unitPriceIqd: clean,
-          unitPriceUsd: String(round2(Number(clean) / effectiveRate)),
-          sourceCurrency: 'IQD',
-        };
-      })
-    );
-  };
-
   const handleDiscountUsdChange = (raw: string) => {
     const clean = sanitizeDecimal(raw);
     if (clean === null) return;
-    setDiscountSource('USD');
     setDiscountUsd(clean);
     setDiscountIqd(clean === '' ? '' : String(Math.round(Number(clean) * effectiveRate)));
-  };
-
-  const handleDiscountIqdChange = (raw: string) => {
-    const clean = sanitizeDecimal(raw);
-    if (clean === null) return;
-    setDiscountSource('IQD');
-    setDiscountIqd(clean);
-    setDiscountUsd(clean === '' ? '' : String(round2(Number(clean) / effectiveRate)));
   };
 
   const handleAdvanceUsdChange = (raw: string) => {
     const clean = sanitizeDecimal(raw);
     if (clean === null) return;
-    setAdvanceSource('USD');
     setAdvanceUsd(clean);
     setAdvanceIqd(clean === '' ? '' : String(Math.round(Number(clean) * effectiveRate)));
-  };
-
-  const handleAdvanceIqdChange = (raw: string) => {
-    const clean = sanitizeDecimal(raw);
-    if (clean === null) return;
-    setAdvanceSource('IQD');
-    setAdvanceIqd(clean);
-    setAdvanceUsd(clean === '' ? '' : String(round2(Number(clean) / effectiveRate)));
   };
 
   const handleSaveInvoice = async (e: React.FormEvent) => {
@@ -893,9 +838,6 @@ export const AdminInvoices: React.FC = () => {
                               <div className="font-bold text-slate-900 font-mono text-xs">
                                 ${(inv.subtotalUsd || 0).toFixed(2)}
                               </div>
-                              <div className="text-[11px] text-slate-500 font-mono">
-                                {Math.round(inv.subtotalIqd || 0).toLocaleString()} IQD
-                              </div>
                             </td>
                             <td className="py-3.5 px-4 whitespace-nowrap">
                               {isPaid ? (
@@ -903,13 +845,8 @@ export const AdminInvoices: React.FC = () => {
                                   Paid ($0.00)
                                 </span>
                               ) : (
-                                <div>
-                                  <div className="font-extrabold text-[#711612] font-mono text-xs">
-                                    ${(inv.remainingBalanceUsd || 0).toFixed(2)}
-                                  </div>
-                                  <div className="text-[11px] text-slate-500 font-mono">
-                                    {Math.round(inv.remainingBalanceIqd || 0).toLocaleString()} IQD
-                                  </div>
+                                <div className="font-extrabold text-[#711612] font-mono text-xs">
+                                  ${(inv.remainingBalanceUsd || 0).toFixed(2)}
                                 </div>
                               )}
                             </td>
@@ -1045,21 +982,6 @@ export const AdminInvoices: React.FC = () => {
                   <span className="text-[#711612] font-bold text-sm uppercase tracking-wider">
                     Customer Information
                   </span>
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <Calculator className="w-3.5 h-3.5 text-[#711612]" />
-                    <label htmlFor="inv-rate" className="text-[11px] font-semibold text-slate-600">
-                      Exchange Rate: 1 USD =
-                    </label>
-                    <input
-                      id="inv-rate"
-                      type="text"
-                      inputMode="decimal"
-                      value={exchangeRateInput}
-                      onChange={(e) => handleExchangeRateChange(e.target.value)}
-                      className="w-24 text-xs font-mono font-bold text-slate-800 bg-white border border-slate-300 rounded-md py-1 px-2 focus:border-[#711612]"
-                    />
-                    <span className="text-[11px] font-bold text-slate-500">IQD</span>
-                  </div>
                 </div>
 
                 {/* Quick pick from Customers Directory + Customer's Orders */}
@@ -1236,23 +1158,20 @@ export const AdminInvoices: React.FC = () => {
                 </div>
 
                 <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                  <table className="w-full text-left border-collapse min-w-[780px]">
+                  <table className="w-full text-left border-collapse min-w-[540px]">
                     <thead>
                       <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
-                        <th className="py-2.5 px-3 w-[28%]">Product Name *</th>
-                        <th className="py-2.5 px-2 w-[10%]">Qty *</th>
-                        <th className="py-2.5 px-2 w-[15%]">Unit Price ($)</th>
-                        <th className="py-2.5 px-2 w-[17%]">Unit Price (IQD)</th>
-                        <th className="py-2.5 px-2 w-[13%]">Total ($)</th>
-                        <th className="py-2.5 px-2 w-[13%]">Total (IQD)</th>
-                        <th className="py-2.5 px-2 w-[4%]"></th>
+                        <th className="py-2.5 px-3 w-[46%]">Product Name *</th>
+                        <th className="py-2.5 px-2 w-[14%]">Qty *</th>
+                        <th className="py-2.5 px-2 w-[18%]">Unit Price ($)</th>
+                        <th className="py-2.5 px-2 w-[16%]">Total ($)</th>
+                        <th className="py-2.5 px-2 w-[6%]"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-xs">
                       {rows.map((row, idx) => {
                         const qty = parsePos(row.quantity);
                         const rowTotalUsd = round2(qty * parsePos(row.unitPriceUsd));
-                        const rowTotalIqd = Math.round(qty * parsePos(row.unitPriceIqd));
                         return (
                           <tr key={row.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
                             <td className="p-2">
@@ -1301,21 +1220,8 @@ export const AdminInvoices: React.FC = () => {
                                 className="w-full text-xs border border-slate-300 rounded py-1.5 px-2 font-mono focus:border-[#711612] bg-white"
                               />
                             </td>
-                            <td className="p-2">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                value={row.unitPriceIqd}
-                                onChange={(e) => handleRowIqdChange(row.id, e.target.value)}
-                                placeholder="0"
-                                className="w-full text-xs border border-slate-300 rounded py-1.5 px-2 font-mono focus:border-[#711612] bg-white"
-                              />
-                            </td>
                             <td className="p-2 font-mono font-bold text-slate-800 whitespace-nowrap">
                               ${rowTotalUsd.toFixed(2)}
-                            </td>
-                            <td className="p-2 font-mono font-bold text-slate-700 whitespace-nowrap">
-                              {rowTotalIqd.toLocaleString()}
                             </td>
                             <td className="p-2 text-center">
                               {rows.length > 1 && (
@@ -1365,68 +1271,38 @@ export const AdminInvoices: React.FC = () => {
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-slate-600">Total (کۆی گشتی):</span>
                     <span className="font-mono font-bold text-slate-900">
-                      ${computedDraftInvoice.subtotalUsd.toFixed(2)} ({computedDraftInvoice.subtotalIqd.toLocaleString()} IQD)
+                      ${computedDraftInvoice.subtotalUsd.toFixed(2)}
                     </span>
                   </div>
 
-                  {/* Discount */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Discount ($) — داشکاندن
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={discountUsd}
-                        onChange={(e) => handleDiscountUsdChange(e.target.value)}
-                        placeholder="0.00"
-                        className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 font-mono bg-white focus:border-[#711612]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Discount (IQD)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={discountIqd}
-                        onChange={(e) => handleDiscountIqdChange(e.target.value)}
-                        placeholder="0"
-                        className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 font-mono bg-white focus:border-[#711612]"
-                      />
-                    </div>
+                  {/* Discount ($) */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Discount ($) — داشکاندن
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={discountUsd}
+                      onChange={(e) => handleDiscountUsdChange(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 font-mono bg-white focus:border-[#711612]"
+                    />
                   </div>
 
-                  {/* Advance Payment */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Advance Payment ($) — بری پێشەکی
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={advanceUsd}
-                        onChange={(e) => handleAdvanceUsdChange(e.target.value)}
-                        placeholder="0.00"
-                        className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 font-mono bg-white focus:border-[#711612]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Advance Payment (IQD)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={advanceIqd}
-                        onChange={(e) => handleAdvanceIqdChange(e.target.value)}
-                        placeholder="0"
-                        className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 font-mono bg-white focus:border-[#711612]"
-                      />
-                    </div>
+                  {/* Advance Payment ($) */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Advance Payment ($) — بری پێشەکی
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={advanceUsd}
+                      onChange={(e) => handleAdvanceUsdChange(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 font-mono bg-white focus:border-[#711612]"
+                    />
                   </div>
 
                   {/* Remaining Balance */}
@@ -1435,7 +1311,7 @@ export const AdminInvoices: React.FC = () => {
                       Remaining Balance (بری ماوە):
                     </span>
                     <span className="text-sm font-mono font-extrabold text-[#711612]">
-                      ${computedDraftInvoice.remainingBalanceUsd.toFixed(2)} ({computedDraftInvoice.remainingBalanceIqd.toLocaleString()} IQD)
+                      ${computedDraftInvoice.remainingBalanceUsd.toFixed(2)}
                     </span>
                   </div>
                 </div>
