@@ -33,8 +33,6 @@ const fmtUsdClean = (n: number): string => {
   return rounded.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 3 });
 };
 
-const fmtIqdClean = (n: number): string => Math.round(Number(n) || 0).toLocaleString('en-US');
-
 const formatDateDDMMYYYY = (raw?: string): string => {
   const trimmed = (raw || '').trim();
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
@@ -64,20 +62,18 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
     const invoiceYear = (/^(\d{4})/.exec(invoice.invoiceDate || '')?.[1]) || String(new Date().getFullYear());
 
     const subtotalUsd = Number(invoice.subtotalUsd) || 0;
-    const subtotalIqd = Math.round(Number(invoice.subtotalIqd) || 0);
     const discountUsd = Number(invoice.discountUsd) || 0;
-    const discountIqd = Math.round(Number(invoice.discountIqd) || 0);
     const advanceUsd = Number(invoice.advancePaymentUsd) || 0;
     const advanceIqd = Math.round(Number(invoice.advancePaymentIqd) || 0);
     const remainingIqd = Math.max(0, Math.round(Number(invoice.remainingBalanceIqd) || 0));
     const remainingUsd = Math.max(0, Number(invoice.remainingBalanceUsd) || 0);
 
-    const netTotalIqd = Math.max(0, subtotalIqd - discountIqd);
-    const hasPayment = advanceIqd > 0 || advanceUsd > 0;
-    const isPaid = remainingIqd <= 0 && remainingUsd <= 0;
+    const netTotalUsd = Math.max(0, subtotalUsd - discountUsd);
+    const hasPayment = advanceUsd > 0 || advanceIqd > 0;
+    const isPaid = remainingUsd <= 0 && remainingIqd <= 0;
     const collectedPercent =
-      netTotalIqd > 0
-        ? Math.min(100, Math.round((advanceIqd / netTotalIqd) * 100))
+      netTotalUsd > 0
+        ? Math.min(100, Math.round((advanceUsd / netTotalUsd) * 100))
         : isPaid
           ? 100
           : 0;
@@ -373,7 +369,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
             }}
           />
 
-          {/* C. PRODUCTS TABLE (Exact RTL column order matching reference) */}
+          {/* C. PRODUCTS TABLE (4 columns RTL: ناوی کاڵا, بڕ, نرخی تاک, کۆی گشتی) */}
           <div style={{ marginTop: '26px' }}>
             <table
               dir="rtl"
@@ -388,7 +384,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 <tr style={{ backgroundColor: '#e6e6e6', color: '#2c2c2c' }}>
                   <th
                     style={{
-                      width: '32%',
+                      width: '48%',
                       padding: '12px 10px',
                       textAlign: 'center',
                       fontWeight: 600,
@@ -399,7 +395,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                   </th>
                   <th
                     style={{
-                      width: '9%',
+                      width: '12%',
                       padding: '12px 6px',
                       textAlign: 'center',
                       fontWeight: 600,
@@ -410,50 +406,24 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                   </th>
                   <th
                     style={{
-                      width: '15%',
+                      width: '20%',
                       padding: '12px 6px',
                       textAlign: 'center',
                       fontWeight: 600,
                       borderLeft: '1px solid #cccccc',
                     }}
                   >
-                    نرخی تاک IQD
+                    نرخی تاک
                   </th>
                   <th
                     style={{
-                      width: '15%',
+                      width: '20%',
                       padding: '12px 6px',
                       textAlign: 'center',
                       fontWeight: 600,
-                      borderLeft: '1px solid #cccccc',
                     }}
                   >
-                    نرخی تاک USD
-                  </th>
-                  <th
-                    style={{
-                      width: '14.5%',
-                      padding: '10px 6px',
-                      textAlign: 'center',
-                      fontWeight: 600,
-                      lineHeight: 1.35,
-                      borderLeft: '1px solid #cccccc',
-                    }}
-                  >
-                    <div>کۆی گشتی</div>
-                    <div>IQD</div>
-                  </th>
-                  <th
-                    style={{
-                      width: '14.5%',
-                      padding: '10px 6px',
-                      textAlign: 'center',
-                      fontWeight: 600,
-                      lineHeight: 1.35,
-                    }}
-                  >
-                    <div>کۆی گشتی</div>
-                    <div>USD</div>
+                    کۆی گشتی
                   </th>
                 </tr>
               </thead>
@@ -461,7 +431,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 {items.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={4}
                       style={{
                         padding: '18px',
                         textAlign: 'center',
@@ -515,31 +485,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        <bdi dir="ltr">{fmtIqdClean(item.unitPriceIqd)}</bdi>
-                      </td>
-                      <td
-                        style={{
-                          padding: '11px 6px',
-                          textAlign: 'center',
-                          fontWeight: 500,
-                          fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                          borderLeft: '1px solid #dedede',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
                         <bdi dir="ltr">{fmtUsdClean(item.unitPriceUsd)}</bdi>
-                      </td>
-                      <td
-                        style={{
-                          padding: '11px 6px',
-                          textAlign: 'center',
-                          fontWeight: 500,
-                          fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                          borderLeft: '1px solid #dedede',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        <bdi dir="ltr">{fmtIqdClean(item.totalIqd)}</bdi>
                       </td>
                       <td
                         style={{
@@ -559,7 +505,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
             </table>
           </div>
 
-          {/* D. FINANCIAL REPORT (ڕاپۆرتی کڕین:) — 3-col RTL grid matching reference */}
+          {/* D. FINANCIAL REPORT (ڕاپۆرتی کڕین:) — 2x2 RTL grid (Total USD, Discount, Advance, Remaining) */}
           <div style={{ marginTop: '24px' }} dir="rtl">
             <div
               style={{
@@ -576,11 +522,11 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: '1fr 1fr 1fr',
+                gridTemplateColumns: '1fr 1fr',
                 gap: '10px',
               }}
             >
-              {/* Row 1, Col 1 (Rightmost): Total USD */}
+              {/* Row 1, Right: Total USD */}
               <div
                 style={{
                   backgroundColor: '#f2f2f2',
@@ -605,32 +551,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 </span>
               </div>
 
-              {/* Row 1, Col 2 (Middle): Total IQD */}
-              <div
-                style={{
-                  backgroundColor: '#f2f2f2',
-                  padding: '8px 14px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  fontSize: '13px',
-                  color: '#2c2c2c',
-                }}
-              >
-                <span style={{ fontWeight: 500 }}>کۆی گشتی بە دینار:</span>
-                <span
-                  dir="ltr"
-                  style={{
-                    fontWeight: 600,
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  {fmtIqdClean(subtotalIqd)}
-                </span>
-              </div>
-
-              {/* Row 1, Col 3 (Leftmost): Discount */}
+              {/* Row 1, Left: Discount */}
               <div
                 style={{
                   backgroundColor: '#f2f2f2',
@@ -651,15 +572,11 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                   }}
                 >
-                  {discountIqd > 0
-                    ? fmtIqdClean(discountIqd)
-                    : discountUsd > 0
-                      ? fmtUsdClean(discountUsd)
-                      : '0'}
+                  {fmtUsdClean(discountUsd)}
                 </span>
               </div>
 
-              {/* Row 2, Col 1 (Rightmost): Advance Payment */}
+              {/* Row 2, Right: Advance Payment */}
               <div
                 style={{
                   backgroundColor: '#f2f2f2',
@@ -680,11 +597,11 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                   }}
                 >
-                  {fmtIqdClean(advanceIqd)}
+                  {fmtUsdClean(advanceUsd)}
                 </span>
               </div>
 
-              {/* Row 2, Col 2 (Middle): Remaining Balance */}
+              {/* Row 2, Left: Remaining Balance */}
               <div
                 style={{
                   backgroundColor: '#f2f2f2',
@@ -705,12 +622,9 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                   }}
                 >
-                  {fmtIqdClean(remainingIqd)}
+                  {fmtUsdClean(remainingUsd)}
                 </span>
               </div>
-
-              {/* Row 2, Col 3 (Leftmost): Empty space matching reference */}
-              <div />
             </div>
           </div>
 
@@ -758,9 +672,9 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     Payment trail · {hasPayment ? '1 entry' : '0 entries'}
                   </div>
                   <div style={{ fontSize: '11.5px', color: '#777777', marginTop: '2px' }}>
-                    {remainingIqd > 0
-                      ? `${fmtIqdClean(remainingIqd)} IQD still open`
-                      : 'Paid in full — 0 IQD open'}
+                    {remainingUsd > 0
+                      ? `$${fmtUsdClean(remainingUsd)} still open`
+                      : 'Paid in full — $0 open'}
                   </div>
                 </div>
               </div>
@@ -836,7 +750,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                       {displayDate}
                     </div>
                     <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
-                      {fmtIqdClean(advanceIqd)} IQD
+                      ${fmtUsdClean(advanceUsd)}
                     </div>
                   </div>
                 </div>

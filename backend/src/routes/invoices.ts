@@ -36,7 +36,7 @@ export async function generateNextInvoiceId(dateStr?: string): Promise<string> {
   }
 
   const usedSet = new Set(existingIds);
-  let seq = existingIds.length;
+  let seq = existingIds.length + 1;
   let candidate = `${prefix}${String(seq).padStart(2, '0')}`;
   while (usedSet.has(candidate)) {
     seq += 1;

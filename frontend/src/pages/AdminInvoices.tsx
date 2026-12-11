@@ -58,7 +58,7 @@ const computeNextInvoiceId = (
     return `${prefix}${editingOriginalInvoiceId.trim().slice(4)}`;
   }
   const usedSet = new Set(existingInvoices.map((inv) => String(inv.invoiceId || '')));
-  let seq = existingInvoices.length;
+  let seq = existingInvoices.length + 1;
   let candidate = `${prefix}${String(seq).padStart(2, '0')}`;
   while (usedSet.has(candidate)) {
     seq += 1;
@@ -746,7 +746,7 @@ export const AdminInvoices: React.FC = () => {
                   data-testid="invoice-search-input"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search by Invoice ID (e.g. 261200) or Customer Name..."
+                  placeholder="Search by Invoice ID (e.g. 261201) or Customer Name..."
                   className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-md focus:border-[#711612] bg-white shadow-sm"
                 />
               </div>
@@ -932,7 +932,7 @@ export const AdminInvoices: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  Auto-generated 6-digit ID (YYMM + invoice sequence number starting from 00).
+                  Auto-generated 6-digit ID (YYMM + invoice sequence number starting from 01).
                 </p>
               </div>
 
