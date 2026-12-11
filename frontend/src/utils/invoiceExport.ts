@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf';
 const A4_WIDTH_MM = 210;
 const A4_HEIGHT_MM = 297;
 const A4_WIDTH_PX = 794;
+const A4_HEIGHT_PX = 1123;
 
 async function waitForAssets(container: HTMLElement) {
   if (document.fonts && document.fonts.ready) {
@@ -28,10 +29,22 @@ async function waitForAssets(container: HTMLElement) {
 
 /**
  * Downloads an exact A4 PDF matching the rendered InvoiceDocument preview.
- * Renders an unscaled off-screen clone at exact 794px (210mm) so mobile/scaled
- * previews never distort or clip the downloaded PDF.
+ * Renders each `[data-invoice-page="true"]` A4 sheet individually at exact 794x1123px
+ * so multi-page invoices keep crisp headers and footers on every PDF page with zero slicing artifacts.
  */
 export async function downloadInvoicePdf(sourceEl: HTMLElement, filename: string): Promise<void> {
+  const pageNodes = Array.from(
+    sourceEl.querySelectorAll<HTMLElement>('[data-invoice-page="true"]')
+  );
+  const targets = pageNodes.length > 0 ? pageNodes : [sourceEl];
+
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
   const wrapper = document.createElement('div');
   wrapper.style.position = 'fixed';
   wrapper.style.left = '-10000px';
@@ -40,53 +53,36 @@ export async function downloadInvoicePdf(sourceEl: HTMLElement, filename: string
   wrapper.style.backgroundColor = '#ffffff';
   wrapper.style.zIndex = '-1';
   wrapper.style.pointerEvents = 'none';
-
-  const clone = sourceEl.cloneNode(true) as HTMLElement;
-  clone.style.transform = 'none';
-  clone.style.margin = '0';
-  clone.style.boxShadow = 'none';
-  clone.style.width = `${A4_WIDTH_PX}px`;
-  wrapper.appendChild(clone);
   document.body.appendChild(wrapper);
 
   try {
-    await waitForAssets(clone);
-    const canvas = await html2canvas(clone, {
-      scale: 2.5,
-      useCORS: true,
-      allowTaint: false,
-      backgroundColor: '#ffffff',
-      width: A4_WIDTH_PX,
-      windowWidth: A4_WIDTH_PX,
-      logging: false,
-    });
+    for (let i = 0; i < targets.length; i++) {
+      wrapper.innerHTML = '';
+      const clone = targets[i].cloneNode(true) as HTMLElement;
+      clone.style.transform = 'none';
+      clone.style.margin = '0';
+      clone.style.boxShadow = 'none';
+      clone.style.border = 'none';
+      clone.style.width = `${A4_WIDTH_PX}px`;
+      clone.style.height = `${A4_HEIGHT_PX}px`;
+      wrapper.appendChild(clone);
 
-    const imgData = canvas.toDataURL('image/png');
-    const pdf = new jsPDF({
-      orientation: 'portrait',
-      unit: 'mm',
-      format: 'a4',
-      compress: true,
-    });
+      await waitForAssets(clone);
+      const canvas = await html2canvas(clone, {
+        scale: 2.5,
+        useCORS: true,
+        allowTaint: false,
+        backgroundColor: '#ffffff',
+        width: A4_WIDTH_PX,
+        height: A4_HEIGHT_PX,
+        windowWidth: A4_WIDTH_PX,
+        windowHeight: A4_HEIGHT_PX,
+        logging: false,
+      });
 
-    const imgHeightMm = (canvas.height * A4_WIDTH_MM) / canvas.width;
-
-    // Fit cleanly on a single A4 page if within 3mm tolerance (prevents blank page 2)
-    if (imgHeightMm <= A4_HEIGHT_MM + 3) {
-      const renderHeight = Math.min(imgHeightMm, A4_HEIGHT_MM);
-      pdf.addImage(imgData, 'PNG', 0, 0, A4_WIDTH_MM, renderHeight, undefined, 'FAST');
-    } else {
-      // Multi-page invoice (many product rows): slice cleanly across A4 pages
-      let remainingMm = imgHeightMm;
-      let offsetMm = 0;
-      let page = 0;
-      while (remainingMm > 2) {
-        if (page > 0) pdf.addPage();
-        pdf.addImage(imgData, 'PNG', 0, -offsetMm, A4_WIDTH_MM, imgHeightMm, undefined, 'FAST');
-        offsetMm += A4_HEIGHT_MM;
-        remainingMm -= A4_HEIGHT_MM;
-        page++;
-      }
+      const imgData = canvas.toDataURL('image/png');
+      if (i > 0) pdf.addPage();
+      pdf.addImage(imgData, 'PNG', 0, 0, A4_WIDTH_MM, A4_HEIGHT_MM, undefined, 'FAST');
     }
 
     const safeFile = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
@@ -97,7 +93,8 @@ export async function downloadInvoicePdf(sourceEl: HTMLElement, filename: string
 }
 
 /**
- * Prints the InvoiceDocument on exact A4 paper with zero dashboard chrome and zero blank pages.
+ * Prints every `[data-invoice-page="true"]` A4 page cleanly on exact A4 paper
+ * with zero dashboard chrome, zero cut-off lines, and zero blank extra pages.
  */
 export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoice'): Promise<void> {
   const iframe = document.createElement('iframe');
@@ -118,10 +115,11 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
 
   const clone = sourceEl.cloneNode(true) as HTMLElement;
   clone.style.transform = 'none';
-  clone.style.margin = '0 auto';
+  clone.style.margin = '0';
+  clone.style.gap = '0';
   clone.style.boxShadow = 'none';
 
-  // Ensure absolute URL for logo image inside iframe
+  // Ensure absolute URLs for all images (background & logo) inside the print iframe
   const imgs = Array.from(clone.querySelectorAll('img'));
   for (const img of imgs) {
     const src = img.getAttribute('src');
@@ -151,12 +149,29 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
-    [data-invoice-sheet="true"] {
+    [data-invoice-document="true"] {
+      display: block !important;
+      gap: 0 !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    [data-invoice-page="true"] {
       width: 210mm !important;
+      height: 297mm !important;
       min-height: 297mm !important;
+      max-height: 297mm !important;
       margin: 0 !important;
       box-shadow: none !important;
-      page-break-after: avoid;
+      border: none !important;
+      overflow: hidden !important;
+      page-break-after: always;
+      break-after: page;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    [data-invoice-page="true"]:last-child {
+      page-break-after: auto;
+      break-after: auto;
     }
   </style>
 </head>
@@ -170,6 +185,18 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
         if (doc.fonts && doc.fonts.ready) {
           await doc.fonts.ready;
         }
+        const iframeImgs = Array.from(doc.querySelectorAll('img'));
+        await Promise.all(
+          iframeImgs.map(
+            (img) =>
+              new Promise<void>((res) => {
+                if (img.complete && img.naturalWidth > 0) return res();
+                img.addEventListener('load', () => res(), { once: true });
+                img.addEventListener('error', () => res(), { once: true });
+                setTimeout(res, 2500);
+              })
+          )
+        );
       } catch {}
       setTimeout(resolve, 250);
     };

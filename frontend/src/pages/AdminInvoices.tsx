@@ -1468,7 +1468,7 @@ export const AdminInvoices: React.FC = () => {
             className="flex-1 overflow-auto p-4 sm:p-8 flex justify-center items-start"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="shadow-2xl border border-slate-300 bg-white">
+            <div>
               <InvoiceDocument
                 ref={previewSheetRef}
                 invoice={previewInvoice}

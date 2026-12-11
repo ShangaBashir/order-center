@@ -1,5 +1,5 @@
 import React from 'react';
-import { AdminInvoice } from '../types';
+import { AdminInvoice, InvoiceItem } from '../types';
 
 export interface InvoiceBusinessInfo {
   companyNameEn: string;
@@ -26,6 +26,16 @@ interface InvoiceDocumentProps {
   businessInfo?: Partial<InvoiceBusinessInfo>;
 }
 
+interface InvoicePageSlice {
+  items: InvoiceItem[];
+  itemStartIndex: number;
+  showItemsTable: boolean;
+  showSummary: boolean;
+  showPaymentTrail: boolean;
+  noteLines: string[];
+  isContinuedNotes: boolean;
+}
+
 const fmtUsdClean = (n: number): string => {
   const num = Number(n) || 0;
   const rounded = Math.round(num * 1000) / 1000;
@@ -43,6 +53,170 @@ const formatDateDDMMYYYY = (raw?: string): string => {
 const formatPhoneWithDashes = (phone: string): string =>
   (phone || '').trim().replace(/\s+/g, '-');
 
+// Wrap long paragraphs into clean visual lines so notes paginate smoothly without clipping
+const wrapNoteLines = (rawNotes: string, maxCharsPerLine = 82): string[] => {
+  const paragraphs = rawNotes.replace(/\r\n/g, '\n').split('\n');
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    if (para.length <= maxCharsPerLine) {
+      lines.push(para);
+      continue;
+    }
+    const words = para.split(' ');
+    let current = '';
+    for (const word of words) {
+      if (!current) {
+        if (word.length <= maxCharsPerLine) {
+          current = word;
+        } else {
+          for (let i = 0; i < word.length; i += maxCharsPerLine) {
+            lines.push(word.slice(i, i + maxCharsPerLine));
+          }
+        }
+      } else if (current.length + 1 + word.length <= maxCharsPerLine) {
+        current = `${current} ${word}`;
+      } else {
+        lines.push(current);
+        if (word.length <= maxCharsPerLine) {
+          current = word;
+        } else {
+          for (let i = 0; i < word.length; i += maxCharsPerLine) {
+            lines.push(word.slice(i, i + maxCharsPerLine));
+          }
+          current = '';
+        }
+      }
+    }
+    if (current) lines.push(current);
+  }
+
+  return lines;
+};
+
+const estimateItemRowHeight = (item: InvoiceItem): number => {
+  const nameLen = (item.productName || '').trim().length;
+  const wrappedLines = Math.max(1, Math.ceil(nameLen / 28));
+  return 22 + wrappedLines * 20;
+};
+
+// Paginate invoice blocks across exact A4 pages (794x1123px) so every page keeps its header & footer
+// without cutting text mid-line. Page 1 has less body room because of Customer Info + Invoice ID.
+const paginateInvoice = (
+  items: InvoiceItem[],
+  hasPayment: boolean,
+  rawNotes: string
+): InvoicePageSlice[] => {
+  // Conservative vertical budgets (px) leaving comfortable breathing room above the 186px footer
+  const PAGE_1_MAX_BODY = 585;
+  const PAGE_NEXT_MAX_BODY = 755;
+
+  const TABLE_TOP_MARGIN = 22;
+  const TABLE_HEADER_H = 48;
+  const SUMMARY_H = 132; // heading + 2x2 grid + top margin
+  const PAYMENT_TRAIL_H = hasPayment ? 148 : 86; // card + top margin
+  const NOTES_OVERHEAD_H = 56; // top margin + padding + heading
+  const NOTE_LINE_H = 20;
+
+  const pages: InvoicePageSlice[] = [];
+  const createPage = (): InvoicePageSlice => ({
+    items: [],
+    itemStartIndex: 0,
+    showItemsTable: false,
+    showSummary: false,
+    showPaymentTrail: false,
+    noteLines: [],
+    isContinuedNotes: false,
+  });
+
+  let currentPage = createPage();
+  let usedHeight = 0;
+  let pageIndex = 0;
+
+  const maxForCurrent = () => (pageIndex === 0 ? PAGE_1_MAX_BODY : PAGE_NEXT_MAX_BODY);
+
+  const pushAndStartNextPage = () => {
+    pages.push(currentPage);
+    currentPage = createPage();
+    usedHeight = 0;
+    pageIndex += 1;
+  };
+
+  // 1. Paginate Product Rows
+  if (items.length === 0) {
+    currentPage.showItemsTable = true;
+    usedHeight += TABLE_TOP_MARGIN + TABLE_HEADER_H + 54;
+  } else {
+    let idx = 0;
+    while (idx < items.length) {
+      const rowH = estimateItemRowHeight(items[idx]);
+      const tableHeaderCost = currentPage.showItemsTable ? 0 : TABLE_TOP_MARGIN + TABLE_HEADER_H;
+
+      if (usedHeight + tableHeaderCost + rowH > maxForCurrent() && usedHeight > 0) {
+        pushAndStartNextPage();
+        continue;
+      }
+
+      if (!currentPage.showItemsTable) {
+        currentPage.showItemsTable = true;
+        currentPage.itemStartIndex = idx;
+        usedHeight += TABLE_TOP_MARGIN + TABLE_HEADER_H;
+      }
+      currentPage.items.push(items[idx]);
+      usedHeight += rowH;
+      idx += 1;
+    }
+  }
+
+  // 2. Place Financial Report (ڕاپۆرتی کڕین)
+  if (usedHeight + SUMMARY_H > maxForCurrent() && usedHeight > 0) {
+    pushAndStartNextPage();
+  }
+  currentPage.showSummary = true;
+  usedHeight += SUMMARY_H;
+
+  // 3. Place Payment Trail Card
+  if (usedHeight + PAYMENT_TRAIL_H > maxForCurrent() && usedHeight > 0) {
+    pushAndStartNextPage();
+  }
+  currentPage.showPaymentTrail = true;
+  usedHeight += PAYMENT_TRAIL_H;
+
+  // 4. Paginate Notes Lines across pages cleanly
+  const trimmedNotes = (rawNotes || '').trim();
+  if (trimmedNotes.length > 0) {
+    const allNoteLines = wrapNoteLines(trimmedNotes);
+    let lineIdx = 0;
+    let firstNotesChunk = true;
+
+    while (lineIdx < allNoteLines.length) {
+      const available = maxForCurrent() - usedHeight - NOTES_OVERHEAD_H;
+      const linesFit = Math.floor(available / NOTE_LINE_H);
+
+      if (linesFit < 1) {
+        if (usedHeight > 0) {
+          pushAndStartNextPage();
+          continue;
+        }
+      }
+
+      const takeCount = Math.max(1, linesFit);
+      currentPage.noteLines = allNoteLines.slice(lineIdx, lineIdx + takeCount);
+      currentPage.isContinuedNotes = !firstNotesChunk;
+      usedHeight += NOTES_OVERHEAD_H + currentPage.noteLines.length * NOTE_LINE_H;
+      lineIdx += takeCount;
+      firstNotesChunk = false;
+
+      if (lineIdx < allNoteLines.length) {
+        pushAndStartNextPage();
+      }
+    }
+  }
+
+  pages.push(currentPage);
+  return pages;
+};
+
 export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentProps>(
   ({ invoice, businessInfo }, ref) => {
     const biz: InvoiceBusinessInfo = {
@@ -55,11 +229,11 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
     };
 
     const items = invoice.items || [];
-    const hasNotes = Boolean(invoice.notes && invoice.notes.trim().length > 0);
 
     const phonesLine = biz.phones.map(formatPhoneWithDashes).join(' --- ');
     const displayDate = formatDateDDMMYYYY(invoice.invoiceDate);
-    const invoiceYear = (/^(\d{4})/.exec(invoice.invoiceDate || '')?.[1]) || String(new Date().getFullYear());
+    const invoiceYear =
+      /^(\d{4})/.exec(invoice.invoiceDate || '')?.[1] || String(new Date().getFullYear());
 
     const subtotalUsd = Number(invoice.subtotalUsd) || 0;
     const discountUsd = Number(invoice.discountUsd) || 0;
@@ -82,821 +256,858 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
       .replace(/^ناونیشان\s*[/:\-]\s*/u, '')
       .trim();
 
+    const pageSlices = paginateInvoice(items, hasPayment, invoice.notes || '');
+
     return (
       <div
         ref={ref}
-        data-invoice-sheet="true"
-        dir="rtl"
-        lang="ckb"
+        data-invoice-document="true"
         style={{
-          width: '794px', // Exact A4 width at 96dpi (210mm)
-          minHeight: '1123px', // Exact A4 height at 96dpi (297mm)
-          backgroundColor: '#ffffff',
-          color: '#2b2b2b',
-          fontFamily: "'Noto Sans Arabic', 'Inter', 'Segoe UI', Tahoma, sans-serif",
-          position: 'relative',
-          overflow: 'hidden',
-          boxSizing: 'border-box',
           display: 'flex',
           flexDirection: 'column',
-          justifyContent: 'space-between',
-          WebkitPrintColorAdjust: 'exact',
-          printColorAdjust: 'exact',
+          alignItems: 'center',
+          gap: '24px',
         }}
       >
-        {/* FULL-PAGE A4 WAVE BACKGROUND IMAGE */}
-        <img
-          src="/invoice-bg.png"
-          alt=""
-          aria-hidden="true"
-          crossOrigin="anonymous"
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            pointerEvents: 'none',
-            zIndex: 0,
-          }}
-        />
-
-        {/* MAIN CONTENT AREA */}
-        <div
-          style={{
-            position: 'relative',
-            zIndex: 1,
-            padding: '54px 44px 16px 44px',
-            flex: 1,
-            display: 'flex',
-            flexDirection: 'column',
-          }}
-        >
-          {/* A. HEADER: Order Center + Kurdish Subtitle (Left) & Phones (Right) */}
-          <div
-            dir="ltr"
-            style={{
-              display: 'flex',
-              alignItems: 'flex-start',
-              justifyContent: 'space-between',
-              gap: '20px',
-              paddingLeft: '24px',
-              paddingRight: '10px',
-            }}
-          >
-            <div>
-              <div
-                style={{
-                  fontSize: '43px',
-                  fontWeight: 700,
-                  color: '#2d2d2d',
-                  lineHeight: 1.08,
-                  letterSpacing: '-0.6px',
-                  fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                }}
-              >
-                {biz.companyNameEn}
-              </div>
-              <div
-                dir="rtl"
-                style={{
-                  fontSize: '12.5px',
-                  fontWeight: 500,
-                  color: '#444444',
-                  marginTop: '9px',
-                  textAlign: 'left',
-                }}
-              >
-                {biz.descriptionKu}
-              </div>
-            </div>
-
+        {pageSlices.map((slice, pageIdx) => {
+          const isFirstPage = pageIdx === 0;
+          return (
             <div
+              key={pageIdx}
+              data-invoice-sheet="true"
+              data-invoice-page="true"
+              dir="rtl"
+              lang="ckb"
               style={{
-                paddingTop: '24px',
-                fontSize: '13.5px',
-                fontWeight: 700,
-                color: '#222222',
-                fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                whiteSpace: 'nowrap',
-                letterSpacing: '0.2px',
-              }}
-            >
-              {phonesLine}
-            </div>
-          </div>
-
-          {/* B. CUSTOMER INFORMATION ROWS (Left) & INVOICE ID (Right) + DARK DIVIDER */}
-          <div
-            dir="ltr"
-            style={{
-              marginTop: '34px',
-              display: 'flex',
-              alignItems: 'flex-end',
-              justifyContent: 'space-between',
-              gap: '20px',
-              paddingLeft: '36px',
-              paddingRight: '26px',
-            }}
-          >
-            {/* 4 Clean Label + Light-Grey Box Rows */}
-            <div
-              style={{
-                width: '325px',
+                width: '794px', // Exact A4 width at 96dpi (210mm)
+                height: '1123px', // Exact A4 height at 96dpi (297mm)
+                minHeight: '1123px',
+                maxHeight: '1123px',
+                backgroundColor: '#ffffff',
+                color: '#2b2b2b',
+                fontFamily: "'Noto Sans Arabic', 'Inter', 'Segoe UI', Tahoma, sans-serif",
+                position: 'relative',
+                overflow: 'hidden',
+                boxSizing: 'border-box',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '7px',
-              }}
-            >
-              {/* Name */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span
-                  style={{
-                    width: '78px',
-                    flexShrink: 0,
-                    fontSize: '14px',
-                    fontWeight: 700,
-                    color: '#2b2b2b',
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  Name:
-                </span>
-                <div
-                  dir="auto"
-                  style={{
-                    flex: 1,
-                    backgroundColor: '#f2f2f2',
-                    minHeight: '29px',
-                    padding: '4px 10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '13px',
-                    fontWeight: 500,
-                    color: '#333333',
-                    textAlign: 'center',
-                  }}
-                >
-                  {invoice.customerName || '—'}
-                </div>
-              </div>
-
-              {/* Date */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span
-                  style={{
-                    width: '78px',
-                    flexShrink: 0,
-                    fontSize: '14px',
-                    fontWeight: 700,
-                    color: '#2b2b2b',
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  Date:
-                </span>
-                <div
-                  style={{
-                    flex: 1,
-                    backgroundColor: '#f2f2f2',
-                    minHeight: '29px',
-                    padding: '4px 10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '13px',
-                    fontWeight: 500,
-                    color: '#333333',
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  {displayDate}
-                </div>
-              </div>
-
-              {/* Phone */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span
-                  style={{
-                    width: '78px',
-                    flexShrink: 0,
-                    fontSize: '14px',
-                    fontWeight: 700,
-                    color: '#2b2b2b',
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  Phone:
-                </span>
-                <div
-                  style={{
-                    flex: 1,
-                    backgroundColor: '#f2f2f2',
-                    minHeight: '29px',
-                    padding: '4px 10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    color: '#222222',
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  {invoice.customerPhone || '—'}
-                </div>
-              </div>
-
-              {/* Address */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span
-                  style={{
-                    width: '78px',
-                    flexShrink: 0,
-                    fontSize: '14px',
-                    fontWeight: 700,
-                    color: '#2b2b2b',
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  Address:
-                </span>
-                <div
-                  dir="auto"
-                  style={{
-                    flex: 1,
-                    backgroundColor: '#f2f2f2',
-                    minHeight: '29px',
-                    padding: '4px 10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '13px',
-                    fontWeight: 500,
-                    color: '#333333',
-                    textAlign: 'center',
-                  }}
-                >
-                  {invoice.customerAddress || '—'}
-                </div>
-              </div>
-            </div>
-
-            {/* Right: Invoice#XXXXXX aligned with Address row */}
-            <div
-              style={{
-                paddingBottom: '5px',
-                fontSize: '13.5px',
-                fontWeight: 700,
-                color: '#222222',
-                fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                whiteSpace: 'nowrap',
-              }}
-            >
-              Invoice#{invoice.invoiceId}
-            </div>
-          </div>
-
-          {/* Horizontal Divider */}
-          <div
-            style={{
-              marginTop: '14px',
-              height: '2px',
-              backgroundColor: '#222222',
-              width: '100%',
-            }}
-          />
-
-          {/* C. PRODUCTS TABLE (4 columns RTL: ناوی کاڵا, بڕ, نرخی تاک, کۆی گشتی) */}
-          <div style={{ marginTop: '26px' }}>
-            <table
-              dir="rtl"
-              style={{
-                width: '100%',
-                borderCollapse: 'collapse',
-                tableLayout: 'fixed',
-                fontSize: '13px',
-              }}
-            >
-              <thead>
-                <tr style={{ backgroundColor: '#e6e6e6', color: '#2c2c2c' }}>
-                  <th
-                    style={{
-                      width: '48%',
-                      padding: '12px 10px',
-                      textAlign: 'center',
-                      fontWeight: 600,
-                      borderLeft: '1px solid #cccccc',
-                    }}
-                  >
-                    ناوی کاڵا
-                  </th>
-                  <th
-                    style={{
-                      width: '12%',
-                      padding: '12px 6px',
-                      textAlign: 'center',
-                      fontWeight: 600,
-                      borderLeft: '1px solid #cccccc',
-                    }}
-                  >
-                    بڕ
-                  </th>
-                  <th
-                    style={{
-                      width: '20%',
-                      padding: '12px 6px',
-                      textAlign: 'center',
-                      fontWeight: 600,
-                      borderLeft: '1px solid #cccccc',
-                    }}
-                  >
-                    نرخی تاک
-                  </th>
-                  <th
-                    style={{
-                      width: '20%',
-                      padding: '12px 6px',
-                      textAlign: 'center',
-                      fontWeight: 600,
-                    }}
-                  >
-                    کۆی گشتی
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={4}
-                      style={{
-                        padding: '18px',
-                        textAlign: 'center',
-                        color: '#9ca3af',
-                        backgroundColor: '#ffffff',
-                      }}
-                    >
-                      هیچ کاڵایەک زیاد نەکراوە
-                    </td>
-                  </tr>
-                ) : (
-                  items.map((item, idx) => (
-                    <tr
-                      key={idx}
-                      style={{
-                        backgroundColor: idx % 2 === 0 ? '#ffffff' : '#f2f2f2',
-                        color: '#333333',
-                      }}
-                    >
-                      <td
-                        dir="auto"
-                        style={{
-                          padding: '11px 10px',
-                          textAlign: 'center',
-                          fontWeight: 500,
-                          lineHeight: 1.45,
-                          wordBreak: 'break-word',
-                          borderLeft: '1px solid #dedede',
-                        }}
-                      >
-                        {item.productName}
-                      </td>
-                      <td
-                        style={{
-                          padding: '11px 6px',
-                          textAlign: 'center',
-                          fontWeight: 500,
-                          fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                          borderLeft: '1px solid #dedede',
-                        }}
-                      >
-                        <bdi dir="ltr">{fmtUsdClean(item.quantity)}</bdi>
-                      </td>
-                      <td
-                        style={{
-                          padding: '11px 6px',
-                          textAlign: 'center',
-                          fontWeight: 500,
-                          fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                          borderLeft: '1px solid #dedede',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        <bdi dir="ltr">{fmtUsdClean(item.unitPriceUsd)}</bdi>
-                      </td>
-                      <td
-                        style={{
-                          padding: '11px 6px',
-                          textAlign: 'center',
-                          fontWeight: 500,
-                          fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        <bdi dir="ltr">{fmtUsdClean(item.totalUsd)}</bdi>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* D. FINANCIAL REPORT (ڕاپۆرتی کڕین:) — 2x2 RTL grid (Total USD, Discount, Advance, Remaining) */}
-          <div style={{ marginTop: '24px' }} dir="rtl">
-            <div
-              style={{
-                fontSize: '13px',
-                fontWeight: 600,
-                color: '#333333',
-                marginBottom: '10px',
-                textAlign: 'right',
-              }}
-            >
-              ڕاپۆرتی کڕین:
-            </div>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: '10px',
-              }}
-            >
-              {/* Row 1, Right: Total USD */}
-              <div
-                style={{
-                  backgroundColor: '#f2f2f2',
-                  padding: '8px 14px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  fontSize: '13px',
-                  color: '#2c2c2c',
-                }}
-              >
-                <span style={{ fontWeight: 500 }}>کۆی گشتی بە دۆلار:</span>
-                <span
-                  dir="ltr"
-                  style={{
-                    fontWeight: 600,
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  {fmtUsdClean(subtotalUsd)}
-                </span>
-              </div>
-
-              {/* Row 1, Left: Discount */}
-              <div
-                style={{
-                  backgroundColor: '#f2f2f2',
-                  padding: '8px 14px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  fontSize: '13px',
-                  color: '#2c2c2c',
-                }}
-              >
-                <span style={{ fontWeight: 500 }}>داشکاندن</span>
-                <span
-                  dir="ltr"
-                  style={{
-                    fontWeight: 600,
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  {fmtUsdClean(discountUsd)}
-                </span>
-              </div>
-
-              {/* Row 2, Right: Advance Payment */}
-              <div
-                style={{
-                  backgroundColor: '#f2f2f2',
-                  padding: '8px 14px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  fontSize: '13px',
-                  color: '#2c2c2c',
-                }}
-              >
-                <span style={{ fontWeight: 500 }}>بڕی پێشەکی:</span>
-                <span
-                  dir="ltr"
-                  style={{
-                    fontWeight: 600,
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  {fmtUsdClean(advanceUsd)}
-                </span>
-              </div>
-
-              {/* Row 2, Left: Remaining Balance */}
-              <div
-                style={{
-                  backgroundColor: '#f2f2f2',
-                  padding: '8px 14px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  fontSize: '13px',
-                  color: '#2c2c2c',
-                }}
-              >
-                <span style={{ fontWeight: 500 }}>بڕی ماوە:</span>
-                <span
-                  dir="ltr"
-                  style={{
-                    fontWeight: 600,
-                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-                  }}
-                >
-                  {fmtUsdClean(remainingUsd)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* E. PAYMENT TRAIL CARD (Matching reference design) */}
-          <div
-            dir="ltr"
-            style={{
-              marginTop: '24px',
-              backgroundColor: '#ffffff',
-              border: '1px solid #dedede',
-              borderLeft: '3.5px solid #7a1c24',
-              padding: '16px 20px',
-              fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
-            }}
-          >
-            {/* Payment Trail Header Row */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: '16px',
+                boxShadow: '0 20px 45px rgba(15, 23, 42, 0.25)',
+                border: '1px solid #cbd5e1',
+                WebkitPrintColorAdjust: 'exact',
+                printColorAdjust: 'exact',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div
-                  style={{
-                    width: '30px',
-                    height: '30px',
-                    borderRadius: '50%',
-                    backgroundColor: '#7a1c24',
-                    color: '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '12.5px',
-                    fontWeight: 700,
-                    flexShrink: 0,
-                  }}
-                >
-                  {hasPayment ? 1 : 0}
-                </div>
-                <div>
-                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#222222', lineHeight: 1.3 }}>
-                    Payment trail · {hasPayment ? '1 entry' : '0 entries'}
-                  </div>
-                  <div style={{ fontSize: '11.5px', color: '#777777', marginTop: '2px' }}>
-                    {remainingUsd > 0
-                      ? `$${fmtUsdClean(remainingUsd)} still open`
-                      : 'Paid in full — $0 open'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Collection Progress Bar */}
-              <div style={{ width: '160px', flexShrink: 0 }}>
-                <div
-                  style={{
-                    width: '100%',
-                    height: '5px',
-                    borderRadius: '999px',
-                    backgroundColor: '#e6e6e6',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <div
-                    style={{
-                      width: `${collectedPercent}%`,
-                      height: '100%',
-                      borderRadius: '999px',
-                      backgroundColor: '#7a1c24',
-                    }}
-                  />
-                </div>
-                <div
-                  style={{
-                    fontSize: '11px',
-                    color: '#666666',
-                    textAlign: 'right',
-                    marginTop: '6px',
-                    fontWeight: 500,
-                  }}
-                >
-                  {collectedPercent}% collected
-                </div>
-              </div>
-            </div>
-
-            {/* Payment Entry Row (when advance payment > 0) */}
-            {hasPayment && (
-              <div
+              {/* FULL-PAGE A4 WAVE BACKGROUND IMAGE ON EVERY PAGE */}
+              <img
+                src="/invoice-bg.png"
+                alt=""
+                aria-hidden="true"
+                crossOrigin="anonymous"
                 style={{
-                  marginTop: '18px',
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  justifyContent: 'space-between',
-                  gap: '16px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-                  <div
-                    style={{
-                      width: '24px',
-                      height: '24px',
-                      borderRadius: '50%',
-                      border: '1px solid #d4d4d4',
-                      backgroundColor: '#ffffff',
-                      color: '#555555',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      marginTop: '2px',
-                      marginLeft: '3px',
-                      flexShrink: 0,
-                    }}
-                  >
-                    1
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
-                      {displayDate}
-                    </div>
-                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
-                      ${fmtUsdClean(advanceUsd)}
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ textAlign: 'right' }}>
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      padding: '2px 10px',
-                      fontSize: '10.5px',
-                      fontWeight: 700,
-                      letterSpacing: '0.5px',
-                      textTransform: 'uppercase',
-                      border: isPaid ? '1px solid #86efac' : '1px solid #d4b072',
-                      backgroundColor: isPaid ? '#f0fdf4' : '#fdf9f0',
-                      color: isPaid ? '#166534' : '#9a6b24',
-                      borderRadius: '2px',
-                    }}
-                  >
-                    {isPaid ? 'PAID' : 'PARTIAL'}
-                  </span>
-                  <div style={{ fontSize: '11px', color: '#888888', marginTop: '6px' }}>
-                    Cash · PAY-{invoiceYear}-{invoice.invoiceId}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* F. NOTES SECTION (Shown cleanly only when notes exist) */}
-          {hasNotes && (
-            <div
-              dir="rtl"
-              style={{
-                marginTop: '16px',
-                backgroundColor: '#f7f7f7',
-                border: '1px solid #e5e5e5',
-                padding: '10px 14px',
-              }}
-            >
-              <div
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  color: '#333333',
-                  marginBottom: '4px',
-                }}
-              >
-                تێبینی:
-              </div>
-              <div
-                style={{
-                  fontSize: '12px',
-                  color: '#4b5563',
-                  lineHeight: 1.65,
-                  whiteSpace: 'pre-wrap',
-                }}
-              >
-                {invoice.notes}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* G. FOOTER: Bottom-Left Signature Line & Name (No Handwritten Scribble) + Bottom-Right Address & Logo */}
-        <div
-          style={{
-            position: 'relative',
-            zIndex: 1,
-            marginTop: 'auto',
-            paddingTop: '12px',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'flex-end',
-          }}
-        >
-          {/* Bottom-Left Signature Line + Name (Handwritten scribble removed; line and name remain) */}
-          <div
-            dir="ltr"
-            style={{
-              paddingLeft: '78px',
-              paddingBottom: '26px',
-            }}
-          >
-            <div style={{ width: '150px', textAlign: 'center' }}>
-              {/* Blank space above line for manual signature */}
-              <div style={{ height: '56px' }} />
-              <div
-                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
                   width: '100%',
-                  height: '1px',
-                  backgroundColor: '#777777',
+                  height: '100%',
+                  objectFit: 'cover',
+                  pointerEvents: 'none',
+                  zIndex: 0,
                 }}
               />
+
+              {/* MAIN CONTENT AREA */}
               <div
-                dir="rtl"
                 style={{
-                  marginTop: '10px',
-                  fontSize: '15px',
-                  fontWeight: 700,
-                  color: '#2b2b2b',
-                  lineHeight: 1.4,
+                  position: 'relative',
+                  zIndex: 1,
+                  padding: '48px 44px 12px 44px',
+                  flex: 1,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  minHeight: 0,
                 }}
               >
-                واژام یاسین قادر
+                {/* A. HEADER ON EVERY PAGE (Phone numbers ONLY on Page 1) */}
+                <div
+                  dir="ltr"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    gap: '20px',
+                    paddingLeft: '24px',
+                    paddingRight: '10px',
+                  }}
+                >
+                  <div>
+                    <div
+                      style={{
+                        fontSize: '43px',
+                        fontWeight: 700,
+                        color: '#2d2d2d',
+                        lineHeight: 1.08,
+                        letterSpacing: '-0.6px',
+                        fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                      }}
+                    >
+                      {biz.companyNameEn}
+                    </div>
+                    <div
+                      dir="rtl"
+                      style={{
+                        fontSize: '12.5px',
+                        fontWeight: 500,
+                        color: '#444444',
+                        marginTop: '9px',
+                        textAlign: 'left',
+                      }}
+                    >
+                      {biz.descriptionKu}
+                    </div>
+                  </div>
+
+                  {isFirstPage && (
+                    <div
+                      style={{
+                        paddingTop: '24px',
+                        fontSize: '13.5px',
+                        fontWeight: 700,
+                        color: '#222222',
+                        fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                        whiteSpace: 'nowrap',
+                        letterSpacing: '0.2px',
+                      }}
+                    >
+                      {phonesLine}
+                    </div>
+                  )}
+                </div>
+
+                {/* B. CUSTOMER INFO & INVOICE ID — ONLY ON PAGE 1 */}
+                {isFirstPage && (
+                  <div
+                    dir="ltr"
+                    style={{
+                      marginTop: '26px',
+                      display: 'flex',
+                      alignItems: 'flex-end',
+                      justifyContent: 'space-between',
+                      gap: '20px',
+                      paddingLeft: '36px',
+                      paddingRight: '26px',
+                    }}
+                  >
+                    {/* 4 Clean Label + Light-Grey Box Rows */}
+                    <div
+                      style={{
+                        width: '325px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '7px',
+                      }}
+                    >
+                      {/* Name */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span
+                          style={{
+                            width: '78px',
+                            flexShrink: 0,
+                            fontSize: '14px',
+                            fontWeight: 700,
+                            color: '#2b2b2b',
+                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          }}
+                        >
+                          Name:
+                        </span>
+                        <div
+                          dir="auto"
+                          style={{
+                            flex: 1,
+                            backgroundColor: '#f2f2f2',
+                            minHeight: '29px',
+                            padding: '4px 10px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '13px',
+                            fontWeight: 500,
+                            color: '#333333',
+                            textAlign: 'center',
+                          }}
+                        >
+                          {invoice.customerName || '—'}
+                        </div>
+                      </div>
+
+                      {/* Date */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span
+                          style={{
+                            width: '78px',
+                            flexShrink: 0,
+                            fontSize: '14px',
+                            fontWeight: 700,
+                            color: '#2b2b2b',
+                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          }}
+                        >
+                          Date:
+                        </span>
+                        <div
+                          style={{
+                            flex: 1,
+                            backgroundColor: '#f2f2f2',
+                            minHeight: '29px',
+                            padding: '4px 10px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '13px',
+                            fontWeight: 500,
+                            color: '#333333',
+                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          }}
+                        >
+                          {displayDate}
+                        </div>
+                      </div>
+
+                      {/* Phone */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span
+                          style={{
+                            width: '78px',
+                            flexShrink: 0,
+                            fontSize: '14px',
+                            fontWeight: 700,
+                            color: '#2b2b2b',
+                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          }}
+                        >
+                          Phone:
+                        </span>
+                        <div
+                          style={{
+                            flex: 1,
+                            backgroundColor: '#f2f2f2',
+                            minHeight: '29px',
+                            padding: '4px 10px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            color: '#222222',
+                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          }}
+                        >
+                          {invoice.customerPhone || '—'}
+                        </div>
+                      </div>
+
+                      {/* Address */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span
+                          style={{
+                            width: '78px',
+                            flexShrink: 0,
+                            fontSize: '14px',
+                            fontWeight: 700,
+                            color: '#2b2b2b',
+                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          }}
+                        >
+                          Address:
+                        </span>
+                        <div
+                          dir="auto"
+                          style={{
+                            flex: 1,
+                            backgroundColor: '#f2f2f2',
+                            minHeight: '29px',
+                            padding: '4px 10px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '13px',
+                            fontWeight: 500,
+                            color: '#333333',
+                            textAlign: 'center',
+                          }}
+                        >
+                          {invoice.customerAddress || '—'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right: Invoice#XXXXXX aligned with Address row */}
+                    <div
+                      style={{
+                        paddingBottom: '5px',
+                        fontSize: '13.5px',
+                        fontWeight: 700,
+                        color: '#222222',
+                        fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      Invoice#{invoice.invoiceId}
+                    </div>
+                  </div>
+                )}
+
+                {/* Horizontal Divider */}
+                <div
+                  style={{
+                    marginTop: '14px',
+                    height: '2px',
+                    backgroundColor: '#222222',
+                    width: '100%',
+                  }}
+                />
+
+                {/* C. PRODUCTS TABLE (Shown on pages containing product rows) */}
+                {slice.showItemsTable && (
+                  <div style={{ marginTop: '22px' }}>
+                    <table
+                      dir="rtl"
+                      style={{
+                        width: '100%',
+                        borderCollapse: 'collapse',
+                        tableLayout: 'fixed',
+                        fontSize: '13px',
+                      }}
+                    >
+                      <thead>
+                        <tr style={{ backgroundColor: '#e6e6e6', color: '#2c2c2c' }}>
+                          <th
+                            style={{
+                              width: '48%',
+                              padding: '12px 10px',
+                              textAlign: 'center',
+                              fontWeight: 600,
+                              borderLeft: '1px solid #cccccc',
+                            }}
+                          >
+                            ناوی کاڵا
+                          </th>
+                          <th
+                            style={{
+                              width: '12%',
+                              padding: '12px 6px',
+                              textAlign: 'center',
+                              fontWeight: 600,
+                              borderLeft: '1px solid #cccccc',
+                            }}
+                          >
+                            بڕ
+                          </th>
+                          <th
+                            style={{
+                              width: '20%',
+                              padding: '12px 6px',
+                              textAlign: 'center',
+                              fontWeight: 600,
+                              borderLeft: '1px solid #cccccc',
+                            }}
+                          >
+                            نرخی تاک
+                          </th>
+                          <th
+                            style={{
+                              width: '20%',
+                              padding: '12px 6px',
+                              textAlign: 'center',
+                              fontWeight: 600,
+                            }}
+                          >
+                            کۆی گشتی
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {slice.items.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={4}
+                              style={{
+                                padding: '18px',
+                                textAlign: 'center',
+                                color: '#9ca3af',
+                                backgroundColor: '#ffffff',
+                              }}
+                            >
+                              هیچ کاڵایەک زیاد نەکراوە
+                            </td>
+                          </tr>
+                        ) : (
+                          slice.items.map((item, idx) => {
+                            const globalIdx = slice.itemStartIndex + idx;
+                            return (
+                              <tr
+                                key={globalIdx}
+                                style={{
+                                  backgroundColor: globalIdx % 2 === 0 ? '#ffffff' : '#f2f2f2',
+                                  color: '#333333',
+                                }}
+                              >
+                                <td
+                                  dir="auto"
+                                  style={{
+                                    padding: '10px 10px',
+                                    textAlign: 'center',
+                                    fontWeight: 500,
+                                    lineHeight: '20px',
+                                    wordBreak: 'break-word',
+                                    borderLeft: '1px solid #dedede',
+                                  }}
+                                >
+                                  {item.productName}
+                                </td>
+                                <td
+                                  style={{
+                                    padding: '10px 6px',
+                                    textAlign: 'center',
+                                    fontWeight: 500,
+                                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                                    borderLeft: '1px solid #dedede',
+                                  }}
+                                >
+                                  <bdi dir="ltr">{fmtUsdClean(item.quantity)}</bdi>
+                                </td>
+                                <td
+                                  style={{
+                                    padding: '10px 6px',
+                                    textAlign: 'center',
+                                    fontWeight: 500,
+                                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                                    borderLeft: '1px solid #dedede',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  <bdi dir="ltr">{fmtUsdClean(item.unitPriceUsd)}</bdi>
+                                </td>
+                                <td
+                                  style={{
+                                    padding: '10px 6px',
+                                    textAlign: 'center',
+                                    fontWeight: 500,
+                                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  <bdi dir="ltr">{fmtUsdClean(item.totalUsd)}</bdi>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {/* D. FINANCIAL REPORT (ڕاپۆرتی کڕین:) */}
+                {slice.showSummary && (
+                  <div style={{ marginTop: '20px' }} dir="rtl">
+                    <div
+                      style={{
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        color: '#333333',
+                        marginBottom: '10px',
+                        textAlign: 'right',
+                      }}
+                    >
+                      ڕاپۆرتی کڕین:
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1fr 1fr',
+                        gap: '10px',
+                      }}
+                    >
+                      {/* Row 1, Right: Total USD */}
+                      <div
+                        style={{
+                          backgroundColor: '#f2f2f2',
+                          padding: '8px 14px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          fontSize: '13px',
+                          color: '#2c2c2c',
+                        }}
+                      >
+                        <span style={{ fontWeight: 500 }}>کۆی گشتی بە دۆلار:</span>
+                        <span
+                          dir="ltr"
+                          style={{
+                            fontWeight: 600,
+                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          }}
+                        >
+                          {fmtUsdClean(subtotalUsd)}
+                        </span>
+                      </div>
+
+                      {/* Row 1, Left: Discount */}
+                      <div
+                        style={{
+                          backgroundColor: '#f2f2f2',
+                          padding: '8px 14px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          fontSize: '13px',
+                          color: '#2c2c2c',
+                        }}
+                      >
+                        <span style={{ fontWeight: 500 }}>داشکاندن</span>
+                        <span
+                          dir="ltr"
+                          style={{
+                            fontWeight: 600,
+                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          }}
+                        >
+                          {fmtUsdClean(discountUsd)}
+                        </span>
+                      </div>
+
+                      {/* Row 2, Right: Advance Payment */}
+                      <div
+                        style={{
+                          backgroundColor: '#f2f2f2',
+                          padding: '8px 14px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          fontSize: '13px',
+                          color: '#2c2c2c',
+                        }}
+                      >
+                        <span style={{ fontWeight: 500 }}>بڕی پێشەکی:</span>
+                        <span
+                          dir="ltr"
+                          style={{
+                            fontWeight: 600,
+                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          }}
+                        >
+                          {fmtUsdClean(advanceUsd)}
+                        </span>
+                      </div>
+
+                      {/* Row 2, Left: Remaining Balance */}
+                      <div
+                        style={{
+                          backgroundColor: '#f2f2f2',
+                          padding: '8px 14px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          fontSize: '13px',
+                          color: '#2c2c2c',
+                        }}
+                      >
+                        <span style={{ fontWeight: 500 }}>بڕی ماوە:</span>
+                        <span
+                          dir="ltr"
+                          style={{
+                            fontWeight: 600,
+                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          }}
+                        >
+                          {fmtUsdClean(remainingUsd)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* E. PAYMENT TRAIL CARD */}
+                {slice.showPaymentTrail && (
+                  <div
+                    dir="ltr"
+                    style={{
+                      marginTop: '18px',
+                      backgroundColor: '#ffffff',
+                      border: '1px solid #dedede',
+                      borderLeft: '3.5px solid #7a1c24',
+                      padding: '15px 20px',
+                      fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                    }}
+                  >
+                    {/* Payment Trail Header Row */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '16px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <div
+                          style={{
+                            width: '30px',
+                            height: '30px',
+                            borderRadius: '50%',
+                            backgroundColor: '#7a1c24',
+                            color: '#ffffff',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {hasPayment ? 1 : 0}
+                        </div>
+                        <div>
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: '#222222', lineHeight: 1.3 }}>
+                            Payment trail · {hasPayment ? '1 entry' : '0 entries'}
+                          </div>
+                          <div style={{ fontSize: '11.5px', color: '#777777', marginTop: '2px' }}>
+                            {remainingUsd > 0
+                              ? `$${fmtUsdClean(remainingUsd)} still open`
+                              : 'Paid in full — $0 open'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Collection Progress Bar */}
+                      <div style={{ width: '160px', flexShrink: 0 }}>
+                        <div
+                          style={{
+                            width: '100%',
+                            height: '5px',
+                            borderRadius: '999px',
+                            backgroundColor: '#e6e6e6',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: `${collectedPercent}%`,
+                              height: '100%',
+                              borderRadius: '999px',
+                              backgroundColor: '#7a1c24',
+                            }}
+                          />
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '11px',
+                            color: '#666666',
+                            textAlign: 'right',
+                            marginTop: '6px',
+                            fontWeight: 500,
+                          }}
+                        >
+                          {collectedPercent}% collected
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Payment Entry Row (when advance payment > 0) */}
+                    {hasPayment && (
+                      <div
+                        style={{
+                          marginTop: '16px',
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          justifyContent: 'space-between',
+                          gap: '16px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                          <div
+                            style={{
+                              width: '24px',
+                              height: '24px',
+                              borderRadius: '50%',
+                              border: '1px solid #d4d4d4',
+                              backgroundColor: '#ffffff',
+                              color: '#555555',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              marginTop: '2px',
+                              marginLeft: '3px',
+                              flexShrink: 0,
+                            }}
+                          >
+                            1
+                          </div>
+                          <div>
+                            <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
+                              {displayDate}
+                            </div>
+                            <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
+                              ${fmtUsdClean(advanceUsd)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ textAlign: 'right' }}>
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              padding: '2px 10px',
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              letterSpacing: '0.5px',
+                              textTransform: 'uppercase',
+                              border: isPaid ? '1px solid #86efac' : '1px solid #d4b072',
+                              backgroundColor: isPaid ? '#f0fdf4' : '#fdf9f0',
+                              color: isPaid ? '#166534' : '#9a6b24',
+                              borderRadius: '2px',
+                            }}
+                          >
+                            {isPaid ? 'PAID' : 'PARTIAL'}
+                          </span>
+                          <div style={{ fontSize: '11px', color: '#888888', marginTop: '6px' }}>
+                            Cash · PAY-{invoiceYear}-{invoice.invoiceId}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* F. NOTES SECTION (Cleanly paginated across pages) */}
+                {slice.noteLines.length > 0 && (
+                  <div
+                    dir="rtl"
+                    style={{
+                      marginTop: '14px',
+                      backgroundColor: '#f7f7f7',
+                      border: '1px solid #e5e5e5',
+                      padding: '10px 14px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        color: '#333333',
+                        marginBottom: '4px',
+                      }}
+                    >
+                      {slice.isContinuedNotes ? 'تێبینی (بەردەوامی):' : 'تێبینی:'}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '12px',
+                        color: '#4b5563',
+                        lineHeight: '20px',
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      {slice.noteLines.join('\n')}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* G. FOOTER ON EVERY PAGE: Signature Line & Name + Bottom-Right Address & Logo */}
+              <div
+                style={{
+                  position: 'relative',
+                  zIndex: 1,
+                  height: '186px',
+                  flexShrink: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'flex-end',
+                }}
+              >
+                {/* Bottom-Left Signature Line + Name (Handwritten scribble removed; line and name remain) */}
+                <div
+                  dir="ltr"
+                  style={{
+                    paddingLeft: '78px',
+                    paddingBottom: '22px',
+                  }}
+                >
+                  <div style={{ width: '150px', textAlign: 'center' }}>
+                    <div style={{ height: '54px' }} />
+                    <div
+                      style={{
+                        width: '100%',
+                        height: '1px',
+                        backgroundColor: '#777777',
+                      }}
+                    />
+                    <div
+                      dir="rtl"
+                      style={{
+                        marginTop: '10px',
+                        fontSize: '15px',
+                        fontWeight: 700,
+                        color: '#2b2b2b',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      واژام یاسین قادر
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bottom-Right Address & Circular Maroon Order Center Logo */}
+                <div
+                  dir="rtl"
+                  style={{
+                    position: 'relative',
+                    zIndex: 1,
+                    padding: '0 28px 22px 28px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'flex-start',
+                    gap: '14px',
+                  }}
+                >
+                  <img
+                    src={biz.logoUrl}
+                    alt={biz.companyNameKu}
+                    crossOrigin="anonymous"
+                    style={{
+                      width: '56px',
+                      height: '56px',
+                      borderRadius: '50%',
+                      objectFit: 'contain',
+                      flexShrink: 0,
+                    }}
+                  />
+                  <div
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 500,
+                      color: '#444444',
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    ناونیشان/ {cleanAddress}
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-
-          {/* Bottom-Right Address & Circular Maroon Order Center Logo */}
-          <div
-            dir="rtl"
-            style={{
-              position: 'relative',
-              zIndex: 1,
-              padding: '0 28px 22px 28px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'flex-start',
-              gap: '14px',
-            }}
-          >
-            <img
-              src={biz.logoUrl}
-              alt={biz.companyNameKu}
-              crossOrigin="anonymous"
-              style={{
-                width: '56px',
-                height: '56px',
-                borderRadius: '50%',
-                objectFit: 'contain',
-                flexShrink: 0,
-              }}
-            />
-            <div
-              style={{
-                fontSize: '11.5px',
-                fontWeight: 500,
-                color: '#444444',
-                lineHeight: 1.5,
-              }}
-            >
-              ناونیشان/ {cleanAddress}
-            </div>
-          </div>
-        </div>
+          );
+        })}
       </div>
     );
   }
