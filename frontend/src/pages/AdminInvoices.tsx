@@ -19,6 +19,8 @@ import { phoneKey } from '../utils/phoneKey';
 interface EditableProductRow {
   id: string;
   sourceOrderId?: string;
+  rowKind?: 'product' | 'shipping';
+  orderMeta?: string;
   productName: string;
   quantity: string;
   unitPriceUsd: string;
@@ -67,7 +69,7 @@ const computeNextInvoiceId = (
   return candidate;
 };
 
-const orderToInvoiceRow = (ord: AdminOrder, fallbackRate: number): EditableProductRow => {
+const orderToInvoiceRows = (ord: AdminOrder, fallbackRate: number): EditableProductRow[] => {
   const qty = ord.quantity && ord.quantity > 0 ? ord.quantity : 1;
   const rate = ord.sellingExchangeRate || ord.exchangeRate || fallbackRate || 1500;
   const rawUnitUsd = ord.sellingPriceUsd ?? ord.productPrice ?? 0;
@@ -77,15 +79,61 @@ const orderToInvoiceRow = (ord: AdminOrder, fallbackRate: number): EditableProdu
       ? Math.round(ord.sellingPriceIqd)
       : Math.round(unitUsd * rate);
 
-  return {
-    id: `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-    sourceOrderId: ord.orderId,
-    productName: ord.productName || '',
-    quantity: String(qty),
-    unitPriceUsd: unitUsd > 0 ? String(unitUsd) : '',
-    unitPriceIqd: unitIqd > 0 ? String(unitIqd) : '',
-    sourceCurrency: ord.sellingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
-  };
+  const metaParts = [
+    ord.orderId,
+    ord.shippingMethod,
+    ord.originCountry && ord.destinationCountry ? `${ord.originCountry} → ${ord.destinationCountry}` : '',
+    ord.status,
+  ].filter(Boolean);
+
+  const rows: EditableProductRow[] = [
+    {
+      id: `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      sourceOrderId: ord.orderId,
+      rowKind: 'product',
+      orderMeta: metaParts.join(' · '),
+      productName: ord.productName || '',
+      quantity: String(qty),
+      unitPriceUsd: unitUsd > 0 ? String(unitUsd) : '',
+      unitPriceIqd: unitIqd > 0 ? String(unitIqd) : '',
+      sourceCurrency: ord.sellingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+    },
+  ];
+
+  // Include shipping fee row automatically when the order has a shipping fee
+  const totalShipUsd = round2(ord.shippingFee || 0);
+  const sellUnitShipUsd = round2(ord.sellShippingFeeUsd || 0);
+  const weightKg = ord.shippingWeightKg && ord.shippingWeightKg > 0 ? ord.shippingWeightKg : 0;
+  const shipRate = ord.sellShippingExchangeRate || ord.shippingExchangeRate || rate;
+
+  if (totalShipUsd > 0 || sellUnitShipUsd > 0) {
+    const useWeight = weightKg > 0 && sellUnitShipUsd > 0;
+    const shipQty = useWeight ? weightKg : 1;
+    const shipUnitUsd = useWeight ? sellUnitShipUsd : (totalShipUsd > 0 ? totalShipUsd : sellUnitShipUsd);
+    const shipUnitIqd = useWeight
+      ? (ord.sellShippingFeeIqd && ord.sellShippingFeeIqd > 0
+          ? Math.round(ord.sellShippingFeeIqd)
+          : Math.round(shipUnitUsd * shipRate))
+      : (ord.shippingFeeIqd && ord.shippingFeeIqd > 0
+          ? Math.round(ord.shippingFeeIqd)
+          : Math.round(shipUnitUsd * shipRate));
+
+    rows.push({
+      id: `row-ship-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      sourceOrderId: ord.orderId,
+      rowKind: 'shipping',
+      orderMeta: `Shipping for ${ord.orderId}${ord.shippingMethod ? ` (${ord.shippingMethod})` : ''}`,
+      productName: useWeight
+        ? `Shipping — ${ord.productName} (${weightKg} kg)`
+        : `Shipping — ${ord.productName}`,
+      quantity: String(shipQty),
+      unitPriceUsd: shipUnitUsd > 0 ? String(shipUnitUsd) : '',
+      unitPriceIqd: shipUnitIqd > 0 ? String(shipUnitIqd) : '',
+      sourceCurrency: ord.sellShippingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+    });
+  }
+
+  return rows;
 };
 
 const makeEmptyRow = (): EditableProductRow => ({
@@ -370,70 +418,88 @@ export const AdminInvoices: React.FC = () => {
     }
   };
 
-  // Fill product info automatically when an order of the selected customer is chosen
-  const handleSelectCustomerOrder = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const ordId = e.target.value;
-    setSelectedOrderId(ordId);
-    if (!ordId) return;
-    const ord = customerOrders.find((o) => o.orderId === ordId);
-    if (!ord) return;
+  const syncDiscountsFromOrderRows = (nextRows: EditableProductRow[], fallbackRate: number) => {
+    const uniqueOrderIds = Array.from(
+      new Set(nextRows.map((r) => r.sourceOrderId).filter((id): id is string => Boolean(id)))
+    );
+    if (uniqueOrderIds.length === 0) return;
 
+    const matchedOrders = uniqueOrderIds
+      .map((id) => customerOrders.find((o) => o.orderId === id) || orders.find((o) => o.orderId === id))
+      .filter((o): o is AdminOrder => Boolean(o));
+
+    const totalDiscUsd = round2(matchedOrders.reduce((s, o) => s + (o.discountUsd || 0), 0));
+    const totalDiscIqd = Math.round(
+      matchedOrders.reduce(
+        (s, o) =>
+          s +
+          (o.discountIqd !== undefined && o.discountIqd > 0
+            ? o.discountIqd
+            : Math.round((o.discountUsd || 0) * (o.discountExchangeRate || o.exchangeRate || fallbackRate))),
+        0
+      )
+    );
+
+    if (totalDiscUsd > 0 || totalDiscIqd > 0) {
+      setDiscountSource('USD');
+      setDiscountUsd(totalDiscUsd > 0 ? String(totalDiscUsd) : '');
+      setDiscountIqd(totalDiscIqd > 0 ? String(totalDiscIqd) : '');
+    }
+  };
+
+  const appendOrderToInvoice = (ord: AdminOrder) => {
+    const alreadyInRows = rows.some((r) => r.sourceOrderId === ord.orderId);
+    if (alreadyInRows) return;
+
+    const hasNoDataYet =
+      rows.length === 1 && !rows[0].productName.trim() && !rows[0].unitPriceUsd && !rows[0].unitPriceIqd;
     const orderRate = ord.sellingExchangeRate || ord.exchangeRate || effectiveRate;
-    if (orderRate >= 1 && orderRate <= 1000000) {
+    if (hasNoDataYet && orderRate >= 1 && orderRate <= 1000000) {
       setExchangeRateInput(String(orderRate));
     }
 
-    const filledRow = orderToInvoiceRow(ord, orderRate);
-    setRows((prev) => {
-      const onlyBlankOrSingleAuto =
-        prev.length === 1 &&
-        (!prev[0].productName.trim() || Boolean(prev[0].sourceOrderId));
-      if (onlyBlankOrSingleAuto) {
-        return [filledRow];
-      }
-      const existingIdx = prev.findIndex((r) => r.sourceOrderId === ord.orderId);
-      if (existingIdx !== -1) {
-        return prev.map((r, i) => (i === existingIdx ? filledRow : r));
-      }
-      return [...prev, filledRow];
-    });
+    const newRows = orderToInvoiceRows(ord, orderRate);
+    const nextRows = hasNoDataYet ? newRows : [...rows, ...newRows];
+    setRows(nextRows);
+    syncDiscountsFromOrderRows(nextRows, orderRate);
 
-    if ((ord.discountUsd && ord.discountUsd > 0) || (ord.discountIqd && ord.discountIqd > 0)) {
-      const dUsd = round2(ord.discountUsd || 0);
-      const dIqd =
-        ord.discountIqd !== undefined && ord.discountIqd > 0
-          ? Math.round(ord.discountIqd)
-          : Math.round(dUsd * orderRate);
-      setDiscountSource(ord.discountSourceCurrency === 'IQD' ? 'IQD' : 'USD');
-      setDiscountUsd(dUsd > 0 ? String(dUsd) : '');
-      setDiscountIqd(dIqd > 0 ? String(dIqd) : '');
-    } else if (rows.length === 1 && (!rows[0].productName.trim() || Boolean(rows[0].sourceOrderId))) {
-      setDiscountUsd('');
-      setDiscountIqd('');
+    // Append order's customer note into invoice notes if present and not already included
+    const ordNote = (ord.customerNote || '').trim();
+    if (ordNote) {
+      setNotes((prev) => {
+        if (prev.includes(ordNote)) return prev;
+        return prev.trim() ? `${prev.trim()}\n${ord.orderId}: ${ordNote}` : `${ord.orderId}: ${ordNote}`;
+      });
     }
+  };
+
+  // Selecting an order in the dropdown always appends it as a new row with all order info
+  const handleSelectCustomerOrder = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const ordId = e.target.value;
+    setSelectedOrderId('');
+    if (!ordId) return;
+    const ord = customerOrders.find((o) => o.orderId === ordId);
+    if (!ord) return;
+    appendOrderToInvoice(ord);
   };
 
   // Toggle / append another order of the selected customer into the product rows
   const handleToggleOrderRow = (ord: AdminOrder) => {
     const alreadyInRows = rows.some((r) => r.sourceOrderId === ord.orderId);
     if (alreadyInRows) {
-      setRows((prev) => {
-        const filtered = prev.filter((r) => r.sourceOrderId !== ord.orderId);
-        return filtered.length > 0 ? filtered : [makeEmptyRow()];
-      });
-      if (selectedOrderId === ord.orderId) setSelectedOrderId('');
+      const filtered = rows.filter((r) => r.sourceOrderId !== ord.orderId);
+      const nextRows = filtered.length > 0 ? filtered : [makeEmptyRow()];
+      setRows(nextRows);
+      if (nextRows.every((r) => !r.sourceOrderId)) {
+        setDiscountUsd('');
+        setDiscountIqd('');
+      } else {
+        syncDiscountsFromOrderRows(nextRows, effectiveRate);
+      }
+      setSelectedOrderId('');
       return;
     }
-
-    const orderRate = ord.sellingExchangeRate || ord.exchangeRate || effectiveRate;
-    const filledRow = orderToInvoiceRow(ord, orderRate);
-    setSelectedOrderId(ord.orderId);
-    setRows((prev) => {
-      if (prev.length === 1 && !prev[0].productName.trim() && !prev[0].unitPriceUsd && !prev[0].unitPriceIqd) {
-        return [filledRow];
-      }
-      return [...prev, filledRow];
-    });
+    appendOrderToInvoice(ord);
   };
 
   const handleFillAllCustomerOrders = () => {
@@ -442,22 +508,17 @@ export const AdminInvoices: React.FC = () => {
     if (firstRate >= 1 && firstRate <= 1000000) {
       setExchangeRateInput(String(firstRate));
     }
-    setRows(customerOrders.map((ord) => orderToInvoiceRow(ord, firstRate)));
-    setSelectedOrderId(customerOrders[0].orderId);
-    const totalDiscUsd = round2(customerOrders.reduce((s, o) => s + (o.discountUsd || 0), 0));
-    const totalDiscIqd = Math.round(
-      customerOrders.reduce(
-        (s, o) => s + (o.discountIqd ?? Math.round((o.discountUsd || 0) * (o.discountExchangeRate || o.exchangeRate || firstRate))),
-        0
-      )
-    );
-    if (totalDiscUsd > 0 || totalDiscIqd > 0) {
-      setDiscountSource('USD');
-      setDiscountUsd(totalDiscUsd > 0 ? String(totalDiscUsd) : '');
-      setDiscountIqd(totalDiscIqd > 0 ? String(totalDiscIqd) : '');
-    } else {
-      setDiscountUsd('');
-      setDiscountIqd('');
+    const allRows = customerOrders.flatMap((ord) => orderToInvoiceRows(ord, firstRate));
+    setRows(allRows.length > 0 ? allRows : [makeEmptyRow()]);
+    setSelectedOrderId('');
+    syncDiscountsFromOrderRows(allRows, firstRate);
+
+    const combinedNotes = customerOrders
+      .filter((o) => (o.customerNote || '').trim())
+      .map((o) => `${o.orderId}: ${(o.customerNote || '').trim()}`)
+      .join('\n');
+    if (combinedNotes) {
+      setNotes(combinedNotes);
     }
   };
 
@@ -1053,12 +1114,16 @@ export const AdminInvoices: React.FC = () => {
                               onChange={handleSelectCustomerOrder}
                               className="w-full text-sm border border-slate-300 rounded-lg py-2 px-3 bg-white font-medium text-slate-800 focus:border-[#711612]"
                             >
-                              <option value="">-- Select an order to auto-fill product info --</option>
+                              <option value="">-- Select an order to add as a new row --</option>
                               {customerOrders.map((ord) => {
                                 const unitUsd = ord.sellingPriceUsd ?? ord.productPrice ?? 0;
+                                const shipUsd = ord.shippingFee || 0;
+                                const isAdded = rows.some((r) => r.sourceOrderId === ord.orderId);
                                 return (
-                                  <option key={ord.orderId} value={ord.orderId}>
-                                    {ord.orderId} — {ord.productName} (Qty: {ord.quantity || 1} · ${unitUsd.toFixed(2)} · {ord.status})
+                                  <option key={ord.orderId} value={ord.orderId} disabled={isAdded}>
+                                    {isAdded ? '✓ [Added] ' : '+ '}
+                                    {ord.orderId} — {ord.productName} (Qty: {ord.quantity || 1} · ${unitUsd.toFixed(2)}
+                                    {shipUsd > 0 ? ` + Ship $${shipUsd.toFixed(2)}` : ''} · {ord.status})
                                   </option>
                                 );
                               })}
@@ -1195,6 +1260,11 @@ export const AdminInvoices: React.FC = () => {
                                 placeholder="Product name..."
                                 className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 focus:border-[#711612] bg-white"
                               />
+                              {row.orderMeta && (
+                                <div className="text-[10px] text-slate-500 mt-1 px-0.5 truncate font-mono" title={row.orderMeta}>
+                                  {row.orderMeta}
+                                </div>
+                              )}
                             </td>
                             <td className="p-2">
                               <input
