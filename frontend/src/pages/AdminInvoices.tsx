@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, Calculator, CheckCircle2, AlertCircle, UserCheck, ArrowLeft
+  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, Calculator, CheckCircle2, AlertCircle, UserCheck, ArrowLeft, Package
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -10,13 +10,15 @@ import {
   DEFAULT_INVOICE_BUSINESS_INFO,
 } from '../components/InvoiceDocument';
 import { downloadInvoicePdf, printInvoiceElement } from '../utils/invoiceExport';
-import { invoiceApi, customerApi, websiteContentApi } from '../api';
-import { AdminInvoice, Customer, InvoiceItem } from '../types';
+import { invoiceApi, customerApi, orderApi, websiteContentApi } from '../api';
+import { AdminInvoice, AdminOrder, Customer, InvoiceItem } from '../types';
 import { useSettings } from '../context/SettingsContext';
 import { formatPhoneNumber } from '../utils/formatters';
+import { phoneKey } from '../utils/phoneKey';
 
 interface EditableProductRow {
   id: string;
+  sourceOrderId?: string;
   productName: string;
   quantity: string;
   unitPriceUsd: string;
@@ -39,11 +41,51 @@ const getTodayIso = (): string => {
   return `${y}-${m}-${day}`;
 };
 
-const generateInvoiceIdFromDate = (dateStr: string): string => {
+const getInvoiceYearMonthPrefix = (dateStr: string): string => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dateStr || '').trim());
-  if (match) return `${match[1].slice(-2)}${match[2]}${match[3]}`;
+  if (match) return `${match[1].slice(-2)}${match[2]}`;
   const d = new Date();
-  return `${String(d.getFullYear()).slice(-2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  return `${String(d.getFullYear()).slice(-2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const computeNextInvoiceId = (
+  dateStr: string,
+  existingInvoices: AdminInvoice[],
+  editingOriginalInvoiceId?: string | null
+): string => {
+  const prefix = getInvoiceYearMonthPrefix(dateStr);
+  if (editingOriginalInvoiceId && /^\d{6,}$/.test(editingOriginalInvoiceId.trim())) {
+    return `${prefix}${editingOriginalInvoiceId.trim().slice(4)}`;
+  }
+  const usedSet = new Set(existingInvoices.map((inv) => String(inv.invoiceId || '')));
+  let seq = existingInvoices.length;
+  let candidate = `${prefix}${String(seq).padStart(2, '0')}`;
+  while (usedSet.has(candidate)) {
+    seq += 1;
+    candidate = `${prefix}${String(seq).padStart(2, '0')}`;
+  }
+  return candidate;
+};
+
+const orderToInvoiceRow = (ord: AdminOrder, fallbackRate: number): EditableProductRow => {
+  const qty = ord.quantity && ord.quantity > 0 ? ord.quantity : 1;
+  const rate = ord.sellingExchangeRate || ord.exchangeRate || fallbackRate || 1500;
+  const rawUnitUsd = ord.sellingPriceUsd ?? ord.productPrice ?? 0;
+  const unitUsd = rawUnitUsd > 0 ? round2(rawUnitUsd) : (ord.totalPrice > 0 ? round2(ord.totalPrice / qty) : 0);
+  const unitIqd =
+    ord.sellingPriceIqd !== undefined && ord.sellingPriceIqd > 0
+      ? Math.round(ord.sellingPriceIqd)
+      : Math.round(unitUsd * rate);
+
+  return {
+    id: `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    sourceOrderId: ord.orderId,
+    productName: ord.productName || '',
+    quantity: String(qty),
+    unitPriceUsd: unitUsd > 0 ? String(unitUsd) : '',
+    unitPriceIqd: unitIqd > 0 ? String(unitIqd) : '',
+    sourceCurrency: ord.sellingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+  };
 };
 
 const makeEmptyRow = (): EditableProductRow => ({
@@ -68,6 +110,7 @@ export const AdminInvoices: React.FC = () => {
 
   const [invoices, setInvoices] = useState<AdminInvoice[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [businessInfo, setBusinessInfo] = useState<InvoiceBusinessInfo>(DEFAULT_INVOICE_BUSINESS_INFO);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -75,9 +118,11 @@ export const AdminInvoices: React.FC = () => {
   // View state: 'list' or 'form' (Create / Edit)
   const [viewMode, setViewMode] = useState<'list' | 'form'>('list');
   const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
+  const [editingOriginalInvoiceId, setEditingOriginalInvoiceId] = useState<string | null>(null);
 
   // Form fields
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [selectedOrderId, setSelectedOrderId] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(getTodayIso());
   const [customerPhone, setCustomerPhone] = useState('');
@@ -111,13 +156,15 @@ export const AdminInvoices: React.FC = () => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [invs, custs, content] = await Promise.all([
+      const [invs, custs, ords, content] = await Promise.all([
         invoiceApi.getInvoices(),
         customerApi.getCustomers().catch(() => []),
+        orderApi.getOrders().catch(() => []),
         websiteContentApi.getContent().catch(() => null),
       ]);
       setInvoices(invs);
       setCustomers(custs);
+      setOrders(ords);
       if (content?.general) {
         const g = content.general;
         const phones = [g.phone, g.secondaryPhone]
@@ -150,7 +197,39 @@ export const AdminInvoices: React.FC = () => {
     return Number.isFinite(r) && r >= 1 && r <= 1000000 ? r : usdToIqdRate || 1500;
   }, [exchangeRateInput, usdToIqdRate]);
 
-  const generatedInvoiceId = useMemo(() => generateInvoiceIdFromDate(invoiceDate), [invoiceDate]);
+  const generatedInvoiceId = useMemo(
+    () => computeNextInvoiceId(invoiceDate, invoices, editingOriginalInvoiceId),
+    [invoiceDate, invoices, editingOriginalInvoiceId]
+  );
+
+  // Orders belonging to the currently selected customer
+  const customerOrders = useMemo(() => {
+    if (!selectedCustomerId) return [];
+    const cust = customers.find(
+      (c) =>
+        (c.customerId || '').toLowerCase() === selectedCustomerId.toLowerCase() ||
+        c._id === selectedCustomerId
+    );
+    if (!cust) return [];
+    const custIdKey = (cust.customerId || '').trim().toLowerCase();
+    const custPhones = [phoneKey(cust.phone), phoneKey(cust.secondaryPhone)].filter((k) => k.length >= 7);
+    const custNameKey = (cust.name || '').trim().toLowerCase();
+
+    return orders
+      .filter((ord) => {
+        const ordCid = (ord.customerId || '').trim().toLowerCase();
+        if (custIdKey && ordCid && ordCid === custIdKey) return true;
+        const ordPhoneKey = phoneKey(ord.phone);
+        if (ordPhoneKey.length >= 7 && custPhones.includes(ordPhoneKey)) return true;
+        if (custNameKey && (ord.customerName || '').trim().toLowerCase() === custNameKey) return true;
+        return false;
+      })
+      .sort((a, b) => {
+        const ta = new Date(a.updatedAt || a.createdAt || 0).getTime();
+        const tb = new Date(b.updatedAt || b.createdAt || 0).getTime();
+        return tb - ta;
+      });
+  }, [selectedCustomerId, customers, orders]);
 
   // Compute live invoice object from current form state (used both for saving and live A4 preview)
   const computedDraftInvoice = useMemo<AdminInvoice>(() => {
@@ -217,7 +296,9 @@ export const AdminInvoices: React.FC = () => {
 
   const resetForm = () => {
     setEditingInvoiceId(null);
+    setEditingOriginalInvoiceId(null);
     setSelectedCustomerId('');
+    setSelectedOrderId('');
     setCustomerName('');
     setInvoiceDate(getTodayIso());
     setCustomerPhone('');
@@ -237,11 +318,14 @@ export const AdminInvoices: React.FC = () => {
   const openCreateForm = () => {
     resetForm();
     setViewMode('form');
+    orderApi.getOrders().then(setOrders).catch(() => {});
   };
 
   const openEditForm = (inv: AdminInvoice) => {
     setEditingInvoiceId(inv._id || inv.invoiceId);
+    setEditingOriginalInvoiceId(inv.invoiceId || null);
     setSelectedCustomerId(inv.customerId || '');
+    setSelectedOrderId('');
     setCustomerName(inv.customerName || '');
     setInvoiceDate(inv.invoiceDate || getTodayIso());
     setCustomerPhone(inv.customerPhone || '');
@@ -268,17 +352,112 @@ export const AdminInvoices: React.FC = () => {
     setNotes(inv.notes || '');
     setFormError(null);
     setViewMode('form');
+    orderApi.getOrders().then(setOrders).catch(() => {});
   };
 
   const handleSelectDirectoryCustomer = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const id = e.target.value;
     setSelectedCustomerId(id);
+    setSelectedOrderId('');
     if (!id) return;
-    const found = customers.find((c) => c.customerId === id || c._id === id);
+    const found = customers.find(
+      (c) => (c.customerId || '').toLowerCase() === id.toLowerCase() || c._id === id
+    );
     if (found) {
       setCustomerName(found.name || '');
       setCustomerPhone(formatPhoneNumber(found.phone || ''));
       setCustomerAddress(found.address || '');
+    }
+  };
+
+  // Fill product info automatically when an order of the selected customer is chosen
+  const handleSelectCustomerOrder = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const ordId = e.target.value;
+    setSelectedOrderId(ordId);
+    if (!ordId) return;
+    const ord = customerOrders.find((o) => o.orderId === ordId);
+    if (!ord) return;
+
+    const orderRate = ord.sellingExchangeRate || ord.exchangeRate || effectiveRate;
+    if (orderRate >= 1 && orderRate <= 1000000) {
+      setExchangeRateInput(String(orderRate));
+    }
+
+    const filledRow = orderToInvoiceRow(ord, orderRate);
+    setRows((prev) => {
+      const onlyBlankOrSingleAuto =
+        prev.length === 1 &&
+        (!prev[0].productName.trim() || Boolean(prev[0].sourceOrderId));
+      if (onlyBlankOrSingleAuto) {
+        return [filledRow];
+      }
+      const existingIdx = prev.findIndex((r) => r.sourceOrderId === ord.orderId);
+      if (existingIdx !== -1) {
+        return prev.map((r, i) => (i === existingIdx ? filledRow : r));
+      }
+      return [...prev, filledRow];
+    });
+
+    if ((ord.discountUsd && ord.discountUsd > 0) || (ord.discountIqd && ord.discountIqd > 0)) {
+      const dUsd = round2(ord.discountUsd || 0);
+      const dIqd =
+        ord.discountIqd !== undefined && ord.discountIqd > 0
+          ? Math.round(ord.discountIqd)
+          : Math.round(dUsd * orderRate);
+      setDiscountSource(ord.discountSourceCurrency === 'IQD' ? 'IQD' : 'USD');
+      setDiscountUsd(dUsd > 0 ? String(dUsd) : '');
+      setDiscountIqd(dIqd > 0 ? String(dIqd) : '');
+    } else if (rows.length === 1 && (!rows[0].productName.trim() || Boolean(rows[0].sourceOrderId))) {
+      setDiscountUsd('');
+      setDiscountIqd('');
+    }
+  };
+
+  // Toggle / append another order of the selected customer into the product rows
+  const handleToggleOrderRow = (ord: AdminOrder) => {
+    const alreadyInRows = rows.some((r) => r.sourceOrderId === ord.orderId);
+    if (alreadyInRows) {
+      setRows((prev) => {
+        const filtered = prev.filter((r) => r.sourceOrderId !== ord.orderId);
+        return filtered.length > 0 ? filtered : [makeEmptyRow()];
+      });
+      if (selectedOrderId === ord.orderId) setSelectedOrderId('');
+      return;
+    }
+
+    const orderRate = ord.sellingExchangeRate || ord.exchangeRate || effectiveRate;
+    const filledRow = orderToInvoiceRow(ord, orderRate);
+    setSelectedOrderId(ord.orderId);
+    setRows((prev) => {
+      if (prev.length === 1 && !prev[0].productName.trim() && !prev[0].unitPriceUsd && !prev[0].unitPriceIqd) {
+        return [filledRow];
+      }
+      return [...prev, filledRow];
+    });
+  };
+
+  const handleFillAllCustomerOrders = () => {
+    if (customerOrders.length === 0) return;
+    const firstRate = customerOrders[0].sellingExchangeRate || customerOrders[0].exchangeRate || effectiveRate;
+    if (firstRate >= 1 && firstRate <= 1000000) {
+      setExchangeRateInput(String(firstRate));
+    }
+    setRows(customerOrders.map((ord) => orderToInvoiceRow(ord, firstRate)));
+    setSelectedOrderId(customerOrders[0].orderId);
+    const totalDiscUsd = round2(customerOrders.reduce((s, o) => s + (o.discountUsd || 0), 0));
+    const totalDiscIqd = Math.round(
+      customerOrders.reduce(
+        (s, o) => s + (o.discountIqd ?? Math.round((o.discountUsd || 0) * (o.discountExchangeRate || o.exchangeRate || firstRate))),
+        0
+      )
+    );
+    if (totalDiscUsd > 0 || totalDiscIqd > 0) {
+      setDiscountSource('USD');
+      setDiscountUsd(totalDiscUsd > 0 ? String(totalDiscUsd) : '');
+      setDiscountIqd(totalDiscIqd > 0 ? String(totalDiscIqd) : '');
+    } else {
+      setDiscountUsd('');
+      setDiscountIqd('');
     }
   };
 
@@ -567,7 +746,7 @@ export const AdminInvoices: React.FC = () => {
                   data-testid="invoice-search-input"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search by Invoice ID (e.g. 261210) or Customer Name..."
+                  placeholder="Search by Invoice ID (e.g. 261200) or Customer Name..."
                   className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-md focus:border-[#711612] bg-white shadow-sm"
                 />
               </div>
@@ -753,7 +932,7 @@ export const AdminInvoices: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  Auto-generated 6-digit ID (YYMMDD) updates automatically from the invoice date.
+                  Auto-generated 6-digit ID (YYMM + invoice sequence number starting from 00).
                 </p>
               </div>
 
@@ -814,25 +993,105 @@ export const AdminInvoices: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Quick pick from Customers Directory */}
+                {/* Quick pick from Customers Directory + Customer's Orders */}
                 {customers.length > 0 && (
-                  <div className="bg-amber-50/70 p-3.5 rounded-xl border border-[#D4AF37]/40 space-y-1.5">
-                    <label className="text-xs font-bold text-[#711612] uppercase tracking-wider flex items-center gap-1.5">
-                      <UserCheck className="w-3.5 h-3.5" />
-                      <span>Quick Fill from Customer Directory (Optional)</span>
-                    </label>
-                    <select
-                      value={selectedCustomerId}
-                      onChange={handleSelectDirectoryCustomer}
-                      className="w-full text-sm border border-slate-300 rounded-lg py-2 px-3 bg-white font-medium text-slate-800 focus:border-[#711612]"
-                    >
-                      <option value="">-- Enter customer details manually --</option>
-                      {customers.map((c) => (
-                        <option key={c._id || c.customerId} value={c.customerId || c._id}>
-                          {c.name} ({c.customerId}) - {formatPhoneNumber(c.phone)}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="bg-amber-50/70 p-3.5 rounded-xl border border-[#D4AF37]/40 space-y-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-[#711612] uppercase tracking-wider flex items-center gap-1.5">
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>Quick Fill from Customer Directory (Optional)</span>
+                      </label>
+                      <select
+                        data-testid="invoice-customer-select"
+                        value={selectedCustomerId}
+                        onChange={handleSelectDirectoryCustomer}
+                        className="w-full text-sm border border-slate-300 rounded-lg py-2 px-3 bg-white font-medium text-slate-800 focus:border-[#711612]"
+                      >
+                        <option value="">-- Enter customer details manually --</option>
+                        {customers.map((c) => (
+                          <option key={c._id || c.customerId} value={c.customerId || c._id}>
+                            {c.name} ({c.customerId}) - {formatPhoneNumber(c.phone)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {selectedCustomerId && (
+                      <div className="pt-2.5 border-t border-[#D4AF37]/30 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            htmlFor="invoice-customer-order-select"
+                            className="text-xs font-bold text-[#711612] uppercase tracking-wider flex items-center gap-1.5"
+                          >
+                            <Package className="w-3.5 h-3.5" />
+                            <span>
+                              Select Customer Order ({customerOrders.length}{' '}
+                              {customerOrders.length === 1 ? 'Order' : 'Orders'})
+                            </span>
+                          </label>
+                          {customerOrders.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={handleFillAllCustomerOrders}
+                              className="px-2.5 py-1 rounded-md bg-[#711612] hover:bg-[#57100d] text-white text-[11px] font-bold transition shadow-xs"
+                            >
+                              Fill All {customerOrders.length} Orders
+                            </button>
+                          )}
+                        </div>
+
+                        {customerOrders.length === 0 ? (
+                          <p className="text-xs text-slate-500 italic">
+                            No existing orders found for this customer — you can enter product items manually below.
+                          </p>
+                        ) : (
+                          <>
+                            <select
+                              id="invoice-customer-order-select"
+                              data-testid="invoice-customer-order-select"
+                              value={selectedOrderId}
+                              onChange={handleSelectCustomerOrder}
+                              className="w-full text-sm border border-slate-300 rounded-lg py-2 px-3 bg-white font-medium text-slate-800 focus:border-[#711612]"
+                            >
+                              <option value="">-- Select an order to auto-fill product info --</option>
+                              {customerOrders.map((ord) => {
+                                const unitUsd = ord.sellingPriceUsd ?? ord.productPrice ?? 0;
+                                return (
+                                  <option key={ord.orderId} value={ord.orderId}>
+                                    {ord.orderId} — {ord.productName} (Qty: {ord.quantity || 1} · ${unitUsd.toFixed(2)} · {ord.status})
+                                  </option>
+                                );
+                              })}
+                            </select>
+
+                            {customerOrders.length > 1 && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {customerOrders.map((ord) => {
+                                  const isAdded = rows.some((r) => r.sourceOrderId === ord.orderId);
+                                  return (
+                                    <button
+                                      key={ord.orderId}
+                                      type="button"
+                                      onClick={() => handleToggleOrderRow(ord)}
+                                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition inline-flex items-center gap-1 ${
+                                        isAdded
+                                          ? 'bg-[#711612] text-white border-[#711612]'
+                                          : 'bg-white text-slate-700 border-slate-300 hover:border-[#711612] hover:text-[#711612]'
+                                      }`}
+                                      title={isAdded ? 'Click to remove this order from invoice' : 'Click to add this order to invoice'}
+                                    >
+                                      <span>{isAdded ? '✓' : '+'}</span>
+                                      <span className="font-mono">{ord.orderId}</span>
+                                      <span className="max-w-[140px] truncate">— {ord.productName}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 

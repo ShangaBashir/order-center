@@ -11,7 +11,7 @@ export interface IInvoiceItem {
 
 export interface IInvoice {
   _id?: string;
-  invoiceId: string; // Exactly 6 digits: YYMMDD (e.g. 261210)
+  invoiceId: string; // 6 digits: YYMM + sequential invoice number starting from 00 (e.g. 261200, 261201)
   invoiceDate: string; // YYYY-MM-DD
   customerId?: string;
   customerName: string;
@@ -46,7 +46,7 @@ const invoiceItemSchema = new mongoose.Schema(
 
 const invoiceSchema = new mongoose.Schema(
   {
-    // 6-digit YYMMDD ID (not unique so multiple invoices created on the same day all follow YYMMDD)
+    // 6-digit YYMM + invoice sequence number (00, 01, 02...)
     invoiceId: { type: String, required: true, index: true },
     invoiceDate: { type: String, required: true },
     customerId: { type: String, default: '' },

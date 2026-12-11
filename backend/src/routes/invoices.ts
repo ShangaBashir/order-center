@@ -12,18 +12,37 @@ const LOCAL_INVOICES_FILE = path.join(__dirname, '../../data/invoices.json');
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-export function generateInvoiceIdFromDate(dateStr?: string): string {
+export function getInvoiceYearMonthPrefix(dateStr?: string): string {
   const trimmed = (dateStr || '').trim();
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
   if (match) {
-    return `${match[1].slice(-2)}${match[2]}${match[3]}`;
+    return `${match[1].slice(-2)}${match[2]}`;
   }
   const d = trimmed ? new Date(trimmed) : new Date();
   const safe = isNaN(d.getTime()) ? new Date() : d;
   const yy = String(safe.getFullYear()).slice(-2);
   const mm = String(safe.getMonth() + 1).padStart(2, '0');
-  const dd = String(safe.getDate()).padStart(2, '0');
-  return `${yy}${mm}${dd}`;
+  return `${yy}${mm}`;
+}
+
+export async function generateNextInvoiceId(dateStr?: string): Promise<string> {
+  const prefix = getInvoiceYearMonthPrefix(dateStr);
+  let existingIds: string[] = [];
+  if (isDbConnected()) {
+    const docs = await Invoice.find({}, { invoiceId: 1 }).lean();
+    existingIds = docs.map((d: any) => String(d.invoiceId || ''));
+  } else {
+    existingIds = readLocalInvoices().map((inv) => String(inv.invoiceId || ''));
+  }
+
+  const usedSet = new Set(existingIds);
+  let seq = existingIds.length;
+  let candidate = `${prefix}${String(seq).padStart(2, '0')}`;
+  while (usedSet.has(candidate)) {
+    seq += 1;
+    candidate = `${prefix}${String(seq).padStart(2, '0')}`;
+  }
+  return candidate;
 }
 
 function getTodayIso(): string {
@@ -70,7 +89,10 @@ const parseNonNegative = (v: unknown): number | null => {
   return n;
 };
 
-async function buildValidatedInvoicePayload(body: any): Promise<{ ok: true; data: Omit<IInvoice, '_id' | 'createdAt' | 'updatedAt'> } | { ok: false; message: string }> {
+async function buildValidatedInvoicePayload(
+  body: any,
+  existingInvoiceId?: string
+): Promise<{ ok: true; data: Omit<IInvoice, '_id' | 'createdAt' | 'updatedAt'> } | { ok: false; message: string }> {
   const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
   if (!customerName) {
     return { ok: false, message: 'Customer name is required.' };
@@ -80,7 +102,14 @@ async function buildValidatedInvoicePayload(body: any): Promise<{ ok: true; data
     ? body.invoiceDate.trim()
     : getTodayIso();
 
-  const invoiceId = generateInvoiceIdFromDate(invoiceDate);
+  let invoiceId: string;
+  if (existingInvoiceId && /^\d{6,}$/.test(existingInvoiceId.trim())) {
+    const prefix = getInvoiceYearMonthPrefix(invoiceDate);
+    const seqSuffix = existingInvoiceId.trim().slice(4);
+    invoiceId = `${prefix}${seqSuffix}`;
+  } else {
+    invoiceId = await generateNextInvoiceId(invoiceDate);
+  }
 
   let defaultRate = 1500;
   try {
@@ -266,22 +295,35 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
 router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id.trim();
-    const validated = await buildValidatedInvoicePayload(req.body || {});
+
+    let existing: any = null;
+    if (isDbConnected()) {
+      if (mongoose.Types.ObjectId.isValid(id)) {
+        existing = await Invoice.findById(id).lean();
+      }
+      if (!existing) {
+        existing = await Invoice.findOne({ invoiceId: id }).lean();
+      }
+    } else {
+      const list = readLocalInvoices();
+      existing = list.find((inv) => inv._id === id || inv.invoiceId === id) || null;
+    }
+
+    if (!existing) {
+      return res.status(404).json({ message: 'Invoice not found.' });
+    }
+
+    const validated = await buildValidatedInvoicePayload(req.body || {}, existing.invoiceId);
     if (!validated.ok) {
       return res.status(400).json({ message: validated.message });
     }
 
     let updated: any = null;
     if (isDbConnected()) {
-      if (mongoose.Types.ObjectId.isValid(id)) {
-        updated = await Invoice.findByIdAndUpdate(id, { $set: validated.data }, { new: true, runValidators: true }).lean();
-      }
-      if (!updated) {
-        updated = await Invoice.findOneAndUpdate({ invoiceId: id }, { $set: validated.data }, { new: true, runValidators: true }).lean();
-      }
+      updated = await Invoice.findByIdAndUpdate(existing._id, { $set: validated.data }, { new: true, runValidators: true }).lean();
     } else {
       const list = readLocalInvoices();
-      const idx = list.findIndex((inv) => inv._id === id || inv.invoiceId === id);
+      const idx = list.findIndex((inv) => inv._id === existing._id || inv.invoiceId === existing.invoiceId);
       if (idx !== -1) {
         const now = new Date().toISOString();
         updated = {
