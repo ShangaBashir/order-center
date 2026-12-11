@@ -115,15 +115,15 @@ const paginateInvoice = (
   paymentEntryCount: number,
   rawNotes: string
 ): InvoicePageSlice[] => {
-  const PAGE_1_WITH_FOOTER = 585;
-  const PAGE_1_NO_FOOTER = 715;
-  const PAGE_NEXT_NO_FOOTER = 860;
-  const PAGE_NEXT_WITH_FOOTER = 720;
+  const PAGE_1_WITH_FOOTER = 555;
+  const PAGE_1_NO_FOOTER = 690;
+  const PAGE_NEXT_NO_FOOTER = 835;
+  const PAGE_NEXT_WITH_FOOTER = 695;
 
   const TABLE_TOP_MARGIN = 22;
   const TABLE_HEADER_H = 46;
   const SUMMARY_H = 138;
-  const PAYMENT_TRAIL_H = paymentEntryCount > 0 ? 92 + paymentEntryCount * 60 : 88;
+  const PAYMENT_TRAIL_H = paymentEntryCount > 0 ? 92 + paymentEntryCount * 62 : 88;
   const NOTES_OVERHEAD_H = 54;
   const NOTE_LINE_H = 20;
 
@@ -224,21 +224,27 @@ const paginateInvoice = (
     return pages;
   };
 
-  // Pass 1: check if everything fits cleanly on 1 single A4 page WITH the footer
+  // Pass 1: check if everything fits cleanly on 1 single page WITH the footer (safe for both A4 and Letter)
   const singlePass = runLayout(PAGE_1_WITH_FOOTER, PAGE_NEXT_WITH_FOOTER);
   if (singlePass.length === 1) {
     return singlePass;
   }
 
   // Pass 2: multi-page invoice — non-last pages omit the footer so they fill cleanly;
-  // ensure the final page leaves room for the 170px footer.
+  // ensure the final page ALWAYS leaves room for the footer so content never overlaps it.
   const multiPages = runLayout(PAGE_1_NO_FOOTER, PAGE_NEXT_NO_FOOTER);
-  const lastPage = multiPages[multiPages.length - 1];
-  const lastMaxWithFooter = multiPages.length === 1 ? PAGE_1_WITH_FOOTER : PAGE_NEXT_WITH_FOOTER;
 
-  if (lastPage.usedHeight > lastMaxWithFooter) {
+  // If Pass 1 needed 2+ pages (too tall for Page 1 + footer), NEVER collapse back to 1 page!
+  // Return singlePass so overflowing trailing blocks move cleanly to Page 2 with the footer.
+  if (multiPages.length === 1) {
+    return singlePass;
+  }
+
+  const lastPage = multiPages[multiPages.length - 1];
+  if (lastPage.usedHeight > PAGE_NEXT_WITH_FOOTER) {
     // Re-run with footer space reserved on continuation pages so the final page never collides with footer
-    return runLayout(PAGE_1_NO_FOOTER, PAGE_NEXT_WITH_FOOTER);
+    const safePages = runLayout(PAGE_1_NO_FOOTER, PAGE_NEXT_WITH_FOOTER);
+    return safePages.length === 1 ? singlePass : safePages;
   }
 
   return multiPages;
@@ -266,7 +272,6 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
     const discountUsd = Number(invoice.discountUsd) || 0;
     const advanceUsd = Number(invoice.advancePaymentUsd) || 0;
     const advanceIqd = Math.round(Number(invoice.advancePaymentIqd) || 0);
-    const remainingIqd = Math.max(0, Math.round(Number(invoice.remainingBalanceIqd) || 0));
     const remainingUsd = Math.max(0, Number(invoice.remainingBalanceUsd) || 0);
 
     const recordedPayments = Array.isArray(invoice.payments)
@@ -286,14 +291,14 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 num: 1,
                 dateLabel: displayDate,
                 amountUsd: advanceUsd,
-                isFullType: remainingUsd <= 0 && remainingIqd <= 0,
+                isFullType: remainingUsd <= 0,
               },
             ]
           : [];
 
     const netTotalUsd = Math.max(0, subtotalUsd - discountUsd);
     const hasPayment = displayPaymentEntries.length > 0;
-    const isPaid = remainingUsd <= 0 && remainingIqd <= 0;
+    const isPaid = remainingUsd <= 0 && (netTotalUsd > 0 || advanceUsd > 0);
     const collectedPercent =
       netTotalUsd > 0
         ? Math.min(100, Math.round((advanceUsd / netTotalUsd) * 100))
