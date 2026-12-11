@@ -1001,7 +1001,7 @@ export const AdminInvoices: React.FC = () => {
     }
   };
 
-  // Send the actual PDF invoice via WhatsApp to the customer's WhatsApp number
+  // Send the PDF invoice directly to the customer's exact WhatsApp number (never opens a contact-search picker)
   const handleSendInvoiceViaWhatsApp = async (inv: AdminInvoice, fromPreviewModal = false) => {
     setActionError(null);
 
@@ -1025,21 +1025,12 @@ export const AdminInvoices: React.FC = () => {
     const key = `wa-${rowKey}`;
     setExportingKey(key);
 
-    // Check if device supports native PDF file sharing (mobile iOS / Android WhatsApp direct file attach)
-    const supportsNativeFileShare =
-      typeof navigator !== 'undefined' &&
-      typeof navigator.share === 'function' &&
-      typeof navigator.canShare === 'function';
-
-    // On desktop browsers, open the tab synchronously during the click gesture so popup blockers never block WhatsApp
-    let waTab: Window | null = null;
-    if (!supportsNativeFileShare) {
-      waTab = window.open('about:blank', '_blank');
-      if (waTab) {
-        waTab.document.write(
-          '<!DOCTYPE html><html><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;color:#334155;">Preparing PDF invoice for WhatsApp...</body></html>'
-        );
-      }
+    // Open a tab synchronously during the click gesture so popup blockers never block the direct customer chat
+    const waTab = window.open('about:blank', '_blank');
+    if (waTab) {
+      waTab.document.write(
+        '<!DOCTYPE html><html><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;color:#334155;">Opening customer WhatsApp chat & preparing PDF invoice...</body></html>'
+      );
     }
 
     try {
@@ -1058,14 +1049,13 @@ export const AdminInvoices: React.FC = () => {
       }
 
       if (!sourceEl) {
-        if (waTab) waTab.close();
+        if (waTab && !waTab.closed) waTab.close();
         throw new Error('Could not render invoice PDF.');
       }
 
       const { blob, filename: safeFile, base64 } = await generateInvoicePdfBlob(sourceEl, filename);
-      const pdfFile = new File([blob], safeFile, { type: 'application/pdf' });
 
-      // Upload PDF to backend (gives public shareable PDF URL & sends directly via WhatsApp Cloud API if configured)
+      // Upload PDF to backend (sends PDF file directly via WhatsApp Cloud API if configured, and generates public PDF link)
       let publicPdfUrl: string | undefined;
       let sentViaCloudApi = false;
       try {
@@ -1076,40 +1066,26 @@ export const AdminInvoices: React.FC = () => {
         });
         sentViaCloudApi = Boolean(uploaded.sentViaCloudApi);
         const apiOrigin =
-          (import.meta.env.VITE_API_URL ? new URL(import.meta.env.VITE_API_URL, window.location.origin).origin : window.location.origin);
+          import.meta.env.VITE_API_URL
+            ? new URL(import.meta.env.VITE_API_URL, window.location.origin).origin
+            : window.location.origin;
         if (uploaded.pdfPath && isPublicHostedOrigin(apiOrigin)) {
           publicPdfUrl = `${apiOrigin}${uploaded.pdfPath}`;
         }
       } catch {
-        // Non-blocking: local download + WhatsApp handoff still proceeds smoothly
+        // Non-blocking: local download + direct customer WhatsApp handoff still proceeds smoothly
       }
 
-      // 1. If server sent the PDF document directly via Meta WhatsApp Cloud API, we are done!
+      // 1. If backend sent the PDF document directly via Meta WhatsApp Cloud API, we are done!
       if (sentViaCloudApi) {
-        if (waTab) waTab.close();
+        if (waTab && !waTab.closed) waTab.close();
         setBannerSuccess(`PDF invoice (${safeFile}) was sent directly to ${inv.customerName} (${rawPhone}) on WhatsApp!`);
         setTimeout(() => setBannerSuccess(null), 6000);
         return;
       }
 
-      // 2. On mobile devices that support native file sharing, hand the actual PDF File directly to WhatsApp!
-      if (supportsNativeFileShare && navigator.canShare({ files: [pdfFile] })) {
-        try {
-          await navigator.share({
-            files: [pdfFile],
-            title: `Invoice #${inv.invoiceId}`,
-            text: `OrderCenter — پسوڵەی کڕین #${inv.invoiceId}`,
-          });
-          setBannerSuccess(`Shared ${safeFile} directly via mobile share sheet.`);
-          setTimeout(() => setBannerSuccess(null), 5000);
-          return;
-        } catch (shareErr: any) {
-          if (shareErr?.name === 'AbortError') return;
-        }
-      }
-
-      // 3. Desktop browser: download the exact PDF file immediately AND open that customer's WhatsApp chat
-      // (with direct PDF link when deployed publicly, or clean ready-to-attach chat on localhost — never a text-only list)
+      // 2. Always open the customer's exact WhatsApp number directly (NEVER navigator.share contact picker)
+      //    and download the PDF file right away for immediate attachment.
       triggerBlobDownload(blob, safeFile);
 
       const caption = buildInvoicePdfWhatsAppCaption(inv, publicPdfUrl);
@@ -1125,8 +1101,8 @@ export const AdminInvoices: React.FC = () => {
 
       setBannerSuccess(
         publicPdfUrl
-          ? `PDF (${safeFile}) downloaded & WhatsApp opened for ${inv.customerName} (${rawPhone}) with direct PDF link — press Send or attach the downloaded PDF!`
-          : `PDF (${safeFile}) downloaded & WhatsApp opened for ${inv.customerName} (${rawPhone}) — drag/attach the downloaded PDF in WhatsApp to send it!`
+          ? `Opened WhatsApp directly for ${inv.customerName} (${rawPhone}) with PDF link & downloaded ${safeFile}.`
+          : `Opened WhatsApp directly for ${inv.customerName} (${rawPhone}) & downloaded ${safeFile} — attach/drop the downloaded PDF in this chat to send.`
       );
       setTimeout(() => setBannerSuccess(null), 8000);
     } catch (err: any) {
