@@ -83,6 +83,7 @@ function MainLayout() {
           <Route path="/admin/login" element={<AdminLogin />} />
           <Route path="/admin" element={<RequireAdmin><AdminDashboard /></RequireAdmin>} />
           <Route path="/admin/orders" element={<RequireAdmin><AdminOrders /></RequireAdmin>} />
+          <Route path="/admin/orders/:orderId/edit" element={<RequireAdmin><AdminAddOrder /></RequireAdmin>} />
           <Route path="/admin/add-order" element={<RequireAdmin><AdminAddOrder /></RequireAdmin>} />
           <Route path="/admin/tracking" element={<RequireAdmin><AdminTracking /></RequireAdmin>} />
           <Route path="/admin/invoices" element={<RequireAdmin><AdminInvoices /></RequireAdmin>} />

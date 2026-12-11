@@ -1,6 +1,6 @@
 import { useAdminCards } from '../utils/useMediaQuery';
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   ShoppingBag, Search, PlusCircle,
   Eye, TrendingUp, ChevronLeft, ChevronRight
@@ -9,7 +9,6 @@ import { AdminLayout } from '../components/AdminLayout';
 import { orderApi } from '../api';
 import { AdminOrder, OrderStatus } from '../types';
 import { OrderDetailsModal } from '../components/OrderDetailsModal';
-import { EditOrderModal } from '../components/EditOrderModal';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
 import { getStatusBadgeClass, DASHBOARD_STATUSES } from '../utils/orderStatus';
 import { LoadErrorBanner } from '../components/LoadErrorBanner';
@@ -20,13 +19,13 @@ const ITEMS_PER_PAGE = 10;
 export const AdminDashboard: React.FC = () => {
   // Phones and tablets: order/customer cards instead of a wide table (status and actions always visible)
   const showCards = useAdminCards();
+  const navigate = useNavigate();
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [currentPage, setCurrentPage] = useState(1);
 
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
-  const [editOrder, setEditOrder] = useState<AdminOrder | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -98,11 +97,6 @@ export const AdminDashboard: React.FC = () => {
       const updated = await orderApi.getOrder(orderId);
       setSelectedOrder(updated);
     }
-  };
-
-  const handleSaveEdit = async (orderId: string, updates: Partial<AdminOrder>) => {
-    await orderApi.updateOrder(orderId, updates);
-    await loadOrders();
   };
 
   const handleDeleteOrder = async (orderId: string) => {
@@ -385,14 +379,11 @@ export const AdminDashboard: React.FC = () => {
         order={selectedOrder}
         onClose={() => setSelectedOrder(null)}
         onStatusUpdate={handleStatusUpdate}
-        onEditOrder={ord => { setEditOrder(ord); setSelectedOrder(null); }}
+        onEditOrder={ord => {
+          setSelectedOrder(null);
+          navigate(`/admin/orders/${encodeURIComponent(ord.orderId)}/edit`, { state: { order: ord } });
+        }}
         onDeleteOrder={handleDeleteOrder}
-      />
-
-      <EditOrderModal
-        order={editOrder}
-        onClose={() => setEditOrder(null)}
-        onSave={handleSaveEdit}
       />
     </AdminLayout>
   );

@@ -1,7 +1,7 @@
 import { useAdminCards } from '../utils/useMediaQuery';
 import React, { useState, useEffect } from 'react';
 import { phoneKey } from '../utils/phoneKey';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import {
   Search, PlusCircle, Eye, Edit, Trash2, Filter, ArrowUpDown, ChevronLeft, ChevronRight, ExternalLink
 } from 'lucide-react';
@@ -9,7 +9,6 @@ import { AdminLayout } from '../components/AdminLayout';
 import { orderApi } from '../api';
 import { AdminOrder, OrderStatus } from '../types';
 import { OrderDetailsModal } from '../components/OrderDetailsModal';
-import { EditOrderModal } from '../components/EditOrderModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useSettings } from '../context/SettingsContext';
 import { useRealtimeOrders, broadcastLocalOrderEvent } from '../utils/realtime';
@@ -25,6 +24,8 @@ export const AdminOrders: React.FC = () => {
   // Phones and tablets: order/customer cards instead of a wide table (status and actions always visible)
   const showCards = useAdminCards();
   const { formatPriceWithIqd } = useSettings();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,7 +38,6 @@ export const AdminOrders: React.FC = () => {
   const [highlightedOrderId, setHighlightedOrderId] = useState<string | null>(null);
 
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
-  const [editOrder, setEditOrder] = useState<AdminOrder | null>(null);
   const [deleteFirstConfirm, setDeleteFirstConfirm] = useState<AdminOrder | null>(null);
   const [deleteSecondConfirm, setDeleteSecondConfirm] = useState<AdminOrder | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -96,7 +96,7 @@ export const AdminOrders: React.FC = () => {
       setSearchQuery(q);
     }
     const targetOrderId = searchParams.get('orderId');
-    if (targetOrderId && orders.length > 0 && !editOrder) {
+    if (targetOrderId && orders.length > 0) {
       const match = orders.find(
         o => o.orderId.toLowerCase() === targetOrderId.toLowerCase() || o._id === targetOrderId
       );
@@ -104,7 +104,36 @@ export const AdminOrders: React.FC = () => {
         openDetails(match);
       }
     }
-  }, [searchParams, orders, editOrder]);
+  }, [searchParams, orders]);
+
+  // Highlight and scroll to an order right after returning from the Edit Order page
+  useEffect(() => {
+    const state = location.state as { updatedOrderId?: string } | null;
+    const updatedId = state?.updatedOrderId;
+    if (!updatedId) return;
+
+    setCurrentPage(1);
+    setHighlightedOrderId(updatedId);
+    loadOrders(true);
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+
+    const scrollTimer = setTimeout(() => {
+      const row = document.getElementById(`order-row-${updatedId}`);
+      const el = row && row.offsetParent ? row : document.getElementById(`order-card-${updatedId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 200);
+
+    const clearTimer = setTimeout(() => {
+      setHighlightedOrderId(null);
+    }, 5000);
+
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+  }, [location.state]);
 
   // Listen to realtime updates across browser tabs & backend SSE
   useRealtimeOrders(() => {
@@ -112,13 +141,10 @@ export const AdminOrders: React.FC = () => {
   });
 
   const handleOpenEdit = (ord: AdminOrder) => {
-    setEditOrder(ord);
     setSelectedOrder(null);
-    if (searchParams.has('orderId')) {
-      const nextParams = new URLSearchParams(searchParams);
-      nextParams.delete('orderId');
-      setSearchParams(nextParams, { replace: true });
-    }
+    navigate(`/admin/orders/${encodeURIComponent(ord.orderId)}/edit`, {
+      state: { order: ord },
+    });
   };
 
   const handleCloseDetails = () => {
@@ -137,44 +163,6 @@ export const AdminOrders: React.FC = () => {
     if (selectedOrder && selectedOrder.orderId === orderId) {
       const updated = await orderApi.getOrder(orderId);
       setSelectedOrder(updated);
-    }
-  };
-
-  const handleSaveEdit = async (orderId: string, updates: Partial<AdminOrder>) => {
-    try {
-      broadcastLocalOrderEvent({ type: 'ORDER_UPDATED', orderId, status: updates.status });
-      const updatedOrder = await orderApi.updateOrder(orderId, updates);
-
-      // Update state locally so the updated order is immediately present at the top
-      setOrders(prev => {
-        const withoutTarget = prev.filter(o => o.orderId !== orderId && o._id !== orderId);
-        return [updatedOrder, ...withoutTarget];
-      });
-
-      // Switch to page 1 to display the newly updated order at the top
-      setCurrentPage(1);
-      setHighlightedOrderId(orderId);
-      setEditOrder(null);
-
-      // Smoothly scroll to the updated order row
-      setTimeout(() => {
-        const row = document.getElementById(`order-row-${orderId}`);
-        const el = row && row.offsetParent ? row : document.getElementById(`order-card-${orderId}`);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-      }, 150);
-
-      // Clear the row highlight after 5 seconds
-      setTimeout(() => {
-        setHighlightedOrderId(null);
-      }, 5000);
-
-      // Silently refresh in background
-      loadOrders(true);
-    } catch (err: any) {
-      console.error('Failed to save order updates:', err);
-      throw err;
     }
   };
 
@@ -632,12 +620,6 @@ export const AdminOrders: React.FC = () => {
         onStatusUpdate={handleStatusUpdate}
         onEditOrder={handleOpenEdit}
         onDeleteOrder={handleDeleteOrder}
-      />
-
-      <EditOrderModal
-        order={editOrder}
-        onClose={() => setEditOrder(null)}
-        onSave={handleSaveEdit}
       />
 
       <ConfirmModal

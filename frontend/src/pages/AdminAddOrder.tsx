@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import {
-  PlusCircle, Plus, Trash2, CheckCircle2, Copy, RefreshCw, User, Package, Truck, ArrowLeft, UserCheck, Hash, Settings2, MessageSquare, Lock
+  PlusCircle, Plus, Trash2, CheckCircle2, Copy, RefreshCw, User, Package, Truck, ArrowLeft, UserCheck, Hash, Settings2, MessageSquare, Lock, Save
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ProductPhotoInput } from '../components/ProductPhotoInput';
@@ -18,13 +18,16 @@ import {
 import { ShippingMethodManagerModal } from '../components/ShippingMethodManager';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { orderApi, customerApi } from '../api';
-import { Customer, OrderStatus } from '../types';
+import { AdminOrder, Customer, OrderStatus } from '../types';
 import { useSettings } from '../context/SettingsContext';
 import { useUnsavedChangesCheck } from '../context/NavigationGuardContext';
 import { formatPhoneNumber } from '../utils/formatters';
+import { broadcastLocalOrderEvent } from '../utils/realtime';
 
 interface ProductOrderItem {
   id: string;
+  existingOrderId?: string;
+  originalPhoto?: string;
   productName: string;
   productUrl: string;
   productImage: string;
@@ -47,7 +50,44 @@ interface ProductOrderItem {
 interface CreatedOrderEntry {
   orderId: string;
   productName: string;
+  isUpdated?: boolean;
 }
+
+const toDateInputValue = (val?: string): string => {
+  if (!val) return '';
+  const trimmed = val.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const timestamp = Date.parse(trimmed);
+  if (!isNaN(timestamp)) {
+    const d = new Date(timestamp);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+  return '';
+};
+
+const createEmptyFormData = () => ({
+  customerId: '',
+  customerName: '',
+  phone: '',
+  email: '',
+  address: '',
+
+  currency: 'USD',
+
+  originCountry: '',
+  destinationCountry: '',
+  shippingMethod: '',
+  trackingNumber: '',
+  estimatedDelivery: '',
+  approximateDeliveryDate: '',
+
+  status: 'Purchased' as OrderStatus,
+  customerNote: '',
+  internalNote: '',
+});
 
 const createProductItem = (defaultRate: number): ProductOrderItem => ({
   id: `item-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -63,6 +103,51 @@ const createProductItem = (defaultRate: number): ProductOrderItem => ({
   discountSection: createMonetaryState(0, 0, defaultRate, 'USD'),
   ratesTouched: { cost: false, selling: false, costShipping: false, sellShipping: false, discount: false },
 });
+
+const createProductItemFromOrder = (ord: AdminOrder, defaultRate: number): ProductOrderItem => {
+  const baseRate = ord.exchangeRate || defaultRate || 1500;
+  return {
+    id: `existing-${ord.orderId}`,
+    existingOrderId: ord.orderId,
+    originalPhoto: ord.productImage || '',
+    productName: ord.productName || '',
+    productUrl: ord.productUrl || '',
+    productImage: ord.productImage || '',
+    quantity: ord.quantity || 1,
+    shippingWeightKg: ord.shippingWeightKg && ord.shippingWeightKg > 0 ? String(ord.shippingWeightKg) : '',
+    costSection: createMonetaryState(
+      ord.costPriceUsd ?? 0,
+      ord.costPriceIqd,
+      ord.costExchangeRate || baseRate,
+      ord.costSourceCurrency || 'USD'
+    ),
+    sellingSection: createMonetaryState(
+      ord.sellingPriceUsd ?? ord.productPrice ?? 0,
+      ord.sellingPriceIqd,
+      ord.sellingExchangeRate || baseRate,
+      ord.sellingSourceCurrency || 'USD'
+    ),
+    costShippingSection: createMonetaryState(
+      ord.costShippingFeeUsd ?? 0,
+      ord.costShippingFeeIqd,
+      ord.costShippingExchangeRate || baseRate,
+      ord.costShippingSourceCurrency || 'USD'
+    ),
+    sellShippingSection: createMonetaryState(
+      ord.sellShippingFeeUsd ?? ord.shippingFee ?? 0,
+      ord.sellShippingFeeIqd ?? ord.shippingFeeIqd,
+      ord.sellShippingExchangeRate || ord.shippingExchangeRate || baseRate,
+      ord.sellShippingSourceCurrency || ord.shippingSourceCurrency || 'USD'
+    ),
+    discountSection: createMonetaryState(
+      ord.discountUsd ?? 0,
+      ord.discountIqd,
+      ord.discountExchangeRate || baseRate,
+      ord.discountSourceCurrency || 'USD'
+    ),
+    ratesTouched: { cost: true, selling: true, costShipping: true, sellShipping: true, discount: true },
+  };
+};
 
 const computeItemTotals = (item: ProductOrderItem) => {
   const qty = Number(item.quantity) || 0;
@@ -130,6 +215,9 @@ const computeItemTotals = (item: ProductOrderItem) => {
 
 export const AdminAddOrder: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { orderId: editOrderIdParam } = useParams<{ orderId?: string }>();
+  const isEditMode = Boolean(editOrderIdParam);
   const { usdToIqdRate, shippingMethods, refreshShippingMethods } = useSettings();
 
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -137,26 +225,21 @@ export const AdminAddOrder: React.FC = () => {
   const [manageShippingOpen, setManageShippingOpen] = useState(false);
   const [pendingRemoveProduct, setPendingRemoveProduct] = useState<{ id: string; index: number; name: string } | null>(null);
 
-  const [formData, setFormData] = useState({
-    customerId: '',
-    customerName: '',
-    phone: '',
-    email: '',
-    address: '',
+  const [loadingOrder, setLoadingOrder] = useState<boolean>(isEditMode);
+  const [loadOrderError, setLoadOrderError] = useState<string>('');
+  const [originalOrderPhone, setOriginalOrderPhone] = useState<string>('');
+  const [editInitialSnapshot, setEditInitialSnapshot] = useState<string>('');
 
-    currency: 'USD',
+  const [submitting, setSubmitting] = useState(false);
+  const [createdResult, setCreatedResult] = useState<{
+    orders: CreatedOrderEntry[];
+    customerName: string;
+  } | null>(null);
+  const [photoProcessingMap, setPhotoProcessingMap] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
 
-    originCountry: '',
-    destinationCountry: '',
-    shippingMethod: '',
-    trackingNumber: '',
-    estimatedDelivery: '',
-    approximateDeliveryDate: '',
-
-    status: 'Purchased' as OrderStatus,
-    customerNote: '',
-    internalNote: '',
-  });
+  const [formData, setFormData] = useState(createEmptyFormData);
 
   // One or more product items sharing the same customer & shipping/status details
   const [productItems, setProductItems] = useState<ProductOrderItem[]>(() => [
@@ -164,6 +247,84 @@ export const AdminAddOrder: React.FC = () => {
   ]);
   const [lastAddedItemId, setLastAddedItemId] = useState<string | null>(null);
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const hydrateFromOrder = useCallback((ord: AdminOrder) => {
+    const nextFormData = {
+      customerId: ord.customerId || '',
+      customerName: ord.customerName || '',
+      phone: formatPhoneNumber(ord.phone || ''),
+      email: ord.email || '',
+      address: ord.address || '',
+      currency: ord.currency || 'USD',
+      originCountry: ord.originCountry || '',
+      destinationCountry: ord.destinationCountry || '',
+      shippingMethod: ord.shippingMethod || '',
+      trackingNumber: ord.trackingNumber || '',
+      estimatedDelivery: toDateInputValue(ord.estimatedDelivery),
+      approximateDeliveryDate: toDateInputValue(ord.approximateDeliveryDate),
+      status: (ord.status || 'Purchased') as OrderStatus,
+      customerNote: ord.customerNote || '',
+      internalNote: ord.internalNote ?? ord.notes ?? '',
+    };
+    const nextItems = [createProductItemFromOrder(ord, usdToIqdRate)];
+    setFormData(nextFormData);
+    setProductItems(nextItems);
+    setSelectedCustomerId((ord.customerId || '').trim());
+    setOriginalOrderPhone(ord.phone || '');
+    setEditInitialSnapshot(JSON.stringify({ formData: nextFormData, productItems: nextItems }));
+  }, [usdToIqdRate]);
+
+  // Load existing order when in Edit Mode, or reset form when switching to Add Mode
+  useEffect(() => {
+    setCreatedResult(null);
+    setErrorMsg('');
+    setPhotoProcessingMap({});
+
+    if (!editOrderIdParam) {
+      setLoadingOrder(false);
+      setLoadOrderError('');
+      setOriginalOrderPhone('');
+      setEditInitialSnapshot('');
+      setSelectedCustomerId('');
+      setFormData(createEmptyFormData());
+      setProductItems([createProductItem(usdToIqdRate)]);
+      return;
+    }
+
+    let cancelled = false;
+    const navState = location.state as { order?: AdminOrder } | null;
+    const passedOrder = navState?.order && navState.order.orderId === editOrderIdParam ? navState.order : null;
+
+    if (passedOrder && !passedOrder.productImageOmitted) {
+      hydrateFromOrder(passedOrder);
+    }
+
+    setLoadingOrder(true);
+    setLoadOrderError('');
+    orderApi
+      .getOrder(editOrderIdParam)
+      .then((fullOrder) => {
+        if (cancelled) return;
+        hydrateFromOrder(fullOrder);
+        setLoadOrderError('');
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        if (passedOrder) {
+          hydrateFromOrder(passedOrder);
+          setLoadOrderError('');
+        } else {
+          setLoadOrderError(err?.message || `Could not load order ${editOrderIdParam}.`);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingOrder(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [editOrderIdParam]);
 
   // Smoothly scroll down to a newly added product section right after it renders
   useEffect(() => {
@@ -208,13 +369,6 @@ export const AdminAddOrder: React.FC = () => {
     );
   }, [usdToIqdRate]);
 
-  const [submitting, setSubmitting] = useState(false);
-  const [createdResult, setCreatedResult] = useState<{
-    orders: CreatedOrderEntry[];
-    customerName: string;
-  } | null>(null);
-
-  const [photoProcessingMap, setPhotoProcessingMap] = useState<Record<string, boolean>>({});
   const anyPhotoProcessing = Object.values(photoProcessingMap).some(Boolean);
 
   const hasAnyProductInput = productItems.some(
@@ -229,9 +383,10 @@ export const AdminAddOrder: React.FC = () => {
       item.discountSection.usd
   );
 
-  // Unsaved typed data (used if the admin session expires while filling in the form)
-  useUnsavedChangesCheck(
-    !createdResult &&
+  const currentEditSnapshot = isEditMode ? JSON.stringify({ formData, productItems }) : '';
+  const hasUnsavedChanges = isEditMode
+    ? !createdResult && !loadingOrder && !!editInitialSnapshot && currentEditSnapshot !== editInitialSnapshot
+    : !createdResult &&
       !!(
         formData.customerName ||
         formData.phone ||
@@ -239,10 +394,10 @@ export const AdminAddOrder: React.FC = () => {
         formData.customerNote ||
         formData.internalNote ||
         hasAnyProductInput
-      )
-  );
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState('');
+      );
+
+  // Unsaved typed data (used if the admin session expires while filling in the form)
+  useUnsavedChangesCheck(hasUnsavedChanges);
   // Blocks a second submit before React re-renders the disabled button (double click)
   const submittingRef = useRef(false);
   // One base id per form submission: each product item gets `${base}-${idx}` so retries never duplicate
@@ -268,18 +423,24 @@ export const AdminAddOrder: React.FC = () => {
     const custId = e.target.value;
     setSelectedCustomerId(custId);
     if (!custId) {
-      setFormData(prev => ({
-        ...prev,
-        customerId: '',
-        customerName: '',
-        phone: '',
-        email: '',
-        address: '',
-      }));
+      if (isEditMode) {
+        setFormData(prev => ({ ...prev, customerId: '' }));
+      } else {
+        setFormData(prev => ({
+          ...prev,
+          customerId: '',
+          customerName: '',
+          phone: '',
+          email: '',
+          address: '',
+        }));
+      }
       return;
     }
 
-    const selectedCust = customers.find(c => c.customerId === custId || c._id === custId);
+    const selectedCust = customers.find(
+      c => (c.customerId || '').toUpperCase() === custId.toUpperCase() || c._id === custId
+    );
     if (selectedCust) {
       setFormData(prev => ({
         ...prev,
@@ -361,6 +522,15 @@ export const AdminAddOrder: React.FC = () => {
       return;
     }
 
+    if (isEditMode) {
+      const phoneDigits = formData.phone.replace(/\D/g, '');
+      const origDigits = originalOrderPhone.replace(/\D/g, '');
+      if (phoneDigits !== origDigits && (phoneDigits.length < 10 || phoneDigits.length > 15)) {
+        setErrorMsg('Phone number must be a full phone number (at least 10-11 digits, e.g. 0770 156 6233).');
+        return;
+      }
+    }
+
     const multi = productItems.length > 1;
     for (let idx = 0; idx < productItems.length; idx++) {
       const item = productItems[idx];
@@ -371,7 +541,8 @@ export const AdminAddOrder: React.FC = () => {
         setErrorMsg(`${prefix}Please enter a Product Name.`);
         return;
       }
-      if (!item.productImage?.trim()) {
+      const photoRequired = !item.existingOrderId || Boolean(item.originalPhoto);
+      if (photoRequired && !item.productImage?.trim()) {
         setErrorMsg(`${prefix}Product Photo is required. Please provide a photo either by Link or by Upload.`);
         return;
       }
@@ -426,7 +597,9 @@ export const AdminAddOrder: React.FC = () => {
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const createdOrders: CreatedOrderEntry[] = [];
+      const savedOrders: CreatedOrderEntry[] = [];
+      let newlyCreatedCount = 0;
+
       for (let idx = 0; idx < productItems.length; idx++) {
         const item = productItems[idx];
         const calc = itemCalculations[idx];
@@ -436,7 +609,7 @@ export const AdminAddOrder: React.FC = () => {
         const sellShippingRate = parseValidRate(item.sellShippingSection.exchangeRate) || usdToIqdRate;
         const discountRate = parseValidRate(item.discountSection.exchangeRate) || usdToIqdRate;
 
-        const payload = {
+        const basePayload: Record<string, any> = {
           customerId: selectedCustomerId || formData.customerId || '',
           customerName: formData.customerName,
           phone: formData.phone,
@@ -444,7 +617,6 @@ export const AdminAddOrder: React.FC = () => {
           address: formData.address,
           productName: item.productName,
           productUrl: item.productUrl.trim(),
-          productImage: item.productImage?.trim() || '',
           quantity: calc.qty,
           productPrice: calc.sellingUnitUsd,
           shippingWeightKg: calc.weightKg,
@@ -489,23 +661,45 @@ export const AdminAddOrder: React.FC = () => {
           internalNote: formData.internalNote.trim(),
           notes: formData.internalNote.trim(),
           exchangeRate: sellingRate,
-          clientRequestId: `${requestIdRef.current}-${idx}`,
         };
 
-        const res = await orderApi.createOrder(payload as any);
-        createdOrders.push({
-          orderId: res.orderId,
-          productName: item.productName,
-        });
+        if (item.existingOrderId) {
+          if (item.productImage !== (item.originalPhoto || '')) {
+            basePayload.productImage = item.productImage?.trim() || '';
+          }
+          broadcastLocalOrderEvent({ type: 'ORDER_UPDATED', orderId: item.existingOrderId, status: formData.status });
+          await orderApi.updateOrder(item.existingOrderId, basePayload as any);
+          savedOrders.push({
+            orderId: item.existingOrderId,
+            productName: item.productName,
+            isUpdated: true,
+          });
+        } else {
+          basePayload.productImage = item.productImage?.trim() || '';
+          basePayload.clientRequestId = `${requestIdRef.current}-${idx}`;
+          const res = await orderApi.createOrder(basePayload as any);
+          newlyCreatedCount += 1;
+          savedOrders.push({
+            orderId: res.orderId,
+            productName: item.productName,
+            isUpdated: false,
+          });
+        }
       }
 
       requestIdRef.current = newRequestId();
+
+      if (isEditMode && newlyCreatedCount === 0 && editOrderIdParam) {
+        navigate('/admin/orders', { state: { updatedOrderId: editOrderIdParam } });
+        return;
+      }
+
       setCreatedResult({
-        orders: createdOrders,
+        orders: savedOrders,
         customerName: formData.customerName,
       });
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to create order.');
+      setErrorMsg(err.message || (isEditMode ? 'Failed to save order updates.' : 'Failed to create order.'));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -529,21 +723,31 @@ export const AdminAddOrder: React.FC = () => {
     setPhotoProcessingMap({});
   };
 
+  const newProductsAddedCount = isEditMode
+    ? productItems.filter(item => !item.existingOrderId).length
+    : productItems.length;
+
   return (
-    <AdminLayout title="Add New Order">
+    <AdminLayout title={isEditMode ? 'Edit Order' : 'Add New Order'}>
       <div className="max-w-4xl mx-auto space-y-6">
         
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-3">
-              <h2 className="text-xl font-bold text-slate-800">Create New Customer Order</h2>
-              <span data-testid="order-id-note" className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-50 text-[#711612] border border-[#D4AF37]/50 text-xs font-bold shadow-sm">
+            <div className="flex items-center gap-3 flex-wrap">
+              <h2 className="text-xl font-bold text-slate-800">
+                {isEditMode ? 'Edit Customer Order' : 'Create New Customer Order'}
+              </h2>
+              <span data-testid="order-id-note" className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-50 text-[#711612] border border-[#D4AF37]/50 text-xs font-bold shadow-sm font-mono">
                 <Hash className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <span>Order ID: assigned when saved</span>
+                <span>{isEditMode ? `Order ID: ${editOrderIdParam}` : 'Order ID: assigned when saved'}</span>
               </span>
             </div>
-            <p className="text-xs text-slate-500 mt-1">The unique Order ID is assigned when you save the order and is shown here right after.</p>
+            <p className="text-xs text-slate-500 mt-1">
+              {isEditMode
+                ? 'Update customer, product, pricing, shipping, or click the + icon to add another product for this customer.'
+                : 'The unique Order ID is assigned when you save the order and is shown here right after.'}
+            </p>
           </div>
           <button
             onClick={() => navigate('/admin/orders')}
@@ -553,6 +757,28 @@ export const AdminAddOrder: React.FC = () => {
             <span>Back to Orders</span>
           </button>
         </div>
+
+        {/* Loading state in Edit Mode */}
+        {isEditMode && loadingOrder && (
+          <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-10 flex flex-col items-center justify-center gap-3 text-slate-500">
+            <RefreshCw className="w-6 h-6 animate-spin text-[#711612]" />
+            <span className="text-sm font-semibold">Loading order {editOrderIdParam}...</span>
+          </div>
+        )}
+
+        {/* Load error in Edit Mode */}
+        {isEditMode && !loadingOrder && loadOrderError && (
+          <div className="bg-red-50 border border-red-300 rounded-lg p-6 text-red-800 space-y-3">
+            <p className="text-sm font-bold">{loadOrderError}</p>
+            <button
+              type="button"
+              onClick={() => navigate('/admin/orders')}
+              className="px-4 py-2 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-md"
+            >
+              Back to Orders
+            </button>
+          </div>
+        )}
 
         {/* Success Banner */}
         {createdResult && (
@@ -564,18 +790,20 @@ export const AdminAddOrder: React.FC = () => {
               <div className="flex-1 space-y-3">
                 <div>
                   <h3 className="text-lg font-bold text-emerald-800">
-                    {createdResult.orders.length > 1
-                      ? `${createdResult.orders.length} Orders created successfully.`
-                      : 'Order created successfully.'}
+                    {isEditMode
+                      ? 'Order updated & new product order(s) created successfully.'
+                      : createdResult.orders.length > 1
+                        ? `${createdResult.orders.length} Orders created successfully.`
+                        : 'Order created successfully.'}
                   </h3>
                   <p className="text-xs text-emerald-700 mt-0.5">
-                    {createdResult.orders.length > 1 ? 'Orders' : 'Order'} registered for{' '}
-                    <span className="font-semibold">{createdResult.customerName}</span>. Share the generated ID
+                    {createdResult.orders.length > 1 ? 'Orders' : 'Order'} saved for{' '}
+                    <span className="font-semibold">{createdResult.customerName}</span>. Share the ID
                     {createdResult.orders.length > 1 ? 's' : ''} with the customer to allow order tracking.
                   </p>
                 </div>
 
-                {/* Generated Order ID Card(s) */}
+                {/* Generated / Updated Order ID Card(s) */}
                 <div className="space-y-2.5">
                   {createdResult.orders.map((entry, idx) => (
                     <div
@@ -584,9 +812,11 @@ export const AdminAddOrder: React.FC = () => {
                     >
                       <div>
                         <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">
-                          {createdResult.orders.length > 1
-                            ? `Product #${idx + 1} — ${entry.productName}`
-                            : 'Generated Unique Order ID'}
+                          {entry.isUpdated
+                            ? `Updated Order — ${entry.productName}`
+                            : createdResult.orders.length > 1
+                              ? `New Product #${idx + 1} — ${entry.productName}`
+                              : 'Generated Unique Order ID'}
                         </span>
                         <span className="text-2xl font-mono font-extrabold text-[#711612] tracking-wider">
                           {entry.orderId}
@@ -626,14 +856,20 @@ export const AdminAddOrder: React.FC = () => {
             </div>
 
             <div className="flex justify-end gap-3 pt-2">
+              {!isEditMode && (
+                <button
+                  onClick={resetForAnotherOrder}
+                  className="px-4 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100 rounded-md"
+                >
+                  Create Another Order
+                </button>
+              )}
               <button
-                onClick={resetForAnotherOrder}
-                className="px-4 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100 rounded-md"
-              >
-                Create Another Order
-              </button>
-              <button
-                onClick={() => navigate('/admin/orders')}
+                onClick={() =>
+                  navigate('/admin/orders', {
+                    state: editOrderIdParam ? { updatedOrderId: editOrderIdParam } : null,
+                  })
+                }
                 className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-md shadow"
               >
                 Go to Orders Management
@@ -642,8 +878,8 @@ export const AdminAddOrder: React.FC = () => {
           </div>
         )}
 
-        {/* Create Order Form */}
-        {!createdResult && (
+        {/* Create / Edit Order Form */}
+        {!createdResult && !loadingOrder && !loadOrderError && (
           <form onSubmit={handleSubmit} autoComplete="off" className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden divide-y divide-slate-200">
             
             {errorMsg && (
@@ -690,12 +926,12 @@ export const AdminAddOrder: React.FC = () => {
                   <input
                     type="text"
                     required
-                    disabled={!!selectedCustomerId}
+                    disabled={!isEditMode && !!selectedCustomerId}
                     value={formData.customerName}
                     onChange={e => setFormData({ ...formData, customerName: e.target.value })}
                     placeholder=""
                     className={`w-full text-sm border rounded-md py-2 px-3 focus:border-[#711612] shadow-sm ${
-                      selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
+                      !isEditMode && selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
                     }`}
                   />
                 </div>
@@ -705,12 +941,12 @@ export const AdminAddOrder: React.FC = () => {
                   <input
                     type="text"
                     required
-                    disabled={!!selectedCustomerId}
+                    disabled={!isEditMode && !!selectedCustomerId}
                     value={formData.phone}
                     onChange={e => setFormData({ ...formData, phone: formatPhoneNumber(e.target.value) })}
                     placeholder=""
                     className={`w-full text-sm border rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono ${
-                      selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
+                      !isEditMode && selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
                     }`}
                   />
                 </div>
@@ -719,12 +955,12 @@ export const AdminAddOrder: React.FC = () => {
                   <label className="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
                   <input
                     type="email"
-                    disabled={!!selectedCustomerId}
+                    disabled={!isEditMode && !!selectedCustomerId}
                     value={formData.email}
                     onChange={e => setFormData({ ...formData, email: e.target.value })}
                     placeholder=""
                     className={`w-full text-sm border rounded-md py-2 px-3 focus:border-[#711612] shadow-sm ${
-                      selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
+                      !isEditMode && selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
                     }`}
                   />
                 </div>
@@ -734,12 +970,12 @@ export const AdminAddOrder: React.FC = () => {
                   <input
                     type="text"
                     required
-                    disabled={!!selectedCustomerId}
+                    disabled={!isEditMode && !!selectedCustomerId}
                     value={formData.address}
                     onChange={e => setFormData({ ...formData, address: e.target.value })}
                     placeholder=""
                     className={`w-full text-sm border rounded-md py-2 px-3 focus:border-[#711612] shadow-sm ${
-                      selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
+                      !isEditMode && selectedCustomerId ? 'bg-slate-100 text-slate-700 font-semibold cursor-not-allowed border-slate-300' : 'bg-white border-slate-300'
                     }`}
                   />
                 </div>
@@ -766,6 +1002,17 @@ export const AdminAddOrder: React.FC = () => {
                         ORDER INFORMATION &amp; PRICING
                         {isMultiple ? ` — PRODUCT #${idx + 1}` : ''}
                       </span>
+                      {isEditMode && isMultiple && (
+                        <span
+                          className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                            item.existingOrderId
+                              ? 'bg-amber-50 text-[#711612] border-[#D4AF37]/60'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                          }`}
+                        >
+                          {item.existingOrderId ? `Editing ${item.existingOrderId}` : 'New Order'}
+                        </span>
+                      )}
                       <button
                         type="button"
                         data-testid={`add-product-btn-${idx}`}
@@ -778,7 +1025,7 @@ export const AdminAddOrder: React.FC = () => {
                       </button>
                     </div>
 
-                    {isMultiple && (
+                    {isMultiple && !item.existingOrderId && (
                       <button
                         type="button"
                         data-testid={`remove-product-btn-${idx}`}
@@ -1043,12 +1290,12 @@ export const AdminAddOrder: React.FC = () => {
               </div>
             )}
 
-            {/* 3. SHIPPING & INITIAL STATUS */}
+            {/* 3. SHIPPING & STATUS */}
             <div className="p-6 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 text-[#711612] font-bold text-sm">
                   <Truck className="w-4 h-4" />
-                  <span>SHIPPING &amp; INITIAL STATUS</span>
+                  <span>{isEditMode ? 'SHIPPING & ORDER STATUS' : 'SHIPPING & INITIAL STATUS'}</span>
                 </div>
                 {productItems.length > 1 && (
                   <span className="text-[11px] font-semibold text-slate-500">
@@ -1106,6 +1353,12 @@ export const AdminAddOrder: React.FC = () => {
                     className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] bg-white shadow-sm font-medium text-slate-800"
                   >
                     <option value="">Select Shipping Method</option>
+                    {formData.shippingMethod &&
+                      !shippingMethods.some(
+                        (m) => m.toLowerCase() === formData.shippingMethod.toLowerCase()
+                      ) && (
+                        <option value={formData.shippingMethod}>{formData.shippingMethod}</option>
+                      )}
                     {shippingMethods.map((method) => (
                       <option key={method} value={method}>
                         {method}
@@ -1139,7 +1392,9 @@ export const AdminAddOrder: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Initial Order Status</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {isEditMode ? 'Order Status' : 'Initial Order Status'}
+                  </label>
                   <select
                     value={formData.status}
                     onChange={e => setFormData({ ...formData, status: e.target.value as OrderStatus })}
@@ -1222,13 +1477,19 @@ export const AdminAddOrder: React.FC = () => {
               >
                 {submitting ? (
                   <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : isEditMode ? (
+                  <Save className="w-4 h-4" />
                 ) : (
                   <PlusCircle className="w-4 h-4" />
                 )}
                 <span>
-                  {productItems.length > 1
-                    ? `Generate ${productItems.length} Orders & Save`
-                    : 'Generate Order & Save'}
+                  {isEditMode
+                    ? newProductsAddedCount > 0
+                      ? `Save Changes & Add ${newProductsAddedCount} New Order${newProductsAddedCount > 1 ? 's' : ''}`
+                      : 'Save Order Changes'
+                    : productItems.length > 1
+                      ? `Generate ${productItems.length} Orders & Save`
+                      : 'Generate Order & Save'}
                 </span>
               </button>
             </div>
