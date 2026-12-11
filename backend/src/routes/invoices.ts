@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { Router, Response } from 'express';
+import crypto from 'crypto';
+import { Router, Request, Response } from 'express';
 import mongoose from 'mongoose';
 import Invoice, { IInvoice, IInvoiceItem, IInvoicePaymentEntry } from '../models/Invoice';
 import Customer from '../models/Customer';
@@ -11,6 +12,7 @@ import { getSettings } from '../utils/featureFlags';
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
 const LOCAL_INVOICES_FILE = path.join(__dirname, '../../data/invoices.json');
+const INVOICE_PDF_DIR = path.join(__dirname, '../../uploads/invoices');
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -398,6 +400,150 @@ async function buildValidatedInvoicePayload(
     },
   };
 }
+
+// GET /api/invoices/public/:token/:filename? - Public direct PDF invoice link for WhatsApp delivery
+router.get('/public/:token/:filename?', async (req: Request, res: Response) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!/^[a-f0-9]{16,64}$/i.test(token)) {
+      return res.status(400).json({ message: 'Invalid invoice PDF link.' });
+    }
+    const filePath = path.join(INVOICE_PDF_DIR, `${token}.pdf`);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ message: 'Invoice PDF not found.' });
+    }
+    const requestedName = String(req.params.filename || `Invoice_${token.slice(0, 8)}.pdf`)
+      .replace(/[^\w.\-\u0600-\u06FF]+/g, '_');
+    const safeFilename = requestedName.toLowerCase().endsWith('.pdf') ? requestedName : `${requestedName}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.sendFile(filePath);
+  } catch (err: any) {
+    console.error('Error serving public invoice PDF:', err);
+    return res.status(500).json({ message: 'Failed to load invoice PDF.' });
+  }
+});
+
+// POST /api/invoices/:id/pdf - Store generated A4 PDF for WhatsApp sharing (and send via WhatsApp Cloud API if configured)
+router.post('/:id/pdf', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = req.params.id.trim();
+    const { pdfBase64, filename, customerPhone } = req.body || {};
+    if (typeof pdfBase64 !== 'string' || pdfBase64.length < 100) {
+      return res.status(400).json({ message: 'Valid PDF data is required.' });
+    }
+
+    let existing: any = null;
+    if (isDbConnected()) {
+      if (mongoose.Types.ObjectId.isValid(id)) {
+        existing = await Invoice.findById(id).lean();
+      }
+      if (!existing) {
+        existing = await Invoice.findOne({ invoiceId: id }).lean();
+      }
+    } else {
+      const list = readLocalInvoices();
+      existing = list.find((inv) => inv._id === id || inv.invoiceId === id) || null;
+    }
+
+    if (!existing) {
+      return res.status(404).json({ message: 'Invoice not found.' });
+    }
+
+    const cleanBase64 = pdfBase64.replace(/^data:application\/pdf;base64,/i, '').trim();
+    const pdfBuffer = Buffer.from(cleanBase64, 'base64');
+    if (pdfBuffer.length < 100) {
+      return res.status(400).json({ message: 'Invalid PDF file payload.' });
+    }
+
+    const token =
+      existing.pdfShareToken && /^[a-f0-9]{16,64}$/i.test(existing.pdfShareToken)
+        ? existing.pdfShareToken
+        : crypto.randomBytes(16).toString('hex');
+
+    if (!fs.existsSync(INVOICE_PDF_DIR)) {
+      fs.mkdirSync(INVOICE_PDF_DIR, { recursive: true });
+    }
+    const filePath = path.join(INVOICE_PDF_DIR, `${token}.pdf`);
+    fs.writeFileSync(filePath, pdfBuffer);
+
+    if (existing.pdfShareToken !== token) {
+      if (isDbConnected()) {
+        await Invoice.findByIdAndUpdate(existing._id, { $set: { pdfShareToken: token } });
+      } else {
+        const list = readLocalInvoices();
+        const idx = list.findIndex((inv) => inv._id === existing._id || inv.invoiceId === existing.invoiceId);
+        if (idx !== -1) {
+          const nextList = [...list];
+          nextList[idx] = { ...nextList[idx], pdfShareToken: token };
+          writeLocalInvoices(nextList);
+        }
+      }
+    }
+
+    const safeName = String(filename || `Invoice_${existing.invoiceId}.pdf`)
+      .replace(/[^\w.\-\u0600-\u06FF]+/g, '_');
+    const finalName = safeName.toLowerCase().endsWith('.pdf') ? safeName : `${safeName}.pdf`;
+    const pdfPath = `/api/invoices/public/${token}/${encodeURIComponent(finalName)}`;
+
+    // Optional automatic direct PDF send via Meta WhatsApp Cloud API if credentials are configured in .env
+    let sentViaCloudApi = false;
+    const waToken = process.env.WHATSAPP_CLOUD_TOKEN;
+    const waPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+    const rawDest = String(customerPhone || existing.customerPhone || '').replace(/\D/g, '');
+    if (waToken && waPhoneId && rawDest.length >= 7) {
+      try {
+        const form = new FormData();
+        form.append('messaging_product', 'whatsapp');
+        form.append('type', 'application/pdf');
+        form.append('file', new Blob([pdfBuffer], { type: 'application/pdf' }), finalName);
+
+        const uploadResp = await fetch(`https://graph.facebook.com/v20.0/${waPhoneId}/media`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${waToken}` },
+          body: form as any,
+        });
+        const uploadData: any = await uploadResp.json();
+
+        if (uploadResp.ok && uploadData?.id) {
+          const sendResp = await fetch(`https://graph.facebook.com/v20.0/${waPhoneId}/messages`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${waToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              messaging_product: 'whatsapp',
+              to: rawDest,
+              type: 'document',
+              document: {
+                id: uploadData.id,
+                filename: finalName,
+                caption: `OrderCenter — پسوڵەی کڕین #${existing.invoiceId}`,
+              },
+            }),
+          });
+          if (sendResp.ok) {
+            sentViaCloudApi = true;
+          }
+        }
+      } catch (cloudErr) {
+        console.error('WhatsApp Cloud API PDF send failed (falling back to browser delivery):', cloudErr);
+      }
+    }
+
+    return res.json({
+      token,
+      filename: finalName,
+      pdfPath,
+      sentViaCloudApi,
+    });
+  } catch (err: any) {
+    console.error('Error storing invoice PDF:', err);
+    return res.status(500).json({ message: 'Failed to prepare invoice PDF.' });
+  }
+});
 
 // GET /api/invoices - list all invoices (supports optional ?search=)
 router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {

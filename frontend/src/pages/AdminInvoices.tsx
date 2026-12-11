@@ -12,7 +12,7 @@ import {
 } from '../components/InvoiceDocument';
 import { InvoicePaymentsView } from '../components/InvoicePaymentsView';
 import { InvoiceReportView } from '../components/InvoiceReportView';
-import { downloadInvoicePdf, printInvoiceElement } from '../utils/invoiceExport';
+import { downloadInvoicePdf, generateInvoicePdfBlob, printInvoiceElement, triggerBlobDownload } from '../utils/invoiceExport';
 import { invoiceApi, customerApi, orderApi, websiteContentApi } from '../api';
 import { AdminInvoice, AdminOrder, Customer, InvoiceItem } from '../types';
 import { useSettings } from '../context/SettingsContext';
@@ -175,36 +175,25 @@ const normalizeCustomerWhatsAppNumber = (rawPhone?: string): string | null => {
   return digits.length >= 7 ? digits : null;
 };
 
-const buildInvoiceWhatsAppMessage = (inv: AdminInvoice): string => {
-  const fmtMoney = (n: number) =>
-    `$${(Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    })}`;
+const isPublicHostedOrigin = (origin: string): boolean => {
+  try {
+    const u = new URL(origin);
+    const host = u.hostname.toLowerCase();
+    return host !== 'localhost' && host !== '127.0.0.1' && !host.startsWith('192.168.') && !host.startsWith('10.');
+  } catch {
+    return false;
+  }
+};
 
-  const itemLines = (inv.items || [])
-    .map(
-      (it, idx) =>
-        `${idx + 1}. ${it.productName} (×${it.quantity}) — ${fmtMoney(it.totalUsd)}`
-    )
-    .join('\n');
-
-  const lines = [
-    `*OrderCenter — پسوڵەی کڕین #${inv.invoiceId}*`,
-    `بەڕێز: ${inv.customerName}`,
-    `بەروار: ${inv.invoiceDate}`,
-    '',
-    itemLines || '—',
-    '',
-    `کۆی گشتی: ${fmtMoney(inv.subtotalUsd || 0)}`,
-    ...(inv.discountUsd > 0 ? [`داشکاندن: ${fmtMoney(inv.discountUsd)}`] : []),
-    `بڕی پێشەکی / پارەی دراو: ${fmtMoney(inv.advancePaymentUsd || 0)}`,
-    `بڕی ماوە: ${fmtMoney(inv.remainingBalanceUsd || 0)}`,
-    ...(inv.notes && inv.notes.trim() ? ['', `تێبینی: ${inv.notes.trim()}`] : []),
-    '',
-    'سوپاس بۆ متمانەتان بە ئۆردەر سەنتەر.',
-  ];
-  return lines.join('\n');
+const buildInvoicePdfWhatsAppCaption = (inv: AdminInvoice, publicPdfUrl?: string): string => {
+  if (publicPdfUrl) {
+    return [
+      `سڵاو بەڕێز ${inv.customerName}،`,
+      `فایلی PDF ی پسوڵەی کڕینی ژمارە #${inv.invoiceId} لە ئۆردەر سەنتەر:`,
+      publicPdfUrl,
+    ].join('\n');
+  }
+  return '';
 };
 
 const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
@@ -1012,7 +1001,7 @@ export const AdminInvoices: React.FC = () => {
     }
   };
 
-  // Send invoice via WhatsApp directly to the customer's WhatsApp number + download PDF for attachment
+  // Send the actual PDF invoice via WhatsApp to the customer's WhatsApp number
   const handleSendInvoiceViaWhatsApp = async (inv: AdminInvoice, fromPreviewModal = false) => {
     setActionError(null);
 
@@ -1027,45 +1016,122 @@ export const AdminInvoices: React.FC = () => {
 
     if (!waDigits) {
       setActionError(
-        `No valid phone number found for ${inv.customerName || 'this customer'} (Invoice #${inv.invoiceId}). Please edit the invoice or customer profile to add a WhatsApp phone number.`
+        `No valid phone number found for ${inv.customerName || 'this customer'} (Invoice #${inv.invoiceId}). Please edit the customer profile to add a WhatsApp phone number.`
       );
       return;
     }
 
-    const message = buildInvoiceWhatsAppMessage(inv);
-    const waUrl = `https://wa.me/${waDigits}?text=${encodeURIComponent(message)}`;
-
-    // Open WhatsApp synchronously during click gesture so browser popup blockers never block it
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
-
-    // Also download the A4 PDF so the admin can immediately attach/drop it into that WhatsApp chat
     const rowKey = inv._id || inv.invoiceId;
     const key = `wa-${rowKey}`;
     setExportingKey(key);
+
+    // Check if device supports native PDF file sharing (mobile iOS / Android WhatsApp direct file attach)
+    const supportsNativeFileShare =
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function';
+
+    // On desktop browsers, open the tab synchronously during the click gesture so popup blockers never block WhatsApp
+    let waTab: Window | null = null;
+    if (!supportsNativeFileShare) {
+      waTab = window.open('about:blank', '_blank');
+      if (waTab) {
+        waTab.document.write(
+          '<!DOCTYPE html><html><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;color:#334155;">Preparing PDF invoice for WhatsApp...</body></html>'
+        );
+      }
+    }
+
     try {
       const safeCustomer = (inv.customerName || 'customer')
         .replace(/[^\w\u0600-\u06FF-]+/g, '_')
         .slice(0, 32);
       const filename = `Invoice_${inv.invoiceId}_${safeCustomer}.pdf`;
 
+      let sourceEl: HTMLElement | null = null;
       if (fromPreviewModal && previewSheetRef.current) {
-        await downloadInvoicePdf(previewSheetRef.current, filename);
+        sourceEl = previewSheetRef.current;
       } else {
         setDirectExportInvoice(inv);
         await new Promise((resolve) => setTimeout(resolve, 140));
-        if (directExportRef.current) {
-          await downloadInvoicePdf(directExportRef.current, filename);
+        sourceEl = directExportRef.current;
+      }
+
+      if (!sourceEl) {
+        if (waTab) waTab.close();
+        throw new Error('Could not render invoice PDF.');
+      }
+
+      const { blob, filename: safeFile, base64 } = await generateInvoicePdfBlob(sourceEl, filename);
+      const pdfFile = new File([blob], safeFile, { type: 'application/pdf' });
+
+      // Upload PDF to backend (gives public shareable PDF URL & sends directly via WhatsApp Cloud API if configured)
+      let publicPdfUrl: string | undefined;
+      let sentViaCloudApi = false;
+      try {
+        const uploaded = await invoiceApi.uploadInvoicePdf(rowKey, {
+          pdfBase64: base64,
+          filename: safeFile,
+          customerPhone: waDigits,
+        });
+        sentViaCloudApi = Boolean(uploaded.sentViaCloudApi);
+        const apiOrigin =
+          (import.meta.env.VITE_API_URL ? new URL(import.meta.env.VITE_API_URL, window.location.origin).origin : window.location.origin);
+        if (uploaded.pdfPath && isPublicHostedOrigin(apiOrigin)) {
+          publicPdfUrl = `${apiOrigin}${uploaded.pdfPath}`;
+        }
+      } catch {
+        // Non-blocking: local download + WhatsApp handoff still proceeds smoothly
+      }
+
+      // 1. If server sent the PDF document directly via Meta WhatsApp Cloud API, we are done!
+      if (sentViaCloudApi) {
+        if (waTab) waTab.close();
+        setBannerSuccess(`PDF invoice (${safeFile}) was sent directly to ${inv.customerName} (${rawPhone}) on WhatsApp!`);
+        setTimeout(() => setBannerSuccess(null), 6000);
+        return;
+      }
+
+      // 2. On mobile devices that support native file sharing, hand the actual PDF File directly to WhatsApp!
+      if (supportsNativeFileShare && navigator.canShare({ files: [pdfFile] })) {
+        try {
+          await navigator.share({
+            files: [pdfFile],
+            title: `Invoice #${inv.invoiceId}`,
+            text: `OrderCenter — پسوڵەی کڕین #${inv.invoiceId}`,
+          });
+          setBannerSuccess(`Shared ${safeFile} directly via mobile share sheet.`);
+          setTimeout(() => setBannerSuccess(null), 5000);
+          return;
+        } catch (shareErr: any) {
+          if (shareErr?.name === 'AbortError') return;
         }
       }
 
+      // 3. Desktop browser: download the exact PDF file immediately AND open that customer's WhatsApp chat
+      // (with direct PDF link when deployed publicly, or clean ready-to-attach chat on localhost — never a text-only list)
+      triggerBlobDownload(blob, safeFile);
+
+      const caption = buildInvoicePdfWhatsAppCaption(inv, publicPdfUrl);
+      const waUrl = caption
+        ? `https://wa.me/${waDigits}?text=${encodeURIComponent(caption)}`
+        : `https://wa.me/${waDigits}`;
+
+      if (waTab && !waTab.closed) {
+        waTab.location.href = waUrl;
+      } else {
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
+      }
+
       setBannerSuccess(
-        `Opened WhatsApp for ${inv.customerName} (${rawPhone}) and downloaded ${filename} — attach the PDF in WhatsApp to send.`
+        publicPdfUrl
+          ? `PDF (${safeFile}) downloaded & WhatsApp opened for ${inv.customerName} (${rawPhone}) with direct PDF link — press Send or attach the downloaded PDF!`
+          : `PDF (${safeFile}) downloaded & WhatsApp opened for ${inv.customerName} (${rawPhone}) — drag/attach the downloaded PDF in WhatsApp to send it!`
       );
-      setTimeout(() => setBannerSuccess(null), 6000);
+      setTimeout(() => setBannerSuccess(null), 8000);
     } catch (err: any) {
-      setActionError(
-        err?.message || 'WhatsApp opened, but the invoice PDF could not be downloaded automatically.'
-      );
+      if (waTab && !waTab.closed) waTab.close();
+      setActionError(err?.message || 'Could not prepare the PDF invoice for WhatsApp.');
     } finally {
       setExportingKey(null);
       if (!fromPreviewModal) {

@@ -33,11 +33,14 @@ async function waitForAssets(container: HTMLElement) {
 }
 
 /**
- * Downloads an exact A4 PDF matching the rendered InvoiceDocument preview.
+ * Generates an exact A4 PDF Blob matching the rendered InvoiceDocument preview.
  * Renders each `[data-invoice-page="true"]` A4 sheet individually at exact 794x1123px
  * so multi-page invoices keep crisp headers and footers on every PDF page with zero slicing artifacts.
  */
-export async function downloadInvoicePdf(sourceEl: HTMLElement, filename: string): Promise<void> {
+export async function generateInvoicePdfBlob(
+  sourceEl: HTMLElement,
+  filename: string
+): Promise<{ blob: Blob; filename: string; base64: string }> {
   const pageNodes = Array.from(
     sourceEl.querySelectorAll<HTMLElement>('[data-invoice-page="true"]')
   );
@@ -91,10 +94,32 @@ export async function downloadInvoicePdf(sourceEl: HTMLElement, filename: string
     }
 
     const safeFile = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
-    pdf.save(safeFile);
+    const blob = pdf.output('blob');
+    const dataUri = pdf.output('datauristring');
+    const base64 = dataUri.includes(',') ? dataUri.split(',')[1] : dataUri;
+    return { blob, filename: safeFile, base64 };
   } finally {
     document.body.removeChild(wrapper);
   }
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/**
+ * Downloads an exact A4 PDF matching the rendered InvoiceDocument preview.
+ */
+export async function downloadInvoicePdf(sourceEl: HTMLElement, filename: string): Promise<void> {
+  const { blob, filename: safeFile } = await generateInvoicePdfBlob(sourceEl, filename);
+  triggerBlobDownload(blob, safeFile);
 }
 
 /**

@@ -2626,6 +2626,17 @@ export const invoiceApi = {
       throw apiError(err, 'Could not save invoice payments.');
     }
   },
+  async uploadInvoicePdf(
+    id: string,
+    payload: { pdfBase64: string; filename: string; customerPhone?: string }
+  ): Promise<{ token: string; filename: string; pdfPath: string; sentViaCloudApi: boolean }> {
+    try {
+      const res = await api.post(`/invoices/${encodeURIComponent(id)}/pdf`, payload);
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not prepare invoice PDF for WhatsApp.');
+    }
+  },
   async deleteInvoice(id: string): Promise<void> {
     try {
       await api.delete(`/invoices/${encodeURIComponent(id)}`);

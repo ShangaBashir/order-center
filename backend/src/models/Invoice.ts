@@ -40,6 +40,7 @@ export interface IInvoice {
   remainingBalanceIqd: number;
   paymentMode?: 'partial' | 'full';
   payments?: IInvoicePaymentEntry[];
+  pdfShareToken?: string;
   notes: string;
   createdAt?: Date | string;
   updatedAt?: Date | string;
@@ -92,6 +93,7 @@ const invoiceSchema = new mongoose.Schema(
     remainingBalanceIqd: { type: Number, default: 0 },
     paymentMode: { type: String, enum: ['partial', 'full'], default: 'partial' },
     payments: { type: [invoicePaymentEntrySchema], default: [] },
+    pdfShareToken: { type: String, default: '', index: true },
     notes: { type: String, default: '' },
   },
   { timestamps: true }
