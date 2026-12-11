@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, UserCheck, ArrowLeft, Package, ExternalLink
+  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, AlertTriangle, UserCheck, ArrowLeft, Package, ExternalLink
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -14,6 +14,7 @@ import { downloadInvoicePdf, printInvoiceElement } from '../utils/invoiceExport'
 import { invoiceApi, customerApi, orderApi, websiteContentApi } from '../api';
 import { AdminInvoice, AdminOrder, Customer, InvoiceItem } from '../types';
 import { useSettings } from '../context/SettingsContext';
+import { useNavigationGuard, useUnsavedChangesCheck } from '../context/NavigationGuardContext';
 import { formatPhoneNumber } from '../utils/formatters';
 import { phoneKey } from '../utils/phoneKey';
 
@@ -160,8 +161,45 @@ const sanitizeDecimal = (raw: string): string | null => {
   return trimmed;
 };
 
+interface InvoiceFormSnapshotState {
+  customerName: string;
+  invoiceDate: string;
+  customerPhone: string;
+  customerAddress: string;
+  exchangeRateInput: string;
+  discountUsd: string;
+  advanceUsd: string;
+  notes: string;
+  rows: EditableProductRow[];
+}
+
+const serializeInvoiceForm = (s: InvoiceFormSnapshotState): string =>
+  JSON.stringify({
+    customerName: s.customerName,
+    invoiceDate: s.invoiceDate,
+    customerPhone: s.customerPhone,
+    customerAddress: s.customerAddress,
+    exchangeRateInput: s.exchangeRateInput,
+    discountUsd: s.discountUsd,
+    advanceUsd: s.advanceUsd,
+    notes: s.notes,
+    rows: s.rows.map((r) => ({
+      sourceOrderId: r.sourceOrderId || '',
+      productName: r.productName,
+      quantity: r.quantity,
+      unitPriceUsd: r.unitPriceUsd,
+    })),
+  });
+
+interface PendingInvoiceNav {
+  type: 'list' | 'route' | 'back';
+  target?: string;
+}
+
 export const AdminInvoices: React.FC = () => {
   const { usdToIqdRate } = useSettings();
+  const navigate = useNavigate();
+  const { registerGuard } = useNavigationGuard();
 
   const [invoices, setInvoices] = useState<AdminInvoice[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -199,6 +237,83 @@ export const AdminInvoices: React.FC = () => {
   const [previewInvoice, setPreviewInvoice] = useState<AdminInvoice | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminInvoice | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Unsaved changes guard state
+  const [initialFormSnapshot, setInitialFormSnapshot] = useState<string | null>(null);
+  const [showUnsavedModal, setShowUnsavedModal] = useState(false);
+  const [pendingNav, setPendingNav] = useState<PendingInvoiceNav | null>(null);
+  const bypassGuardRef = useRef(false);
+
+  const currentFormSnapshot = useMemo(
+    () =>
+      serializeInvoiceForm({
+        customerName,
+        invoiceDate,
+        customerPhone,
+        customerAddress,
+        exchangeRateInput,
+        discountUsd,
+        advanceUsd,
+        notes,
+        rows,
+      }),
+    [customerName, invoiceDate, customerPhone, customerAddress, exchangeRateInput, discountUsd, advanceUsd, notes, rows]
+  );
+
+  const hasUnsavedChanges =
+    viewMode === 'form' && initialFormSnapshot !== null && currentFormSnapshot !== initialFormSnapshot;
+
+  useUnsavedChangesCheck(hasUnsavedChanges);
+
+  // Guard sidebar route clicks while editing/creating an invoice with unsaved changes
+  useEffect(() => {
+    const unregister = registerGuard((targetPath: string) => {
+      if (bypassGuardRef.current) return true;
+      if (hasUnsavedChanges) {
+        setPendingNav(
+          targetPath === '/admin/invoices'
+            ? { type: 'list' }
+            : { type: 'route', target: targetPath }
+        );
+        setShowUnsavedModal(true);
+        return false;
+      }
+      return true;
+    });
+    return () => {
+      unregister();
+    };
+  }, [hasUnsavedChanges, registerGuard]);
+
+  // Guard browser back/forward button while editing/creating an invoice with unsaved changes
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    window.history.pushState({ invoiceUnsavedGuard: true }, '', window.location.href);
+
+    const handlePopState = (e: PopStateEvent) => {
+      if (bypassGuardRef.current) return;
+      e.preventDefault();
+      window.history.pushState({ invoiceUnsavedGuard: true }, '', window.location.href);
+      setPendingNav({ type: 'back' });
+      setShowUnsavedModal(true);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [hasUnsavedChanges]);
+
+  // Warn before browser tab close / reload when there are unsaved invoice edits
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedChanges]);
 
   // Export busy indicator & off-screen render target for direct row Print/PDF
   const [exportingKey, setExportingKey] = useState<string | null>(null);
@@ -365,24 +480,68 @@ export const AdminInvoices: React.FC = () => {
     setAdvanceIqd('');
     setNotes('');
     setFormError(null);
+    setInitialFormSnapshot(null);
   };
 
   const openCreateForm = () => {
-    resetForm();
+    const today = getTodayIso();
+    const rate = String(usdToIqdRate || 1500);
+    const initialRows = [makeEmptyRow()];
+
+    setEditingInvoiceId(null);
+    setEditingOriginalInvoiceId(null);
+    setSelectedCustomerId('');
+    setSelectedOrderId('');
+    setCustomerName('');
+    setInvoiceDate(today);
+    setCustomerPhone('');
+    setCustomerAddress('');
+    setExchangeRateInput(rate);
+    setRows(initialRows);
+    setDiscountUsd('');
+    setDiscountIqd('');
+    setAdvanceUsd('');
+    setAdvanceIqd('');
+    setNotes('');
+    setFormError(null);
+    setInitialFormSnapshot(
+      serializeInvoiceForm({
+        customerName: '',
+        invoiceDate: today,
+        customerPhone: '',
+        customerAddress: '',
+        exchangeRateInput: rate,
+        discountUsd: '',
+        advanceUsd: '',
+        notes: '',
+        rows: initialRows,
+      })
+    );
     setViewMode('form');
     orderApi.getOrders().then(setOrders).catch(() => {});
   };
 
   const openEditForm = (inv: AdminInvoice) => {
+    const initialDate = inv.invoiceDate || getTodayIso();
+    const initialName = inv.customerName || '';
+    const initialPhone = inv.customerPhone || '';
+    const initialAddress = inv.customerAddress || '';
+    const initialRate = String(inv.exchangeRate || usdToIqdRate || 1500);
+    const initialDiscountU = inv.discountUsd ? String(inv.discountUsd) : '';
+    const initialDiscountI = inv.discountIqd ? String(Math.round(inv.discountIqd)) : '';
+    const initialAdvanceU = inv.advancePaymentUsd ? String(inv.advancePaymentUsd) : '';
+    const initialAdvanceI = inv.advancePaymentIqd ? String(Math.round(inv.advancePaymentIqd)) : '';
+    const initialNotes = inv.notes || '';
+
     setEditingInvoiceId(inv._id || inv.invoiceId);
     setEditingOriginalInvoiceId(inv.invoiceId || null);
     setSelectedCustomerId(inv.customerId || '');
     setSelectedOrderId('');
-    setCustomerName(inv.customerName || '');
-    setInvoiceDate(inv.invoiceDate || getTodayIso());
-    setCustomerPhone(inv.customerPhone || '');
-    setCustomerAddress(inv.customerAddress || '');
-    setExchangeRateInput(String(inv.exchangeRate || usdToIqdRate || 1500));
+    setCustomerName(initialName);
+    setInvoiceDate(initialDate);
+    setCustomerPhone(initialPhone);
+    setCustomerAddress(initialAddress);
+    setExchangeRateInput(initialRate);
     const invCustomerIdKey = (inv.customerId || '').trim().toLowerCase();
     const invPhoneKey = phoneKey(inv.customerPhone);
     const invNameKey = (inv.customerName || '').trim().toLowerCase();
@@ -395,7 +554,7 @@ export const AdminInvoices: React.FC = () => {
       return false;
     });
 
-    setRows(
+    const mappedRows: EditableProductRow[] =
       inv.items && inv.items.length > 0
         ? inv.items.map((it) => {
             const matchedOrder =
@@ -427,17 +586,31 @@ export const AdminInvoices: React.FC = () => {
               quantity: String(it.quantity ?? 1),
               unitPriceUsd: it.unitPriceUsd !== undefined ? String(it.unitPriceUsd) : '',
               unitPriceIqd: it.unitPriceIqd ? String(Math.round(it.unitPriceIqd)) : '',
-              sourceCurrency: 'USD',
+              sourceCurrency: 'USD' as const,
             };
           })
-        : [makeEmptyRow()]
-    );
-    setDiscountUsd(inv.discountUsd ? String(inv.discountUsd) : '');
-    setDiscountIqd(inv.discountIqd ? String(Math.round(inv.discountIqd)) : '');
-    setAdvanceUsd(inv.advancePaymentUsd ? String(inv.advancePaymentUsd) : '');
-    setAdvanceIqd(inv.advancePaymentIqd ? String(Math.round(inv.advancePaymentIqd)) : '');
-    setNotes(inv.notes || '');
+        : [makeEmptyRow()];
+
+    setRows(mappedRows);
+    setDiscountUsd(initialDiscountU);
+    setDiscountIqd(initialDiscountI);
+    setAdvanceUsd(initialAdvanceU);
+    setAdvanceIqd(initialAdvanceI);
+    setNotes(initialNotes);
     setFormError(null);
+    setInitialFormSnapshot(
+      serializeInvoiceForm({
+        customerName: initialName,
+        invoiceDate: initialDate,
+        customerPhone: initialPhone,
+        customerAddress: initialAddress,
+        exchangeRateInput: initialRate,
+        discountUsd: initialDiscountU,
+        advanceUsd: initialAdvanceU,
+        notes: initialNotes,
+        rows: mappedRows,
+      })
+    );
     setViewMode('form');
     orderApi.getOrders().then(setOrders).catch(() => {});
   };
@@ -644,27 +817,26 @@ export const AdminInvoices: React.FC = () => {
     setAdvanceIqd(clean === '' ? '' : String(Math.round(Number(clean) * effectiveRate)));
   };
 
-  const handleSaveInvoice = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveInvoiceRecord = async (): Promise<boolean> => {
     setFormError(null);
 
     if (!customerName.trim()) {
       setFormError('Please enter the customer name.');
-      return;
+      return false;
     }
     if (rows.length === 0) {
       setFormError('Please add at least one product row.');
-      return;
+      return false;
     }
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
       if (!r.productName.trim()) {
         setFormError(`Product #${i + 1}: Please enter a product name.`);
-        return;
+        return false;
       }
       if (parsePos(r.quantity) <= 0) {
         setFormError(`Product #${i + 1}: Quantity must be greater than 0.`);
-        return;
+        return false;
       }
     }
 
@@ -682,14 +854,66 @@ export const AdminInvoices: React.FC = () => {
         setInvoices((prev) => [created, ...prev]);
         setBannerSuccess(`Invoice #${created.invoiceId} created successfully.`);
       }
-      setViewMode('list');
-      resetForm();
       setTimeout(() => setBannerSuccess(null), 4000);
+      return true;
     } catch (err: any) {
       setFormError(err?.message || 'Could not save invoice.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = await saveInvoiceRecord();
+    if (ok) {
+      setViewMode('list');
+      resetForm();
+    }
+  };
+
+  const executePendingNavigation = (nav: PendingInvoiceNav | null) => {
+    bypassGuardRef.current = true;
+    setShowUnsavedModal(false);
+    setPendingNav(null);
+    setViewMode('list');
+    resetForm();
+
+    if (nav?.type === 'route' && nav.target) {
+      navigate(nav.target);
+    } else if (nav?.type === 'back') {
+      navigate(-2);
+    }
+
+    setTimeout(() => {
+      bypassGuardRef.current = false;
+    }, 100);
+  };
+
+  const handleRequestBackToList = () => {
+    if (hasUnsavedChanges) {
+      setPendingNav({ type: 'list' });
+      setShowUnsavedModal(true);
+      return;
+    }
+    setViewMode('list');
+    resetForm();
+  };
+
+  const handleLeaveWithoutSaving = () => {
+    executePendingNavigation(pendingNav);
+  };
+
+  const handleSaveAndLeave = async () => {
+    const ok = await saveInvoiceRecord();
+    if (!ok) {
+      setShowUnsavedModal(false);
+      setPendingNav(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    executePendingNavigation(pendingNav);
   };
 
   const handleConfirmDelete = async () => {
@@ -1014,6 +1238,12 @@ export const AdminInvoices: React.FC = () => {
                     <FileText className="w-3.5 h-3.5 text-[#D4AF37]" />
                     <span>Invoice ID: #{generatedInvoiceId}</span>
                   </span>
+                  {hasUnsavedChanges && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-bold">
+                      <AlertTriangle className="w-3 h-3" />
+                      <span>Unsaved Changes</span>
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
                   Auto-generated 6-digit ID (YYMM + invoice sequence number starting from 01).
@@ -1032,10 +1262,7 @@ export const AdminInvoices: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setViewMode('list');
-                    resetForm();
-                  }}
+                  onClick={handleRequestBackToList}
                   className="px-3.5 py-2 rounded-md bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 transition"
                 >
                   <ArrowLeft className="w-4 h-4" />
@@ -1404,10 +1631,7 @@ export const AdminInvoices: React.FC = () => {
               <div className="p-5 bg-slate-50 flex flex-wrap items-center justify-end gap-3">
                 <button
                   type="button"
-                  onClick={() => {
-                    setViewMode('list');
-                    resetForm();
-                  }}
+                  onClick={handleRequestBackToList}
                   className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200 rounded-md"
                 >
                   Cancel
@@ -1530,6 +1754,82 @@ export const AdminInvoices: React.FC = () => {
             invoice={directExportInvoice}
             businessInfo={businessInfo}
           />
+        </div>
+      )}
+
+      {/* Unsaved Changes Confirmation Modal */}
+      {showUnsavedModal && (
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          data-testid="invoice-unsaved-modal"
+          onClick={() => {
+            if (!saving) {
+              setShowUnsavedModal(false);
+              setPendingNav(null);
+            }
+          }}
+        >
+          <div
+            className="bg-white rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl space-y-5 border border-slate-200/80 relative animate-scale-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-100 to-amber-200/60 text-amber-700 flex items-center justify-center flex-shrink-0 shadow-inner border border-amber-300/40">
+                <AlertTriangle className="w-6 h-6 text-amber-700" />
+              </div>
+              <div>
+                <h4 className="text-lg font-black text-slate-900 tracking-tight">Unsaved Changes</h4>
+                <p className="text-xs text-slate-500 font-medium">
+                  {editingInvoiceId
+                    ? `You have unsaved edits on Invoice #${generatedInvoiceId}`
+                    : `You have unsaved data on this new invoice`}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-gradient-to-r from-amber-50/90 to-orange-50/50 border border-amber-200/80 p-4 rounded-2xl text-xs text-amber-950 font-semibold leading-relaxed">
+              Do you want to save your invoice changes before leaving this page, or leave without saving?
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setShowUnsavedModal(false);
+                  setPendingNav(null);
+                }}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition disabled:opacity-50"
+              >
+                Stay on Page
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleLeaveWithoutSaving}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-rose-200 transition disabled:opacity-50"
+              >
+                Leave Without Saving
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSaveAndLeave}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-[#711612] to-[#8B1E1A] hover:from-[#5E120F] hover:to-[#711612] text-white transition shadow-md shadow-[#711612]/30 flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                {saving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                <span>
+                  {saving
+                    ? 'Saving...'
+                    : editingInvoiceId
+                      ? 'Update & Leave'
+                      : 'Save & Leave'}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
