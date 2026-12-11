@@ -1285,6 +1285,7 @@ export const AdminInvoices: React.FC = () => {
             }}
             onSaved={handlePaymentsSaved}
             onOpenReport={(inv) => openReportPage(inv)}
+            onViewInvoice={(inv) => setPreviewInvoice(inv)}
           />
         )}
 

@@ -16,6 +16,7 @@ import {
   FileBarChart2,
   Wallet,
   Sparkles,
+  Eye,
 } from 'lucide-react';
 import { AdminInvoice, InvoicePaymentEntry } from '../types';
 import { invoiceApi } from '../api';
@@ -38,6 +39,7 @@ interface InvoicePaymentsViewProps {
   onBack: () => void;
   onSaved: (updatedInvoice: AdminInvoice) => void;
   onOpenReport: (invoice: AdminInvoice) => void;
+  onViewInvoice: (invoice: AdminInvoice) => void;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -182,6 +184,7 @@ export const InvoicePaymentsView: React.FC<InvoicePaymentsViewProps> = ({
   onBack,
   onSaved,
   onOpenReport,
+  onViewInvoice,
 }) => {
   const navigate = useNavigate();
   const { registerGuard } = useNavigationGuard();
@@ -482,6 +485,36 @@ export const InvoicePaymentsView: React.FC<InvoicePaymentsViewProps> = ({
     onOpenReport(invoice);
   };
 
+  const livePreviewInvoice = useMemo<AdminInvoice>(() => {
+    const activeRows = paymentMode === 'full' ? rows.slice(0, 1) : rows;
+    const livePayments: InvoicePaymentEntry[] = activeRows
+      .filter((r) => parsePos(r.amountUsd) > 0 || parsePos(r.amountIqd) > 0)
+      .map((r) => {
+        const rate = Number(r.exchangeRate) >= 1 ? Number(r.exchangeRate) : baseRate;
+        const u = round2(parsePos(r.amountUsd));
+        const iqd = Math.round(parsePos(r.amountIqd)) || Math.round(u * rate);
+        return {
+          id: r.id,
+          paymentType: paymentMode,
+          amountUsd: u,
+          amountIqd: iqd,
+          exchangeRate: rate,
+          paidAt: r.paidAt || new Date().toISOString(),
+          adminNote: r.adminNote.trim(),
+        };
+      });
+
+    return {
+      ...invoice,
+      paymentMode,
+      payments: livePayments,
+      advancePaymentUsd: totalPaidUsd,
+      advancePaymentIqd: totalPaidIqd,
+      remainingBalanceUsd: remainingUsd,
+      remainingBalanceIqd: remainingIqd,
+    };
+  }, [invoice, paymentMode, rows, baseRate, totalPaidUsd, totalPaidIqd, remainingUsd, remainingIqd]);
+
   return (
     <div className="space-y-6">
       {/* Top Page Header */}
@@ -511,6 +544,15 @@ export const InvoicePaymentsView: React.FC<InvoicePaymentsViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            data-testid="payments-view-invoice-btn"
+            onClick={() => onViewInvoice(livePreviewInvoice)}
+            className="px-3.5 py-2 rounded-md bg-amber-50 hover:bg-amber-100 border border-[#D4AF37]/60 text-[#711612] text-xs font-bold flex items-center gap-1.5 transition"
+          >
+            <Eye className="w-4 h-4" />
+            <span>View Invoice</span>
+          </button>
           <button
             type="button"
             onClick={requestOpenReport}
