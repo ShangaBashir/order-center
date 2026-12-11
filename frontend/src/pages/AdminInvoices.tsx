@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, Calculator, CheckCircle2, AlertCircle, UserCheck, ArrowLeft, Package
+  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, Calculator, CheckCircle2, AlertCircle, UserCheck, ArrowLeft, Package, ExternalLink
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -870,12 +871,19 @@ export const AdminInvoices: React.FC = () => {
                                 #{inv.invoiceId}
                               </span>
                             </td>
-                            <td className="py-3.5 px-4">
-                              <div className="font-bold text-slate-900" dir="auto">
-                                {inv.customerName}
-                              </div>
+                            <td className="py-3.5 px-4 max-w-[14rem]">
+                              <Link
+                                to={`/admin/customers?${inv.customerId ? `customerId=${encodeURIComponent(inv.customerId)}&` : ''}search=${encodeURIComponent(inv.customerName)}&phone=${encodeURIComponent(inv.customerPhone || '')}`}
+                                className="font-bold text-slate-900 text-sm hover:text-[#711612] hover:underline inline-flex items-center gap-1.5 group transition-colors max-w-full"
+                                title={`View ${inv.customerName} in Customers Directory`}
+                              >
+                                <span dir="auto" className="truncate min-w-0 text-left">
+                                  {inv.customerName}
+                                </span>
+                                <ExternalLink className="w-3 h-3 text-[#711612] opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
+                              </Link>
                               {inv.customerPhone && (
-                                <div className="text-xs text-slate-400 font-mono">{inv.customerPhone}</div>
+                                <div className="text-xs text-slate-400 font-mono mt-0.5">{inv.customerPhone}</div>
                               )}
                             </td>
                             <td className="py-3.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
