@@ -377,12 +377,17 @@ export const AdminOrders: React.FC = () => {
                       {ord.status}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2.5 text-sm min-w-0">
+                  <div className="flex items-center gap-3 text-sm min-w-0">
                     {ord.productImage ? (
-                      <img src={ord.productImage} alt="" className="w-8 h-8 rounded-md object-cover border border-slate-200 bg-white flex-shrink-0" />
+                      <img
+                        src={ord.productImage}
+                        alt={ord.productName}
+                        onClick={() => openDetails(ord)}
+                        className="w-12 h-12 sm:w-14 sm:h-14 rounded-lg object-cover border border-slate-200 bg-white flex-shrink-0 shadow-xs cursor-pointer"
+                      />
                     ) : ord.productImageOmitted ? (
-                      <span title="Uploaded photo: open the order to see it" className="w-8 h-8 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center flex-shrink-0">
-                        <ImageIcon className="w-4 h-4 text-slate-400" />
+                      <span title="Uploaded photo: open the order to see it" className="w-12 h-12 sm:w-14 sm:h-14 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center flex-shrink-0">
+                        <ImageIcon className="w-5 h-5 text-slate-400" />
                       </span>
                     ) : null}
                     <span dir="auto" className="truncate font-medium text-slate-700 text-left" title={ord.productName}>{ord.productName}</span>
@@ -492,15 +497,16 @@ export const AdminOrders: React.FC = () => {
                         <div className="text-xs text-slate-400 font-mono mt-0.5">{ord.phone}</div>
                       </td>
                       <td className="py-4 px-3 max-w-[14rem] font-medium text-sm">
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex items-center gap-3 min-w-0">
                           {ord.productImage ? (
                             <img
                               src={ord.productImage}
-                              alt=""
-                              className="w-8 h-8 rounded-md object-cover border border-slate-200 bg-white flex-shrink-0 shadow-2xs"
+                              alt={ord.productName}
+                              onClick={() => openDetails(ord)}
+                              className="w-10 h-10 rounded-lg object-cover border border-slate-200 bg-white flex-shrink-0 shadow-xs cursor-pointer hover:ring-2 hover:ring-[#711612]/40 transition"
                             />
                           ) : ord.productImageOmitted ? (
-                            <span title="Uploaded photo: open the order to see it" className="w-8 h-8 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center flex-shrink-0">
+                            <span title="Uploaded photo: open the order to see it" className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center flex-shrink-0">
                               <ImageIcon className="w-4 h-4 text-slate-400" />
                             </span>
                           ) : null}

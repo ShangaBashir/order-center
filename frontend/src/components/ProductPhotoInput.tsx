@@ -28,6 +28,7 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
 
   const [dragActive, setDragActive] = useState(false);
   const [imageError, setImageError] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState<boolean>(() => isUploadedBase64);
   const [processing, setProcessing] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [linkInput, setLinkInput] = useState(() => (isUploadedBase64 ? '' : value || ''));
@@ -39,11 +40,14 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
     if (value && value.startsWith('data:image')) {
       setMode('upload');
       setLinkInput('');
+      setImageLoaded(true);
     } else if (value) {
       setMode('link');
       setLinkInput(value);
+      setImageLoaded(false);
     } else {
       setLinkInput('');
+      setImageLoaded(false);
     }
   }, [value]);
 
@@ -73,6 +77,7 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
 
   const handleLinkChange = (url: string) => {
     setImageError(false);
+    setImageLoaded(false);
     setLinkInput(url);
     onChange(url.trim());
   };
@@ -80,6 +85,8 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
   const handleClear = () => {
     setLinkInput('');
     setImageError(false);
+    setImageLoaded(false);
+    setUploadError('');
     onChange('');
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -87,51 +94,58 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
   };
 
   const hasPhoto = !!value && value.trim().length > 0;
+  // Hide link input, upload dropzone, and toggle as soon as an uploaded image is attached
+  // or a pasted/entered image link has loaded successfully.
+  const photoConfirmed = hasPhoto && !imageError && (isUploadedBase64 || imageLoaded);
 
   return (
     <div className="sm:col-span-2 space-y-2.5">
-      {/* Header with Mode Toggle */}
+      {/* Header with Mode Toggle (toggle & hint hide once photo is attached) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <label className="block text-xs font-bold text-slate-700">
             {label} {required && <span className="text-red-500 font-bold">*</span>}
           </label>
-          <span className="text-[11px] text-slate-500">
-            Choose 1 option: provide a photo by web link or by uploading.
-          </span>
+          {!photoConfirmed && (
+            <span className="text-[11px] text-slate-500">
+              Choose 1 option: provide a photo by web link or by uploading.
+            </span>
+          )}
         </div>
 
-        {/* 2-Option Selector: By Link vs By Upload */}
-        <div className="inline-flex p-1 bg-slate-100 rounded-lg border border-slate-200/80 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setMode('link')}
-            className={`px-3 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all ${
-              mode === 'link'
-                ? 'bg-white text-[#711612] shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Link2 className="w-3.5 h-3.5" />
-            <span>By Link</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('upload')}
-            className={`px-3 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all ${
-              mode === 'upload'
-                ? 'bg-white text-[#711612] shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>By Upload</span>
-          </button>
-        </div>
+        {/* 2-Option Selector: By Link vs By Upload (hidden once photo is attached) */}
+        {!photoConfirmed && (
+          <div className="inline-flex p-1 bg-slate-100 rounded-lg border border-slate-200/80 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setMode('link')}
+              className={`px-3 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all ${
+                mode === 'link'
+                  ? 'bg-white text-[#711612] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>By Link</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('upload')}
+              className={`px-3 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all ${
+                mode === 'upload'
+                  ? 'bg-white text-[#711612] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>By Upload</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Option 1: By Link */}
-      {mode === 'link' && (
+      {/* Option 1: By Link (hidden once photo is attached) */}
+      {!photoConfirmed && mode === 'link' && (
         <div className="space-y-1">
           <div className="relative">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
@@ -161,8 +175,8 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
         </div>
       )}
 
-      {/* Option 2: By Upload */}
-      {mode === 'upload' && (
+      {/* Option 2: By Upload (hidden once photo is attached) */}
+      {!photoConfirmed && mode === 'upload' && (
         <div>
           <input
             ref={fileInputRef}
@@ -186,8 +200,6 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
             className={`border-2 border-dashed rounded-xl p-4 text-center cursor-pointer transition-all ${
               dragActive
                 ? 'border-[#711612] bg-[#711612]/5'
-                : hasPhoto && isUploadedBase64
-                ? 'border-emerald-300 bg-emerald-50/20 hover:border-emerald-400'
                 : 'border-slate-300 hover:border-[#711612] bg-slate-50/70 hover:bg-slate-50'
             }`}
           >
@@ -195,7 +207,7 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
               <Upload className="w-5 h-5" />
             </div>
             <p className="text-xs font-bold text-slate-700">
-              {processing ? 'Preparing photo…' : hasPhoto && isUploadedBase64 ? 'Click or drag to replace uploaded photo' : 'Click to upload product photo or drag & drop'}
+              {processing ? 'Preparing photo…' : 'Click to upload product photo or drag & drop'}
             </p>
             <p className="text-[11px] text-slate-400 mt-0.5">PNG, JPG, WEBP, or SVG. Large photos are resized automatically.</p>
           </div>
@@ -207,8 +219,8 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
 
       {/* Live Preview Card */}
       {hasPhoto && (
-        <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
-          <div className="w-14 h-14 rounded-lg overflow-hidden border border-slate-200 bg-white flex-shrink-0 flex items-center justify-center relative">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200">
+          <div className="w-16 h-16 rounded-lg overflow-hidden border border-slate-200 bg-white flex-shrink-0 flex items-center justify-center relative">
             {imageError ? (
               <div className="text-center p-1 text-[9px] text-red-500 font-bold flex flex-col items-center">
                 <ImageIcon className="w-4 h-4 mb-0.5" />
@@ -219,13 +231,20 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
                 src={value}
                 alt="Product Preview"
                 className="w-full h-full object-cover"
-                onError={() => setImageError(true)}
+                onLoad={() => {
+                  setImageError(false);
+                  setImageLoaded(true);
+                }}
+                onError={() => {
+                  setImageLoaded(false);
+                  setImageError(true);
+                }}
               />
             )}
           </div>
 
           <div className="flex-1 min-w-0">
-            <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+            <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5 flex-wrap">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
               <span>Product photo attached</span>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-200/80 text-slate-700 uppercase">
@@ -240,7 +259,7 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
           <button
             type="button"
             onClick={handleClear}
-            className="px-2.5 py-1 text-xs font-bold text-red-600 hover:bg-red-50 rounded-lg transition"
+            className="px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition flex-shrink-0"
           >
             Remove
           </button>

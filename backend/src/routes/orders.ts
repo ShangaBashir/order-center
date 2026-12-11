@@ -69,14 +69,8 @@ const parseValidRate = (value: unknown, fallback: number): number | null => {
   return n;
 };
 
-// Admin order list: photo links stay (small), uploaded photo data is replaced by a marker
-const forAdminList = (order: any) => {
-  const img = typeof order.productImage === 'string' ? order.productImage : '';
-  if (img.startsWith('data:')) {
-    return { ...order, productImage: '', productImageOmitted: true };
-  }
-  return order;
-};
+// Admin order list: keep all product images (links and uploaded photos) so thumbnails render on all screens
+const forAdminList = (order: any) => order;
 
 // Failed claim attempts: 20 per account per hour
 const claimFailures = new RateLimiter(20, 60 * 60 * 1000);

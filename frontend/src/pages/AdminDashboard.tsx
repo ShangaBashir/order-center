@@ -230,6 +230,14 @@ export const AdminDashboard: React.FC = () => {
             ) : (
               paginatedOrders.map(ord => (
                 <div key={ord.orderId} className="px-4 py-3 flex items-center gap-3">
+                  {ord.productImage && (
+                    <img
+                      src={ord.productImage}
+                      alt={ord.productName}
+                      onClick={() => openFull(ord, setSelectedOrder)}
+                      className="w-12 h-12 rounded-lg object-cover border border-slate-200 bg-white flex-shrink-0 shadow-xs cursor-pointer"
+                    />
+                  )}
                   <div className="flex-1 min-w-0 space-y-0.5">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="font-mono font-bold text-[#711612] text-xs whitespace-nowrap">{ord.orderId}</span>
@@ -292,8 +300,18 @@ export const AdminDashboard: React.FC = () => {
                         <div dir="auto" className="font-semibold text-slate-900 truncate max-w-[12rem] text-left" title={ord.customerName}>{ord.customerName}</div>
                         <div className="text-[10px] text-slate-400">{ord.phone}</div>
                       </td>
-                      <td className="py-3.5 px-4 max-w-xs truncate font-medium">
-                        {ord.productName}
+                      <td className="py-3.5 px-4 max-w-xs font-medium">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {ord.productImage && (
+                            <img
+                              src={ord.productImage}
+                              alt={ord.productName}
+                              onClick={() => openFull(ord, setSelectedOrder)}
+                              className="w-9 h-9 rounded-md object-cover border border-slate-200 bg-white flex-shrink-0 shadow-xs cursor-pointer"
+                            />
+                          )}
+                          <span className="truncate">{ord.productName}</span>
+                        </div>
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex flex-col gap-0.5">
