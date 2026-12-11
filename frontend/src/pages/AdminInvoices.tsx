@@ -72,12 +72,11 @@ const computeNextInvoiceId = (
 
 const orderToInvoiceRows = (ord: AdminOrder, fallbackRate: number): EditableProductRow[] => {
   const qty = ord.quantity && ord.quantity > 0 ? ord.quantity : 1;
-  const rate = ord.sellingExchangeRate || ord.exchangeRate || fallbackRate || 1500;
-  const rawUnitUsd = ord.sellingPriceUsd ?? ord.productPrice ?? 0;
-  const unitUsd = rawUnitUsd > 0 ? round2(rawUnitUsd) : (ord.totalPrice > 0 ? round2(ord.totalPrice / qty) : 0);
+  const rate = ord.costExchangeRate || ord.exchangeRate || fallbackRate || 1500;
+  const unitUsd = round2(ord.costPriceUsd ?? 0);
   const unitIqd =
-    ord.sellingPriceIqd !== undefined && ord.sellingPriceIqd > 0
-      ? Math.round(ord.sellingPriceIqd)
+    ord.costPriceIqd !== undefined && ord.costPriceIqd > 0
+      ? Math.round(ord.costPriceIqd)
       : Math.round(unitUsd * rate);
 
   const metaParts = [
@@ -95,12 +94,29 @@ const orderToInvoiceRows = (ord: AdminOrder, fallbackRate: number): EditableProd
       orderMeta: metaParts.join(' · '),
       productName: ord.productName || '',
       quantity: String(qty),
-      unitPriceUsd: unitUsd > 0 ? String(unitUsd) : '',
-      unitPriceIqd: unitIqd > 0 ? String(unitIqd) : '',
-      sourceCurrency: ord.sellingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+      unitPriceUsd: String(unitUsd),
+      unitPriceIqd: unitIqd > 0 ? String(unitIqd) : '0',
+      sourceCurrency: ord.costSourceCurrency === 'IQD' ? 'IQD' : 'USD',
     },
   ];
 };
+
+const rowMatchesOrder = (row: EditableProductRow, ord: AdminOrder): boolean => {
+  if (row.sourceOrderId && ord.orderId) {
+    return row.sourceOrderId.toLowerCase() === ord.orderId.toLowerCase();
+  }
+  if (!row.sourceOrderId) {
+    const rowName = row.productName.trim().toLowerCase();
+    const ordName = (ord.productName || '').trim().toLowerCase();
+    if (rowName && ordName && rowName === ordName && parsePos(row.quantity) === (ord.quantity || 1)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const isOrderInRows = (ord: AdminOrder, currentRows: EditableProductRow[]): boolean =>
+  currentRows.some((r) => rowMatchesOrder(r, ord));
 
 const makeEmptyRow = (): EditableProductRow => ({
   id: `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
@@ -250,6 +266,7 @@ export const AdminInvoices: React.FC = () => {
       const uUsd = round2(parsePos(r.unitPriceUsd));
       const uIqd = Math.round(parsePos(r.unitPriceIqd));
       return {
+        ...(r.sourceOrderId ? { sourceOrderId: r.sourceOrderId } : {}),
         productName: r.productName.trim(),
         quantity: qty,
         unitPriceUsd: uUsd,
@@ -341,16 +358,53 @@ export const AdminInvoices: React.FC = () => {
     setCustomerPhone(inv.customerPhone || '');
     setCustomerAddress(inv.customerAddress || '');
     setExchangeRateInput(String(inv.exchangeRate || usdToIqdRate || 1500));
+    const invCustomerIdKey = (inv.customerId || '').trim().toLowerCase();
+    const invPhoneKey = phoneKey(inv.customerPhone);
+    const invNameKey = (inv.customerName || '').trim().toLowerCase();
+    const candidateOrders = orders.filter((ord) => {
+      const ordCid = (ord.customerId || '').trim().toLowerCase();
+      if (invCustomerIdKey && ordCid && ordCid === invCustomerIdKey) return true;
+      const ordP = phoneKey(ord.phone);
+      if (invPhoneKey.length >= 7 && ordP === invPhoneKey) return true;
+      if (invNameKey && (ord.customerName || '').trim().toLowerCase() === invNameKey) return true;
+      return false;
+    });
+
     setRows(
       inv.items && inv.items.length > 0
-        ? inv.items.map((it) => ({
-            id: `row-${Math.random().toString(36).slice(2, 9)}`,
-            productName: it.productName || '',
-            quantity: String(it.quantity ?? 1),
-            unitPriceUsd: it.unitPriceUsd ? String(it.unitPriceUsd) : '',
-            unitPriceIqd: it.unitPriceIqd ? String(Math.round(it.unitPriceIqd)) : '',
-            sourceCurrency: 'USD',
-          }))
+        ? inv.items.map((it) => {
+            const matchedOrder =
+              (it.sourceOrderId
+                ? orders.find((o) => o.orderId.toLowerCase() === it.sourceOrderId!.toLowerCase())
+                : null) ||
+              candidateOrders.find(
+                (o) =>
+                  (o.productName || '').trim().toLowerCase() === (it.productName || '').trim().toLowerCase() &&
+                  (o.quantity || 1) === (it.quantity ?? 1)
+              ) ||
+              null;
+            const metaParts = matchedOrder
+              ? [
+                  matchedOrder.orderId,
+                  matchedOrder.shippingMethod,
+                  matchedOrder.originCountry && matchedOrder.destinationCountry
+                    ? `${matchedOrder.originCountry} → ${matchedOrder.destinationCountry}`
+                    : '',
+                  matchedOrder.status,
+                ].filter(Boolean)
+              : [];
+
+            return {
+              id: `row-${Math.random().toString(36).slice(2, 9)}`,
+              sourceOrderId: it.sourceOrderId || matchedOrder?.orderId,
+              orderMeta: metaParts.length > 0 ? metaParts.join(' · ') : undefined,
+              productName: it.productName || '',
+              quantity: String(it.quantity ?? 1),
+              unitPriceUsd: it.unitPriceUsd !== undefined ? String(it.unitPriceUsd) : '',
+              unitPriceIqd: it.unitPriceIqd ? String(Math.round(it.unitPriceIqd)) : '',
+              sourceCurrency: 'USD',
+            };
+          })
         : [makeEmptyRow()]
     );
     setDiscountUsd(inv.discountUsd ? String(inv.discountUsd) : '');
@@ -407,12 +461,11 @@ export const AdminInvoices: React.FC = () => {
   };
 
   const appendOrderToInvoice = (ord: AdminOrder) => {
-    const alreadyInRows = rows.some((r) => r.sourceOrderId === ord.orderId);
-    if (alreadyInRows) return;
+    if (isOrderInRows(ord, rows)) return;
 
     const hasNoDataYet =
       rows.length === 1 && !rows[0].productName.trim() && !rows[0].unitPriceUsd && !rows[0].unitPriceIqd;
-    const orderRate = ord.sellingExchangeRate || ord.exchangeRate || effectiveRate;
+    const orderRate = ord.costExchangeRate || ord.exchangeRate || effectiveRate;
     if (hasNoDataYet && orderRate >= 1 && orderRate <= 1000000) {
       setExchangeRateInput(String(orderRate));
     }
@@ -448,9 +501,9 @@ export const AdminInvoices: React.FC = () => {
 
   // Toggle / append another order of the selected customer into the product rows
   const handleToggleOrderRow = (ord: AdminOrder) => {
-    const alreadyInRows = rows.some((r) => r.sourceOrderId === ord.orderId);
+    const alreadyInRows = isOrderInRows(ord, rows);
     if (alreadyInRows) {
-      const filtered = rows.filter((r) => r.sourceOrderId !== ord.orderId);
+      const filtered = rows.filter((r) => !rowMatchesOrder(r, ord));
       const nextRows = filtered.length > 0 ? filtered : [makeEmptyRow()];
       setRows(nextRows);
       if (nextRows.every((r) => !r.sourceOrderId)) {
@@ -482,7 +535,7 @@ export const AdminInvoices: React.FC = () => {
 
   const handleFillAllCustomerOrders = () => {
     if (customerOrders.length === 0) return;
-    const firstRate = customerOrders[0].sellingExchangeRate || customerOrders[0].exchangeRate || effectiveRate;
+    const firstRate = customerOrders[0].costExchangeRate || customerOrders[0].exchangeRate || effectiveRate;
     if (firstRate >= 1 && firstRate <= 1000000) {
       setExchangeRateInput(String(firstRate));
     }
@@ -1046,12 +1099,12 @@ export const AdminInvoices: React.FC = () => {
                             >
                               <option value="">-- Select an order to add as a new row --</option>
                               {customerOrders.map((ord) => {
-                                const unitUsd = ord.sellingPriceUsd ?? ord.productPrice ?? 0;
-                                const isAdded = rows.some((r) => r.sourceOrderId === ord.orderId);
+                                const costUsd = round2(ord.costPriceUsd ?? 0);
+                                const isAdded = isOrderInRows(ord, rows);
                                 return (
                                   <option key={ord.orderId} value={ord.orderId} disabled={isAdded}>
                                     {isAdded ? '✓ [Added] ' : '+ '}
-                                    {ord.orderId} — {ord.productName} (Qty: {ord.quantity || 1} · ${unitUsd.toFixed(2)} · {ord.status})
+                                    {ord.orderId} — {ord.productName} (Qty: {ord.quantity || 1} · Cost: ${costUsd.toFixed(2)} · {ord.status})
                                   </option>
                                 );
                               })}
@@ -1060,7 +1113,7 @@ export const AdminInvoices: React.FC = () => {
                             {customerOrders.length > 1 && (
                               <div className="flex flex-wrap gap-1.5 pt-0.5">
                                 {customerOrders.map((ord) => {
-                                  const isAdded = rows.some((r) => r.sourceOrderId === ord.orderId);
+                                  const isAdded = isOrderInRows(ord, rows);
                                   return (
                                     <button
                                       key={ord.orderId}

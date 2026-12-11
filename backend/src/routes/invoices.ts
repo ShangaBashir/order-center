@@ -144,6 +144,9 @@ async function buildValidatedInvoicePayload(
     const totalIqd = Math.round(qty * finalUnitIqd);
 
     cleanItems.push({
+      ...(typeof row.sourceOrderId === 'string' && row.sourceOrderId.trim()
+        ? { sourceOrderId: row.sourceOrderId.trim() }
+        : {}),
       productName,
       quantity: Math.round(qty * 1000) / 1000,
       unitPriceUsd: finalUnitUsd,

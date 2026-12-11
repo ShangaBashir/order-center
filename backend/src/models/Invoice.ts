@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 
 export interface IInvoiceItem {
+  sourceOrderId?: string;
   productName: string;
   quantity: number;
   unitPriceUsd: number;
@@ -34,6 +35,7 @@ export interface IInvoice {
 
 const invoiceItemSchema = new mongoose.Schema(
   {
+    sourceOrderId: { type: String, default: '', trim: true },
     productName: { type: String, required: true, trim: true },
     quantity: { type: Number, required: true, min: 0.001, default: 1 },
     unitPriceUsd: { type: Number, required: true, min: 0, default: 0 },

@@ -368,6 +368,7 @@ export interface Customer {
 }
 
 export interface InvoiceItem {
+  sourceOrderId?: string;
   productName: string;
   quantity: number;
   unitPriceUsd: number;
