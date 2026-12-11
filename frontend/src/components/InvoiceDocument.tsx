@@ -606,6 +606,16 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                   }}
                 />
 
+                {/* Body content wrapper: top-aligned on Page 1, vertically centered in the middle on Page 2+ */}
+                <div
+                  style={{
+                    flex: 1,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: isFirstPage ? 'flex-start' : 'center',
+                  }}
+                >
+
                 {/* C. PRODUCTS TABLE (Shown on pages containing product rows) */}
                 {slice.showItemsTable && (
                   <div style={{ marginTop: '22px' }}>
@@ -1060,6 +1070,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     </div>
                   </div>
                 )}
+                </div>
               </div>
 
               {/* G. FOOTER — ONLY ON THE LAST PAGE */}
