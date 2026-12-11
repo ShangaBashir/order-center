@@ -184,17 +184,29 @@ const paginateInvoice = (
     currentPage.showSummary = true;
     currentPage.usedHeight += SUMMARY_H;
 
-    // 3. Place Payment Trail Card
-    if (currentPage.usedHeight + PAYMENT_TRAIL_H > maxForCurrent() && currentPage.usedHeight > 0) {
+    // 3. Place Payment Trail Card — ALWAYS kept together on the same page with Notes
+    const trimmedNotes = (rawNotes || '').trim();
+    const allNoteLines = trimmedNotes.length > 0 ? wrapNoteLines(trimmedNotes) : [];
+    const totalNotesHeight =
+      allNoteLines.length > 0 ? NOTES_OVERHEAD_H + allNoteLines.length * NOTE_LINE_H : 0;
+    const requiredNotesHeightForPair =
+      allNoteLines.length === 0
+        ? 0
+        : PAYMENT_TRAIL_H + totalNotesHeight <= PAGE_NEXT_WITH_FOOTER
+          ? totalNotesHeight
+          : NOTES_OVERHEAD_H + Math.min(allNoteLines.length, 2) * NOTE_LINE_H;
+
+    if (
+      currentPage.usedHeight + PAYMENT_TRAIL_H + requiredNotesHeightForPair > maxForCurrent() &&
+      currentPage.usedHeight > 0
+    ) {
       pushAndStartNextPage();
     }
     currentPage.showPaymentTrail = true;
     currentPage.usedHeight += PAYMENT_TRAIL_H;
 
-    // 4. Paginate Notes Lines across pages cleanly
-    const trimmedNotes = (rawNotes || '').trim();
-    if (trimmedNotes.length > 0) {
-      const allNoteLines = wrapNoteLines(trimmedNotes);
+    // 4. Paginate Notes Lines across pages cleanly (always starting on the same page as Payment Trail)
+    if (allNoteLines.length > 0) {
       let lineIdx = 0;
       let firstNotesChunk = true;
 
@@ -202,7 +214,7 @@ const paginateInvoice = (
         const available = maxForCurrent() - currentPage.usedHeight - NOTES_OVERHEAD_H;
         const linesFit = Math.floor(available / NOTE_LINE_H);
 
-        if (linesFit < 1 && currentPage.usedHeight > 0) {
+        if (linesFit < 1 && currentPage.usedHeight > 0 && !firstNotesChunk) {
           pushAndStartNextPage();
           continue;
         }
