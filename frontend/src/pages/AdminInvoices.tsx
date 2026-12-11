@@ -71,27 +71,51 @@ const computeNextInvoiceId = (
 };
 
 const orderToInvoiceRows = (ord: AdminOrder, fallbackRate: number): EditableProductRow[] => {
-  const qty = ord.quantity && ord.quantity > 0 ? ord.quantity : 1;
-  const rate = ord.costExchangeRate || ord.exchangeRate || fallbackRate || 1500;
-  const unitUsd = round2(ord.costPriceUsd ?? 0);
-  const unitIqd =
-    ord.costPriceIqd !== undefined && ord.costPriceIqd > 0
-      ? Math.round(ord.costPriceIqd)
-      : Math.round(unitUsd * rate);
-
+  const baseRate = ord.costExchangeRate || ord.exchangeRate || fallbackRate || 1500;
   const metaParts = [
     ord.orderId,
     ord.shippingMethod,
     ord.originCountry && ord.destinationCountry ? `${ord.originCountry} → ${ord.destinationCountry}` : '',
     ord.status,
   ].filter(Boolean);
+  const metaStr = metaParts.join(' · ');
+
+  if (Array.isArray(ord.items) && ord.items.length > 0) {
+    return ord.items.map((it, idx) => {
+      const qty = it.quantity && it.quantity > 0 ? it.quantity : 1;
+      const rate = it.costExchangeRate || baseRate;
+      const unitUsd = round2(it.costPriceUsd ?? 0);
+      const unitIqd =
+        it.costPriceIqd !== undefined && it.costPriceIqd > 0
+          ? Math.round(it.costPriceIqd)
+          : Math.round(unitUsd * rate);
+      return {
+        id: `row-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        sourceOrderId: ord.orderId,
+        rowKind: 'product',
+        orderMeta: metaStr,
+        productName: it.productName || '',
+        quantity: String(qty),
+        unitPriceUsd: String(unitUsd),
+        unitPriceIqd: unitIqd > 0 ? String(unitIqd) : '0',
+        sourceCurrency: it.costSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+      };
+    });
+  }
+
+  const qty = ord.quantity && ord.quantity > 0 ? ord.quantity : 1;
+  const unitUsd = round2(ord.costPriceUsd ?? 0);
+  const unitIqd =
+    ord.costPriceIqd !== undefined && ord.costPriceIqd > 0
+      ? Math.round(ord.costPriceIqd)
+      : Math.round(unitUsd * baseRate);
 
   return [
     {
       id: `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
       sourceOrderId: ord.orderId,
       rowKind: 'product',
-      orderMeta: metaParts.join(' · '),
+      orderMeta: metaStr,
       productName: ord.productName || '',
       quantity: String(qty),
       unitPriceUsd: String(unitUsd),
@@ -1099,12 +1123,20 @@ export const AdminInvoices: React.FC = () => {
                             >
                               <option value="">-- Select an order to add as a new row --</option>
                               {customerOrders.map((ord) => {
-                                const costUsd = round2(ord.costPriceUsd ?? 0);
+                                const hasMulti = Array.isArray(ord.items) && ord.items.length > 1;
+                                const costDisplay = hasMulti
+                                  ? round2(ord.items!.reduce((s, it) => s + (it.quantity || 1) * (it.costPriceUsd || 0), 0))
+                                  : round2(ord.costPriceUsd ?? 0);
                                 const isAdded = isOrderInRows(ord, rows);
                                 return (
                                   <option key={ord.orderId} value={ord.orderId} disabled={isAdded}>
                                     {isAdded ? '✓ [Added] ' : '+ '}
-                                    {ord.orderId} — {ord.productName} (Qty: {ord.quantity || 1} · Cost: ${costUsd.toFixed(2)} · {ord.status})
+                                    {ord.orderId} — {ord.productName} (
+                                    {hasMulti
+                                      ? `${ord.items!.length} products · Total Cost: $${costDisplay.toFixed(2)}`
+                                      : `Qty: ${ord.quantity || 1} · Cost: $${costDisplay.toFixed(2)}`}
+                                    {' · '}
+                                    {ord.status})
                                   </option>
                                 );
                               })}

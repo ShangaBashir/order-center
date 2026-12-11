@@ -27,6 +27,7 @@ export interface OrderData {
   productName: string;
   productUrl: string;
   productImage: string;
+  items?: any[];
   quantity: number;
   productPrice: number;
   shippingWeightKg?: number;
@@ -461,6 +462,7 @@ class MemoryStore {
       productName: data.productName || '',
       productUrl: data.productUrl || '',
       productImage: data.productImage || '',
+      ...(Array.isArray(data.items) && data.items.length > 0 ? { items: data.items } : {}),
       quantity: Number(data.quantity) || 1,
       productPrice: Number(data.productPrice) || 0,
       shippingWeightKg: Number(data.shippingWeightKg) || 0,
@@ -494,9 +496,9 @@ class MemoryStore {
       ...(data.discountExchangeRate ? { discountExchangeRate: Number(data.discountExchangeRate) } : {}),
       discountFullAmount: data.discountFullAmount !== undefined ? Boolean(data.discountFullAmount) : true,
       discountSourceCurrency: data.discountSourceCurrency === 'IQD' ? 'IQD' : 'USD',
-      originCountry: data.originCountry || 'China',
-      destinationCountry: data.destinationCountry || 'Iraq',
-      shippingMethod: data.shippingMethod || 'Express Air',
+      originCountry: data.originCountry ?? '',
+      destinationCountry: data.destinationCountry ?? '',
+      shippingMethod: data.shippingMethod ?? '',
       trackingNumber: data.trackingNumber || '',
       estimatedDelivery: data.estimatedDelivery || '',
       approximateDeliveryDate: data.approximateDeliveryDate || '',

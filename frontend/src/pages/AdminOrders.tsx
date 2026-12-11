@@ -391,12 +391,21 @@ export const AdminOrders: React.FC = () => {
                       </span>
                     ) : null}
                     <span dir="auto" className="truncate font-medium text-slate-700 text-left" title={ord.productName}>{ord.productName}</span>
+                    {ord.items && ord.items.length > 1 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-[#711612] border border-[#D4AF37]/50 whitespace-nowrap flex-shrink-0">
+                        {ord.items.length} products
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs text-slate-500">
                       <span className="font-bold text-slate-800 text-sm">{formatPriceWithIqd(ord.totalPrice).combinedStr}</span>
-                      <span className="mx-1.5">·</span>
-                      <span>Est. {formatDisplayDate(ord.estimatedDelivery)}</span>
+                      {ord.estimatedDelivery && (
+                        <>
+                          <span className="mx-1.5">·</span>
+                          <span>Est. {formatDisplayDate(ord.estimatedDelivery)}</span>
+                        </>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <button
@@ -511,6 +520,11 @@ export const AdminOrders: React.FC = () => {
                             </span>
                           ) : null}
                           <span className="truncate">{ord.productName}</span>
+                          {ord.items && ord.items.length > 1 && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-[#711612] border border-[#D4AF37]/50 whitespace-nowrap flex-shrink-0">
+                              {ord.items.length} products
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="py-4 px-3 font-bold text-slate-800 text-sm">
@@ -524,14 +538,20 @@ export const AdminOrders: React.FC = () => {
                           <span className="text-[10px] text-slate-500 font-mono font-medium">
                             {formatDateTime(ord.updatedAt || ord.createdAt || (ord.statusHistory && ord.statusHistory[ord.statusHistory.length - 1]?.date))}
                           </span>
-                          <span className="2xl:hidden text-[11px] text-slate-600 font-medium">
-                            Est. {formatDisplayDate(ord.estimatedDelivery)}
-                            {ord.approximateDeliveryDate && <span className="text-amber-800 font-semibold"> · Close: {formatDisplayDate(ord.approximateDeliveryDate)}</span>}
-                          </span>
+                          {(ord.estimatedDelivery || ord.approximateDeliveryDate) && (
+                            <span className="2xl:hidden text-[11px] text-slate-600 font-medium">
+                              {ord.estimatedDelivery ? `Est. ${formatDisplayDate(ord.estimatedDelivery)}` : ''}
+                              {ord.approximateDeliveryDate && (
+                                <span className="text-amber-800 font-semibold">
+                                  {ord.estimatedDelivery ? ' · ' : ''}Close: {formatDisplayDate(ord.approximateDeliveryDate)}
+                                </span>
+                              )}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="py-4 px-3 font-medium text-slate-700 text-sm hidden 2xl:table-cell">
-                        <div>{formatDisplayDate(ord.estimatedDelivery)}</div>
+                        <div>{ord.estimatedDelivery ? formatDisplayDate(ord.estimatedDelivery) : '—'}</div>
                         {ord.approximateDeliveryDate && (
                           <div className="text-[11px] text-amber-800 font-semibold mt-0.5">
                             Close: {formatDisplayDate(ord.approximateDeliveryDate)}

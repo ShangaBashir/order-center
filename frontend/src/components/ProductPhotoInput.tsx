@@ -104,7 +104,12 @@ export const ProductPhotoInput: React.FC<ProductPhotoInputProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <label className="block text-xs font-bold text-slate-700">
-            {label} {required && <span className="text-red-500 font-bold">*</span>}
+            {label}{' '}
+            {required ? (
+              <span className="text-red-500 font-bold">*</span>
+            ) : (
+              <span className="text-[10px] text-slate-400 font-normal">(Optional)</span>
+            )}
           </label>
           {!photoConfirmed && (
             <span className="text-[11px] text-slate-500">

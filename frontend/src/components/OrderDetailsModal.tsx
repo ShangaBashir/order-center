@@ -140,7 +140,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
             </div>
             <div>
               <div className="text-[11px] text-slate-400 uppercase tracking-wider font-semibold">Est. Delivery</div>
-              <div className="text-sm font-semibold text-slate-700 mt-0.5">{formatDisplayDate(order.estimatedDelivery)}</div>
+              <div className="text-sm font-semibold text-slate-700 mt-0.5">{order.estimatedDelivery ? formatDisplayDate(order.estimatedDelivery) : '—'}</div>
               {order.approximateDeliveryDate && (
                 <div className="text-[11px] text-amber-800 font-semibold mt-0.5">
                   Close Date: {formatDisplayDate(order.approximateDeliveryDate)}
@@ -192,10 +192,10 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
                 <span>SHIPPING INFORMATION</span>
               </div>
               <div className="text-sm space-y-2 text-slate-700">
-                <div><span className="font-semibold text-slate-900">Origin:</span> {order.originCountry}</div>
-                <div><span className="font-semibold text-slate-900">Destination:</span> {order.destinationCountry}</div>
-                <div><span className="font-semibold text-slate-900">Shipping Method:</span> {order.shippingMethod}</div>
-                <div><span className="font-semibold text-slate-900">Est. Delivery:</span> {formatDisplayDate(order.estimatedDelivery)}</div>
+                <div><span className="font-semibold text-slate-900">Origin:</span> {order.originCountry || '—'}</div>
+                <div><span className="font-semibold text-slate-900">Destination:</span> {order.destinationCountry || '—'}</div>
+                <div><span className="font-semibold text-slate-900">Shipping Method:</span> {order.shippingMethod || '—'}</div>
+                <div><span className="font-semibold text-slate-900">Est. Delivery:</span> {order.estimatedDelivery ? formatDisplayDate(order.estimatedDelivery) : '—'}</div>
               </div>
             </div>
           </div>
@@ -205,9 +205,12 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
             <div className="flex items-center justify-between border-b pb-2 text-[#711612] font-bold text-sm">
               <div className="flex items-center gap-2">
                 <Package className="w-4 h-4" />
-                <span>PRODUCT INFORMATION</span>
+                <span>
+                  PRODUCT INFORMATION
+                  {order.items && order.items.length > 1 ? ` (${order.items.length} PRODUCTS)` : ''}
+                </span>
               </div>
-              {order.productUrl && (
+              {(!order.items || order.items.length <= 1) && order.productUrl && (
                 <a
                   href={safeUrl(order.productUrl)}
                   target="_blank"
@@ -220,6 +223,80 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
               )}
             </div>
 
+            {order.items && order.items.length > 1 ? (
+              <div className="space-y-4">
+                {order.items.map((it, idx) => (
+                  <div key={idx} className="p-4 rounded-lg border border-slate-200 bg-slate-50/50 space-y-3">
+                    <div className="flex items-start gap-3">
+                      {it.productImage && (
+                        <div className="w-16 h-16 rounded-lg overflow-hidden border border-slate-200 bg-white flex-shrink-0 shadow-xs">
+                          <img src={it.productImage} alt={it.productName} className="w-full h-full object-cover" />
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded bg-[#711612]/10 text-[#711612] text-[10px] font-bold uppercase">
+                            Product #{idx + 1}
+                          </span>
+                          <h4 className="font-bold text-slate-900 text-sm">{it.productName}</h4>
+                        </div>
+                        {it.productUrl && (
+                          <a
+                            href={safeUrl(it.productUrl)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-[#711612] hover:underline font-semibold inline-flex items-center gap-1 mt-1"
+                          >
+                            <span>View Store Product Link</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                      <div className="text-right font-mono flex-shrink-0">
+                        <div className="text-[10px] uppercase font-bold text-slate-400">Item Total</div>
+                        <div className="text-sm font-extrabold text-[#711612]">${(it.totalPrice || 0).toFixed(2)}</div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                      <div className="bg-white p-2.5 rounded border border-slate-200">
+                        <span className="text-slate-400 block text-[10px] font-semibold">Qty</span>
+                        <span className="font-bold text-slate-800 font-mono">{it.quantity || 1}</span>
+                      </div>
+                      <div className="bg-white p-2.5 rounded border border-slate-200">
+                        <span className="text-slate-400 block text-[10px] font-semibold">Cost Price</span>
+                        <span className="font-bold text-slate-800 font-mono">${(it.costPriceUsd || 0).toFixed(2)}</span>
+                      </div>
+                      <div className="bg-amber-50/40 p-2.5 rounded border border-[#D4AF37]/40">
+                        <span className="text-slate-500 block text-[10px] font-semibold">Selling Price</span>
+                        <span className="font-bold text-slate-900 font-mono">${(it.sellingPriceUsd || 0).toFixed(2)}</span>
+                      </div>
+                      <div className="bg-sky-50/40 p-2.5 rounded border border-sky-200">
+                        <span className="text-slate-500 block text-[10px] font-semibold">
+                          Shipping{it.shippingWeightKg && it.shippingWeightKg > 0 ? ` (${it.shippingWeightKg} kg)` : ''}
+                        </span>
+                        <span className="font-bold text-slate-800 font-mono">${(it.shippingFee || 0).toFixed(2)}</span>
+                      </div>
+                      <div className="bg-emerald-50/40 p-2.5 rounded border border-emerald-200">
+                        <span className="text-emerald-700 block text-[10px] font-semibold">Discount</span>
+                        <span className="font-bold text-emerald-700 font-mono">-${(it.discountUsd || 0).toFixed(2)}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+                <div className="p-3.5 rounded-lg border border-[#D4AF37]/60 bg-amber-50/50 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[#711612] uppercase tracking-wider">
+                    Order Grand Total ({order.quantity || 0} total qty)
+                  </span>
+                  <span className="font-extrabold text-[#711612] text-base font-mono">
+                    {order.totalPriceIqd !== undefined && order.totalPriceIqd > 0
+                      ? `$${(order.totalPrice || 0).toFixed(2)} (${order.totalPriceIqd.toLocaleString()} IQD)`
+                      : formatPriceWithIqd(order.totalPrice || 0).combinedStr}
+                  </span>
+                </div>
+              </div>
+            ) : (
             <div className="space-y-3">
               <div className="flex items-start gap-4">
                 {/* The list copy leaves out uploaded photos: a photo-sized skeleton until the full order arrives */}
@@ -356,6 +433,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
                 </div>
               </div>
             </div>
+            )}
           </div>
 
 

@@ -246,7 +246,14 @@ export const AdminDashboard: React.FC = () => {
                       </span>
                     </div>
                     <div dir="auto" className="text-xs font-semibold text-slate-900 truncate text-left" title={ord.customerName}>{ord.customerName}</div>
-                    <div dir="auto" className="text-[11px] text-slate-500 truncate text-left" title={ord.productName}>{ord.productName}</div>
+                    <div dir="auto" className="text-[11px] text-slate-500 truncate text-left flex items-center gap-1.5" title={ord.productName}>
+                      <span className="truncate">{ord.productName}</span>
+                      {ord.items && ord.items.length > 1 && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-[#711612] border border-[#D4AF37]/50 whitespace-nowrap flex-shrink-0">
+                          {ord.items.length} products
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <button
                     onClick={() => openFull(ord, setSelectedOrder)}
@@ -311,6 +318,11 @@ export const AdminDashboard: React.FC = () => {
                             />
                           )}
                           <span className="truncate">{ord.productName}</span>
+                          {ord.items && ord.items.length > 1 && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-[#711612] border border-[#D4AF37]/50 whitespace-nowrap flex-shrink-0">
+                              {ord.items.length} products
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="py-3.5 px-4">
@@ -324,7 +336,7 @@ export const AdminDashboard: React.FC = () => {
                         </div>
                       </td>
                       <td className="py-3.5 px-4 font-medium text-slate-700">
-                        {formatDisplayDate(ord.estimatedDelivery)}
+                        {ord.estimatedDelivery ? formatDisplayDate(ord.estimatedDelivery) : '—'}
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <button

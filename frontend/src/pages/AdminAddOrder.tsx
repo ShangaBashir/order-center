@@ -18,7 +18,7 @@ import {
 import { ShippingMethodManagerModal } from '../components/ShippingMethodManager';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { orderApi, customerApi } from '../api';
-import { AdminOrder, Customer, OrderStatus } from '../types';
+import { AdminOrder, Customer, OrderProductItem, OrderStatus } from '../types';
 import { useSettings } from '../context/SettingsContext';
 import { useUnsavedChangesCheck } from '../context/NavigationGuardContext';
 import { formatPhoneNumber } from '../utils/formatters';
@@ -104,49 +104,93 @@ const createProductItem = (defaultRate: number): ProductOrderItem => ({
   ratesTouched: { cost: false, selling: false, costShipping: false, sellShipping: false, discount: false },
 });
 
-const createProductItemFromOrder = (ord: AdminOrder, defaultRate: number): ProductOrderItem => {
+const createProductItemsFromOrder = (ord: AdminOrder, defaultRate: number): ProductOrderItem[] => {
   const baseRate = ord.exchangeRate || defaultRate || 1500;
-  return {
-    id: `existing-${ord.orderId}`,
-    existingOrderId: ord.orderId,
-    originalPhoto: ord.productImage || '',
-    productName: ord.productName || '',
-    productUrl: ord.productUrl || '',
-    productImage: ord.productImage || '',
-    quantity: ord.quantity || 1,
-    shippingWeightKg: ord.shippingWeightKg && ord.shippingWeightKg > 0 ? String(ord.shippingWeightKg) : '',
-    costSection: createMonetaryState(
-      ord.costPriceUsd ?? 0,
-      ord.costPriceIqd,
-      ord.costExchangeRate || baseRate,
-      ord.costSourceCurrency || 'USD'
-    ),
-    sellingSection: createMonetaryState(
-      ord.sellingPriceUsd ?? ord.productPrice ?? 0,
-      ord.sellingPriceIqd,
-      ord.sellingExchangeRate || baseRate,
-      ord.sellingSourceCurrency || 'USD'
-    ),
-    costShippingSection: createMonetaryState(
-      ord.costShippingFeeUsd ?? 0,
-      ord.costShippingFeeIqd,
-      ord.costShippingExchangeRate || baseRate,
-      ord.costShippingSourceCurrency || 'USD'
-    ),
-    sellShippingSection: createMonetaryState(
-      ord.sellShippingFeeUsd ?? ord.shippingFee ?? 0,
-      ord.sellShippingFeeIqd ?? ord.shippingFeeIqd,
-      ord.sellShippingExchangeRate || ord.shippingExchangeRate || baseRate,
-      ord.sellShippingSourceCurrency || ord.shippingSourceCurrency || 'USD'
-    ),
-    discountSection: createMonetaryState(
-      ord.discountUsd ?? 0,
-      ord.discountIqd,
-      ord.discountExchangeRate || baseRate,
-      ord.discountSourceCurrency || 'USD'
-    ),
-    ratesTouched: { cost: true, selling: true, costShipping: true, sellShipping: true, discount: true },
-  };
+  if (Array.isArray(ord.items) && ord.items.length > 0) {
+    return ord.items.map((it: OrderProductItem, idx: number) => ({
+      id: `existing-${ord.orderId}-${idx}`,
+      originalPhoto: it.productImage || '',
+      productName: it.productName || '',
+      productUrl: it.productUrl || '',
+      productImage: it.productImage || '',
+      quantity: it.quantity || 1,
+      shippingWeightKg: it.shippingWeightKg && it.shippingWeightKg > 0 ? String(it.shippingWeightKg) : '',
+      costSection: createMonetaryState(
+        it.costPriceUsd ?? 0,
+        it.costPriceIqd,
+        it.costExchangeRate || baseRate,
+        it.costSourceCurrency || 'USD'
+      ),
+      sellingSection: createMonetaryState(
+        it.sellingPriceUsd ?? 0,
+        it.sellingPriceIqd,
+        it.sellingExchangeRate || baseRate,
+        it.sellingSourceCurrency || 'USD'
+      ),
+      costShippingSection: createMonetaryState(
+        it.costShippingFeeUsd ?? 0,
+        it.costShippingFeeIqd,
+        it.costShippingExchangeRate || baseRate,
+        it.costShippingSourceCurrency || 'USD'
+      ),
+      sellShippingSection: createMonetaryState(
+        it.sellShippingFeeUsd ?? it.shippingFee ?? 0,
+        it.sellShippingFeeIqd ?? it.shippingFeeIqd,
+        it.sellShippingExchangeRate || baseRate,
+        it.sellShippingSourceCurrency || 'USD'
+      ),
+      discountSection: createMonetaryState(
+        it.discountUsd ?? 0,
+        it.discountIqd,
+        it.discountExchangeRate || baseRate,
+        it.discountSourceCurrency || 'USD'
+      ),
+      ratesTouched: { cost: true, selling: true, costShipping: true, sellShipping: true, discount: true },
+    }));
+  }
+
+  return [
+    {
+      id: `existing-${ord.orderId}-0`,
+      originalPhoto: ord.productImage || '',
+      productName: ord.productName || '',
+      productUrl: ord.productUrl || '',
+      productImage: ord.productImage || '',
+      quantity: ord.quantity || 1,
+      shippingWeightKg: ord.shippingWeightKg && ord.shippingWeightKg > 0 ? String(ord.shippingWeightKg) : '',
+      costSection: createMonetaryState(
+        ord.costPriceUsd ?? 0,
+        ord.costPriceIqd,
+        ord.costExchangeRate || baseRate,
+        ord.costSourceCurrency || 'USD'
+      ),
+      sellingSection: createMonetaryState(
+        ord.sellingPriceUsd ?? ord.productPrice ?? 0,
+        ord.sellingPriceIqd,
+        ord.sellingExchangeRate || baseRate,
+        ord.sellingSourceCurrency || 'USD'
+      ),
+      costShippingSection: createMonetaryState(
+        ord.costShippingFeeUsd ?? 0,
+        ord.costShippingFeeIqd,
+        ord.costShippingExchangeRate || baseRate,
+        ord.costShippingSourceCurrency || 'USD'
+      ),
+      sellShippingSection: createMonetaryState(
+        ord.sellShippingFeeUsd ?? ord.shippingFee ?? 0,
+        ord.sellShippingFeeIqd ?? ord.shippingFeeIqd,
+        ord.sellShippingExchangeRate || ord.shippingExchangeRate || baseRate,
+        ord.sellShippingSourceCurrency || ord.shippingSourceCurrency || 'USD'
+      ),
+      discountSection: createMonetaryState(
+        ord.discountUsd ?? 0,
+        ord.discountIqd,
+        ord.discountExchangeRate || baseRate,
+        ord.discountSourceCurrency || 'USD'
+      ),
+      ratesTouched: { cost: true, selling: true, costShipping: true, sellShipping: true, discount: true },
+    },
+  ];
 };
 
 const computeItemTotals = (item: ProductOrderItem) => {
@@ -266,7 +310,7 @@ export const AdminAddOrder: React.FC = () => {
       customerNote: ord.customerNote || '',
       internalNote: ord.internalNote ?? ord.notes ?? '',
     };
-    const nextItems = [createProductItemFromOrder(ord, usdToIqdRate)];
+    const nextItems = createProductItemsFromOrder(ord, usdToIqdRate);
     setFormData(nextFormData);
     setProductItems(nextItems);
     setSelectedCustomerId((ord.customerId || '').trim());
@@ -541,11 +585,6 @@ export const AdminAddOrder: React.FC = () => {
         setErrorMsg(`${prefix}Please enter a Product Name.`);
         return;
       }
-      const photoRequired = !item.existingOrderId || Boolean(item.originalPhoto);
-      if (photoRequired && !item.productImage?.trim()) {
-        setErrorMsg(`${prefix}Product Photo is required. Please provide a photo either by Link or by Upload.`);
-        return;
-      }
       if (Number(item.quantity) <= 0) {
         setErrorMsg(`${prefix}Please enter a valid Quantity (must be greater than 0).`);
         return;
@@ -589,19 +628,10 @@ export const AdminAddOrder: React.FC = () => {
       }
     }
 
-    if (!formData.originCountry.trim() || !formData.destinationCountry.trim() || !formData.shippingMethod.trim() || !formData.estimatedDelivery.trim()) {
-      setErrorMsg('Please fill in all shipping details (Origin Country, Destination Country, Shipping Method, Estimated Delivery Date).');
-      return;
-    }
-
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const savedOrders: CreatedOrderEntry[] = [];
-      let newlyCreatedCount = 0;
-
-      for (let idx = 0; idx < productItems.length; idx++) {
-        const item = productItems[idx];
+      const serializedItems: OrderProductItem[] = productItems.map((item, idx) => {
         const calc = itemCalculations[idx];
         const costRate = parseValidRate(item.costSection.exchangeRate) || usdToIqdRate;
         const sellingRate = parseValidRate(item.sellingSection.exchangeRate) || usdToIqdRate;
@@ -609,21 +639,20 @@ export const AdminAddOrder: React.FC = () => {
         const sellShippingRate = parseValidRate(item.sellShippingSection.exchangeRate) || usdToIqdRate;
         const discountRate = parseValidRate(item.discountSection.exchangeRate) || usdToIqdRate;
 
-        const basePayload: Record<string, any> = {
-          customerId: selectedCustomerId || formData.customerId || '',
-          customerName: formData.customerName,
-          phone: formData.phone,
-          email: formData.email,
-          address: formData.address,
-          productName: item.productName,
+        return {
+          productName: item.productName.trim(),
           productUrl: item.productUrl.trim(),
+          productImage: item.productImage?.trim() || '',
           quantity: calc.qty,
-          productPrice: calc.sellingUnitUsd,
           shippingWeightKg: calc.weightKg,
-          shippingFee: calc.shippingTotalUsd,
-          shippingFeeIqd: calc.shippingTotalIqd,
-          shippingExchangeRate: sellShippingRate,
-          shippingSourceCurrency: item.sellShippingSection.sourceCurrency,
+          costPriceUsd: calc.costUnitUsd,
+          costPriceIqd: calc.costUnitIqd,
+          costExchangeRate: costRate,
+          costSourceCurrency: item.costSection.sourceCurrency,
+          sellingPriceUsd: calc.sellingUnitUsd,
+          sellingPriceIqd: calc.sellingUnitIqd,
+          sellingExchangeRate: sellingRate,
+          sellingSourceCurrency: item.sellingSection.sourceCurrency,
           costShippingFeeUsd: calc.costShippingUnitUsd,
           costShippingFeeIqd: calc.costShippingUnitIqd,
           costShippingExchangeRate: costShippingRate,
@@ -632,70 +661,95 @@ export const AdminAddOrder: React.FC = () => {
           sellShippingFeeIqd: calc.sellShippingUnitIqd,
           sellShippingExchangeRate: sellShippingRate,
           sellShippingSourceCurrency: item.sellShippingSection.sourceCurrency,
-          totalPrice: calc.totalPriceUsd,
-          totalPriceIqd: calc.totalPriceIqd,
-          currency: 'USD',
-          costPriceUsd: calc.costUnitUsd,
-          costPriceIqd: calc.costUnitIqd,
-          costExchangeRate: costRate,
-          costFullAmount: true,
-          costSourceCurrency: item.costSection.sourceCurrency,
-          sellingPriceUsd: calc.sellingUnitUsd,
-          sellingPriceIqd: calc.sellingUnitIqd,
-          sellingExchangeRate: sellingRate,
-          sellingFullAmount: true,
-          sellingSourceCurrency: item.sellingSection.sourceCurrency,
+          shippingFee: calc.shippingTotalUsd,
+          shippingFeeIqd: calc.shippingTotalIqd,
           discountUsd: calc.discountUsd,
           discountIqd: calc.discountIqd,
           discountExchangeRate: discountRate,
-          discountFullAmount: true,
           discountSourceCurrency: item.discountSection.sourceCurrency,
-          originCountry: formData.originCountry,
-          destinationCountry: formData.destinationCountry,
-          shippingMethod: formData.shippingMethod,
-          trackingNumber: formData.trackingNumber,
-          estimatedDelivery: formData.estimatedDelivery,
-          approximateDeliveryDate: formData.approximateDeliveryDate,
-          status: formData.status,
-          customerNote: formData.customerNote.trim(),
-          internalNote: formData.internalNote.trim(),
-          notes: formData.internalNote.trim(),
-          exchangeRate: sellingRate,
+          totalPrice: calc.totalPriceUsd,
+          totalPriceIqd: calc.totalPriceIqd,
         };
+      });
 
-        if (item.existingOrderId) {
-          if (item.productImage !== (item.originalPhoto || '')) {
-            basePayload.productImage = item.productImage?.trim() || '';
-          }
-          broadcastLocalOrderEvent({ type: 'ORDER_UPDATED', orderId: item.existingOrderId, status: formData.status });
-          await orderApi.updateOrder(item.existingOrderId, basePayload as any);
-          savedOrders.push({
-            orderId: item.existingOrderId,
-            productName: item.productName,
-            isUpdated: true,
-          });
-        } else {
-          basePayload.productImage = item.productImage?.trim() || '';
-          basePayload.clientRequestId = `${requestIdRef.current}-${idx}`;
-          const res = await orderApi.createOrder(basePayload as any);
-          newlyCreatedCount += 1;
-          savedOrders.push({
-            orderId: res.orderId,
-            productName: item.productName,
-            isUpdated: false,
-          });
+      const firstItem = serializedItems[0];
+      const payload: Record<string, any> = {
+        customerId: selectedCustomerId || formData.customerId || '',
+        customerName: formData.customerName,
+        phone: formData.phone,
+        email: formData.email,
+        address: formData.address,
+        items: serializedItems,
+        productName: serializedItems.map((it) => it.productName).join(', '),
+        productUrl: serializedItems.find((it) => it.productUrl)?.productUrl || '',
+        productImage: serializedItems.find((it) => it.productImage)?.productImage || '',
+        quantity: combinedTotals.qty,
+        productPrice: firstItem.sellingPriceUsd,
+        shippingWeightKg: serializedItems.reduce((s, it) => s + (it.shippingWeightKg || 0), 0),
+        shippingFee: combinedTotals.shippingUsd,
+        shippingFeeIqd: combinedTotals.shippingIqd,
+        shippingExchangeRate: firstItem.sellShippingExchangeRate,
+        shippingSourceCurrency: firstItem.sellShippingSourceCurrency,
+        costShippingFeeUsd: firstItem.costShippingFeeUsd,
+        costShippingFeeIqd: firstItem.costShippingFeeIqd,
+        costShippingExchangeRate: firstItem.costShippingExchangeRate,
+        costShippingSourceCurrency: firstItem.costShippingSourceCurrency,
+        sellShippingFeeUsd: firstItem.sellShippingFeeUsd,
+        sellShippingFeeIqd: firstItem.sellShippingFeeIqd,
+        sellShippingExchangeRate: firstItem.sellShippingExchangeRate,
+        sellShippingSourceCurrency: firstItem.sellShippingSourceCurrency,
+        totalPrice: combinedTotals.totalUsd,
+        totalPriceIqd: combinedTotals.totalIqd,
+        currency: 'USD',
+        costPriceUsd: firstItem.costPriceUsd,
+        costPriceIqd: firstItem.costPriceIqd,
+        costExchangeRate: firstItem.costExchangeRate,
+        costFullAmount: true,
+        costSourceCurrency: firstItem.costSourceCurrency,
+        sellingPriceUsd: firstItem.sellingPriceUsd,
+        sellingPriceIqd: firstItem.sellingPriceIqd,
+        sellingExchangeRate: firstItem.sellingExchangeRate,
+        sellingFullAmount: true,
+        sellingSourceCurrency: firstItem.sellingSourceCurrency,
+        discountUsd: combinedTotals.discountUsd,
+        discountIqd: combinedTotals.discountIqd,
+        discountExchangeRate: firstItem.discountExchangeRate,
+        discountFullAmount: true,
+        discountSourceCurrency: firstItem.discountSourceCurrency,
+        originCountry: formData.originCountry.trim(),
+        destinationCountry: formData.destinationCountry.trim(),
+        shippingMethod: formData.shippingMethod.trim(),
+        trackingNumber: formData.trackingNumber,
+        estimatedDelivery: formData.estimatedDelivery.trim(),
+        approximateDeliveryDate: formData.approximateDeliveryDate,
+        status: formData.status,
+        customerNote: formData.customerNote.trim(),
+        internalNote: formData.internalNote.trim(),
+        notes: formData.internalNote.trim(),
+        exchangeRate: firstItem.sellingExchangeRate || usdToIqdRate,
+      };
+
+      if (isEditMode && editOrderIdParam) {
+        if (!payload.productImage) {
+          payload.removePhoto = true;
         }
-      }
-
-      requestIdRef.current = newRequestId();
-
-      if (isEditMode && newlyCreatedCount === 0 && editOrderIdParam) {
+        broadcastLocalOrderEvent({ type: 'ORDER_UPDATED', orderId: editOrderIdParam, status: formData.status });
+        await orderApi.updateOrder(editOrderIdParam, payload as any);
+        requestIdRef.current = newRequestId();
         navigate('/admin/orders', { state: { updatedOrderId: editOrderIdParam } });
         return;
       }
 
+      payload.clientRequestId = requestIdRef.current;
+      const res = await orderApi.createOrder(payload as any);
+      requestIdRef.current = newRequestId();
       setCreatedResult({
-        orders: savedOrders,
+        orders: [
+          {
+            orderId: res.orderId,
+            productName: serializedItems.map((it) => it.productName).join(', '),
+          },
+        ],
         customerName: formData.customerName,
       });
     } catch (err: any) {
@@ -722,10 +776,6 @@ export const AdminAddOrder: React.FC = () => {
     setProductItems([createProductItem(usdToIqdRate)]);
     setPhotoProcessingMap({});
   };
-
-  const newProductsAddedCount = isEditMode
-    ? productItems.filter(item => !item.existingOrderId).length
-    : productItems.length;
 
   return (
     <AdminLayout title={isEditMode ? 'Edit Order' : 'Add New Order'}>
@@ -1002,22 +1052,11 @@ export const AdminAddOrder: React.FC = () => {
                         ORDER INFORMATION &amp; PRICING
                         {isMultiple ? ` — PRODUCT #${idx + 1}` : ''}
                       </span>
-                      {isEditMode && isMultiple && (
-                        <span
-                          className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
-                            item.existingOrderId
-                              ? 'bg-amber-50 text-[#711612] border-[#D4AF37]/60'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                          }`}
-                        >
-                          {item.existingOrderId ? `Editing ${item.existingOrderId}` : 'New Order'}
-                        </span>
-                      )}
                       <button
                         type="button"
                         data-testid={`add-product-btn-${idx}`}
                         onClick={handleAddProductItem}
-                        title="Add another product for this customer"
+                        title="Add another product to this order"
                         aria-label="Add another product"
                         className="w-7 h-7 rounded-full bg-[#711612] hover:bg-[#57100d] text-white inline-flex items-center justify-center shadow-sm border border-[#D4AF37]/50 transition active:scale-95"
                       >
@@ -1025,7 +1064,7 @@ export const AdminAddOrder: React.FC = () => {
                       </button>
                     </div>
 
-                    {isMultiple && !item.existingOrderId && (
+                    {isMultiple && (
                       <button
                         type="button"
                         data-testid={`remove-product-btn-${idx}`}
@@ -1075,8 +1114,9 @@ export const AdminAddOrder: React.FC = () => {
                       />
                     </div>
 
-                    {/* Product Photo with 2 options: By Link and By Upload */}
+                    {/* Product Photo (Optional) with 2 options: By Link and By Upload */}
                     <ProductPhotoInput
+                      required={false}
                       onProcessingChange={(busy) =>
                         setPhotoProcessingMap(prev => ({ ...prev, [item.id]: busy }))
                       }
@@ -1290,26 +1330,28 @@ export const AdminAddOrder: React.FC = () => {
               </div>
             )}
 
-            {/* 3. SHIPPING & STATUS */}
+            {/* 3. SHIPPING & STATUS (Optional) */}
             <div className="p-6 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 text-[#711612] font-bold text-sm">
                   <Truck className="w-4 h-4" />
                   <span>{isEditMode ? 'SHIPPING & ORDER STATUS' : 'SHIPPING & INITIAL STATUS'}</span>
+                  <span className="text-[11px] text-slate-400 font-normal">(Optional)</span>
                 </div>
                 {productItems.length > 1 && (
                   <span className="text-[11px] font-semibold text-slate-500">
-                    Applied to all {productItems.length} products above
+                    Applied to all {productItems.length} products in this order
                   </span>
                 )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Origin Country *</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Origin Country <span className="text-[10px] text-slate-400 font-normal">(Optional)</span>
+                  </label>
                   <input
                     type="text"
-                    required
                     value={formData.originCountry}
                     onChange={e => setFormData({ ...formData, originCountry: e.target.value })}
                     placeholder=""
@@ -1318,10 +1360,11 @@ export const AdminAddOrder: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Destination Country *</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Destination Country <span className="text-[10px] text-slate-400 font-normal">(Optional)</span>
+                  </label>
                   <input
                     type="text"
-                    required
                     value={formData.destinationCountry}
                     onChange={e => setFormData({ ...formData, destinationCountry: e.target.value })}
                     placeholder=""
@@ -1332,7 +1375,7 @@ export const AdminAddOrder: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between mb-1 gap-2">
                     <label htmlFor="add-shipping-method" className="block text-xs font-bold text-slate-700">
-                      Shipping Method *
+                      Shipping Method <span className="text-[10px] text-slate-400 font-normal">(Optional)</span>
                     </label>
                     <button
                       type="button"
@@ -1347,7 +1390,6 @@ export const AdminAddOrder: React.FC = () => {
                   <select
                     id="add-shipping-method"
                     data-testid="shipping-method-select"
-                    required
                     value={formData.shippingMethod}
                     onChange={e => setFormData({ ...formData, shippingMethod: e.target.value })}
                     className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] bg-white shadow-sm font-medium text-slate-800"
@@ -1368,10 +1410,11 @@ export const AdminAddOrder: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Estimated Delivery Date *</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Estimated Delivery Date <span className="text-[10px] text-slate-400 font-normal">(Optional)</span>
+                  </label>
                   <input
                     type="date"
-                    required
                     value={formData.estimatedDelivery}
                     onChange={e => setFormData({ ...formData, estimatedDelivery: e.target.value })}
                     className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm bg-white font-medium text-slate-800"
@@ -1484,11 +1527,9 @@ export const AdminAddOrder: React.FC = () => {
                 )}
                 <span>
                   {isEditMode
-                    ? newProductsAddedCount > 0
-                      ? `Save Changes & Add ${newProductsAddedCount} New Order${newProductsAddedCount > 1 ? 's' : ''}`
-                      : 'Save Order Changes'
+                    ? 'Save Order Changes'
                     : productItems.length > 1
-                      ? `Generate ${productItems.length} Orders & Save`
+                      ? `Generate Order (${productItems.length} Products) & Save`
                       : 'Generate Order & Save'}
                 </span>
               </button>

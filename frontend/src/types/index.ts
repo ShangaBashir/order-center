@@ -35,6 +35,38 @@ export interface StatusHistoryItem {
   note?: string;
 }
 
+export interface OrderProductItem {
+  productName: string;
+  productUrl?: string;
+  productImage?: string;
+  quantity: number;
+  shippingWeightKg?: number;
+  costPriceUsd: number;
+  costPriceIqd: number;
+  costExchangeRate?: number;
+  costSourceCurrency?: 'USD' | 'IQD';
+  sellingPriceUsd: number;
+  sellingPriceIqd: number;
+  sellingExchangeRate?: number;
+  sellingSourceCurrency?: 'USD' | 'IQD';
+  costShippingFeeUsd?: number;
+  costShippingFeeIqd?: number;
+  costShippingExchangeRate?: number;
+  costShippingSourceCurrency?: 'USD' | 'IQD';
+  sellShippingFeeUsd?: number;
+  sellShippingFeeIqd?: number;
+  sellShippingExchangeRate?: number;
+  sellShippingSourceCurrency?: 'USD' | 'IQD';
+  shippingFee: number;
+  shippingFeeIqd: number;
+  discountUsd: number;
+  discountIqd: number;
+  discountExchangeRate?: number;
+  discountSourceCurrency?: 'USD' | 'IQD';
+  totalPrice: number;
+  totalPriceIqd: number;
+}
+
 export interface AdminOrder {
   _id?: string;
   orderId: string;
@@ -46,6 +78,7 @@ export interface AdminOrder {
   productName: string;
   productUrl?: string;
   productImage?: string;
+  items?: OrderProductItem[];
   quantity: number;
   productPrice: number;
   shippingWeightKg?: number;
@@ -84,9 +117,9 @@ export interface AdminOrder {
   discountExchangeRate?: number;
   discountFullAmount?: boolean;
   discountSourceCurrency?: 'USD' | 'IQD';
-  originCountry: string;
-  destinationCountry: string;
-  shippingMethod: string;
+  originCountry?: string;
+  destinationCountry?: string;
+  shippingMethod?: string;
   trackingNumber?: string;
   estimatedDelivery?: string;
   approximateDeliveryDate?: string;
@@ -114,9 +147,9 @@ export interface PublicTrackingData {
   totalPriceIqd?: number;
   discountUsd?: number;
   discountIqd?: number;
-  originCountry: string;
-  destinationCountry: string;
-  shippingMethod: string;
+  originCountry?: string;
+  destinationCountry?: string;
+  shippingMethod?: string;
   trackingNumber?: string;
   estimatedDelivery?: string;
   approximateDeliveryDate?: string;

@@ -6,6 +6,38 @@ export interface IStatusHistory {
   note?: string;
 }
 
+export interface IOrderProductItem {
+  productName: string;
+  productUrl?: string;
+  productImage?: string;
+  quantity: number;
+  shippingWeightKg?: number;
+  costPriceUsd: number;
+  costPriceIqd: number;
+  costExchangeRate?: number;
+  costSourceCurrency?: 'USD' | 'IQD';
+  sellingPriceUsd: number;
+  sellingPriceIqd: number;
+  sellingExchangeRate?: number;
+  sellingSourceCurrency?: 'USD' | 'IQD';
+  costShippingFeeUsd?: number;
+  costShippingFeeIqd?: number;
+  costShippingExchangeRate?: number;
+  costShippingSourceCurrency?: 'USD' | 'IQD';
+  sellShippingFeeUsd?: number;
+  sellShippingFeeIqd?: number;
+  sellShippingExchangeRate?: number;
+  sellShippingSourceCurrency?: 'USD' | 'IQD';
+  shippingFee: number;
+  shippingFeeIqd: number;
+  discountUsd: number;
+  discountIqd: number;
+  discountExchangeRate?: number;
+  discountSourceCurrency?: 'USD' | 'IQD';
+  totalPrice: number;
+  totalPriceIqd: number;
+}
+
 export interface IOrder {
   _id?: string;
   orderId: string;
@@ -18,6 +50,7 @@ export interface IOrder {
   productName: string;
   productUrl?: string;
   productImage?: string;
+  items?: IOrderProductItem[];
   quantity: number;
   productPrice: number;
   shippingWeightKg?: number;
@@ -54,9 +87,9 @@ export interface IOrder {
   discountExchangeRate?: number;
   discountFullAmount?: boolean;
   discountSourceCurrency?: 'USD' | 'IQD';
-  originCountry: string;
-  destinationCountry: string;
-  shippingMethod: string;
+  originCountry?: string;
+  destinationCountry?: string;
+  shippingMethod?: string;
   trackingNumber?: string;
   estimatedDelivery?: string;
   approximateDeliveryDate?: string;
@@ -76,6 +109,38 @@ const statusHistorySchema = new mongoose.Schema({
   note: { type: String, default: '' },
 }, { _id: false });
 
+const orderProductItemSchema = new mongoose.Schema({
+  productName: { type: String, required: true, trim: true },
+  productUrl: { type: String, default: '' },
+  productImage: { type: String, default: '' },
+  quantity: { type: Number, default: 1, min: 1 },
+  shippingWeightKg: { type: Number, default: 0, min: 0 },
+  costPriceUsd: { type: Number, default: 0, min: 0 },
+  costPriceIqd: { type: Number, default: 0, min: 0 },
+  costExchangeRate: { type: Number, min: 1 },
+  costSourceCurrency: { type: String, enum: ['USD', 'IQD'], default: 'USD' },
+  sellingPriceUsd: { type: Number, default: 0, min: 0 },
+  sellingPriceIqd: { type: Number, default: 0, min: 0 },
+  sellingExchangeRate: { type: Number, min: 1 },
+  sellingSourceCurrency: { type: String, enum: ['USD', 'IQD'], default: 'USD' },
+  costShippingFeeUsd: { type: Number, default: 0, min: 0 },
+  costShippingFeeIqd: { type: Number, default: 0, min: 0 },
+  costShippingExchangeRate: { type: Number, min: 1 },
+  costShippingSourceCurrency: { type: String, enum: ['USD', 'IQD'], default: 'USD' },
+  sellShippingFeeUsd: { type: Number, default: 0, min: 0 },
+  sellShippingFeeIqd: { type: Number, default: 0, min: 0 },
+  sellShippingExchangeRate: { type: Number, min: 1 },
+  sellShippingSourceCurrency: { type: String, enum: ['USD', 'IQD'], default: 'USD' },
+  shippingFee: { type: Number, default: 0, min: 0 },
+  shippingFeeIqd: { type: Number, default: 0, min: 0 },
+  discountUsd: { type: Number, default: 0, min: 0 },
+  discountIqd: { type: Number, default: 0, min: 0 },
+  discountExchangeRate: { type: Number, min: 1 },
+  discountSourceCurrency: { type: String, enum: ['USD', 'IQD'], default: 'USD' },
+  totalPrice: { type: Number, default: 0, min: 0 },
+  totalPriceIqd: { type: Number, default: 0, min: 0 },
+}, { _id: false });
+
 const orderSchema = new mongoose.Schema({
   orderId: { type: String, required: true, unique: true, index: true },
   customerId: { type: String, default: '', index: true },
@@ -89,6 +154,7 @@ const orderSchema = new mongoose.Schema({
   productName: { type: String, required: true },
   productUrl: { type: String, default: '' },
   productImage: { type: String, default: '' },
+  items: { type: [orderProductItemSchema], default: undefined },
   quantity: { type: Number, default: 1 },
   productPrice: { type: Number, required: true, default: 0, min: 0 },
   shippingWeightKg: { type: Number, default: 0, min: 0 },
@@ -127,9 +193,9 @@ const orderSchema = new mongoose.Schema({
   discountExchangeRate: { type: Number, min: 1 },
   discountFullAmount: { type: Boolean, default: true },
   discountSourceCurrency: { type: String, enum: ['USD', 'IQD'], default: 'USD' },
-  originCountry: { type: String, default: 'China' },
-  destinationCountry: { type: String, default: 'Iraq' },
-  shippingMethod: { type: String, default: 'Express Air' },
+  originCountry: { type: String, default: '' },
+  destinationCountry: { type: String, default: '' },
+  shippingMethod: { type: String, default: '' },
   trackingNumber: { type: String, default: '' },
   estimatedDelivery: { type: String, default: '' },
   approximateDeliveryDate: { type: String, default: '' },
