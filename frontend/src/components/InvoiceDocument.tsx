@@ -14,10 +14,10 @@ export interface InvoiceBusinessInfo {
 export const DEFAULT_INVOICE_BUSINESS_INFO: InvoiceBusinessInfo = {
   companyNameEn: 'Order Center',
   companyNameKu: 'ئۆردەر سەنتەر',
-  descriptionKu: 'بۆ کڕین و گەیاندنی کاڵا لە هەموو ماڵپەڕە جیهانییەکانەوە',
-  phones: ['0770 156 6233', '0751 194 6651'],
+  descriptionKu: 'کڕین و هێنانەوەی کاڵاکانتان لە چین و وێبسایتە جیهانییەکان',
+  phones: ['0770-156-6233', '0751-194-6651'],
   email: 'Wazhamyassin98@gmail.com',
-  addressKu: 'بەختیاری، نزیک خواردنی خێرای فەلافێلۆ، سلێمانی، عێراق',
+  addressKu: 'سلێمانی - بەختیاری تازە - خوار زانکۆی پۆلەتەکنیکی سلێمانی - خوار فەلافیلۆ',
   logoUrl: '/logo.png',
 };
 
@@ -26,8 +26,24 @@ interface InvoiceDocumentProps {
   businessInfo?: Partial<InvoiceBusinessInfo>;
 }
 
-const fmtUsd = (n: number) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const fmtIqd = (n: number) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} د.ع`;
+const fmtUsdClean = (n: number): string => {
+  const num = Number(n) || 0;
+  const rounded = Math.round(num * 1000) / 1000;
+  if (Number.isInteger(rounded)) return rounded.toLocaleString('en-US');
+  return rounded.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 3 });
+};
+
+const fmtIqdClean = (n: number): string => Math.round(Number(n) || 0).toLocaleString('en-US');
+
+const formatDateDDMMYYYY = (raw?: string): string => {
+  const trimmed = (raw || '').trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  return trimmed || '—';
+};
+
+const formatPhoneWithDashes = (phone: string): string =>
+  (phone || '').trim().replace(/\s+/g, '-');
 
 export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentProps>(
   ({ invoice, businessInfo }, ref) => {
@@ -43,6 +59,33 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
     const items = invoice.items || [];
     const hasNotes = Boolean(invoice.notes && invoice.notes.trim().length > 0);
 
+    const phonesLine = biz.phones.map(formatPhoneWithDashes).join(' --- ');
+    const displayDate = formatDateDDMMYYYY(invoice.invoiceDate);
+    const invoiceYear = (/^(\d{4})/.exec(invoice.invoiceDate || '')?.[1]) || String(new Date().getFullYear());
+
+    const subtotalUsd = Number(invoice.subtotalUsd) || 0;
+    const subtotalIqd = Math.round(Number(invoice.subtotalIqd) || 0);
+    const discountUsd = Number(invoice.discountUsd) || 0;
+    const discountIqd = Math.round(Number(invoice.discountIqd) || 0);
+    const advanceUsd = Number(invoice.advancePaymentUsd) || 0;
+    const advanceIqd = Math.round(Number(invoice.advancePaymentIqd) || 0);
+    const remainingIqd = Math.max(0, Math.round(Number(invoice.remainingBalanceIqd) || 0));
+    const remainingUsd = Math.max(0, Number(invoice.remainingBalanceUsd) || 0);
+
+    const netTotalIqd = Math.max(0, subtotalIqd - discountIqd);
+    const hasPayment = advanceIqd > 0 || advanceUsd > 0;
+    const isPaid = remainingIqd <= 0 && remainingUsd <= 0;
+    const collectedPercent =
+      netTotalIqd > 0
+        ? Math.min(100, Math.round((advanceIqd / netTotalIqd) * 100))
+        : isPaid
+          ? 100
+          : 0;
+
+    const cleanAddress = (biz.addressKu || DEFAULT_INVOICE_BUSINESS_INFO.addressKu)
+      .replace(/^ناونیشان\s*[/:\-]\s*/u, '')
+      .trim();
+
     return (
       <div
         ref={ref}
@@ -53,7 +96,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
           width: '794px', // Exact A4 width at 96dpi (210mm)
           minHeight: '1123px', // Exact A4 height at 96dpi (297mm)
           backgroundColor: '#ffffff',
-          color: '#1f2937',
+          color: '#2b2b2b',
           fontFamily: "'Noto Sans Arabic', 'Inter', 'Segoe UI', Tahoma, sans-serif",
           position: 'relative',
           overflow: 'hidden',
@@ -65,9 +108,9 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
           printColorAdjust: 'exact',
         }}
       >
-        {/* TOP SUBTLE LIGHT-GREY WAVE DECORATIONS */}
+        {/* TOP SILKY LIGHT-GREY WAVE DECORATIONS */}
         <svg
-          viewBox="0 0 794 148"
+          viewBox="0 0 794 220"
           preserveAspectRatio="none"
           aria-hidden="true"
           style={{
@@ -75,24 +118,44 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
             top: 0,
             left: 0,
             width: '100%',
-            height: '148px',
+            height: '220px',
             pointerEvents: 'none',
             zIndex: 0,
           }}
         >
+          <defs>
+            <linearGradient id="topWaveGrad1" x1="0%" y1="0%" x2="100%" y2="80%">
+              <stop offset="0%" stopColor="#ececec" stopOpacity="0.55" />
+              <stop offset="55%" stopColor="#dcdcdc" stopOpacity="0.45" />
+              <stop offset="100%" stopColor="#efefef" stopOpacity="0.7" />
+            </linearGradient>
+            <linearGradient id="topWaveGrad2" x1="15%" y1="0%" x2="100%" y2="60%">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.1" />
+              <stop offset="45%" stopColor="#d4d4d4" stopOpacity="0.45" />
+              <stop offset="100%" stopColor="#e5e5e5" stopOpacity="0.75" />
+            </linearGradient>
+            <linearGradient id="topWaveGrad3" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#e4e4e4" stopOpacity="0.5" />
+              <stop offset="60%" stopColor="#cfcfcf" stopOpacity="0.32" />
+              <stop offset="100%" stopColor="#f5f5f5" stopOpacity="0.1" />
+            </linearGradient>
+          </defs>
           <path
-            d="M0,0 L794,0 L794,88 C670,136 535,54 385,96 C235,138 110,92 0,122 Z"
-            fill="#f1f5f9"
+            d="M0,0 L794,0 L794,185 C675,198 585,125 460,82 C325,36 160,65 0,40 Z"
+            fill="url(#topWaveGrad1)"
           />
           <path
-            d="M0,0 L794,0 L794,64 C655,108 510,32 350,74 C195,115 95,62 0,88 Z"
-            fill="#e5e7eb"
-            fillOpacity="0.65"
+            d="M0,0 L794,0 L794,132 C665,155 565,86 430,48 C295,10 145,42 0,18 Z"
+            fill="url(#topWaveGrad2)"
           />
           <path
-            d="M0,0 L794,0 L794,38 C640,72 480,14 310,48 C165,78 75,36 0,56 Z"
-            fill="#d1d5db"
-            fillOpacity="0.45"
+            d="M0,18 C165,48 310,12 455,68 C580,116 685,134 794,95 L794,116 C680,152 570,132 445,84 C300,28 155,64 0,34 Z"
+            fill="url(#topWaveGrad3)"
+          />
+          <path
+            d="M0,48 C155,72 300,38 450,94 C585,144 685,172 794,142 L794,158 C680,188 575,160 442,108 C295,52 150,86 0,62 Z"
+            fill="#e2e2e2"
+            fillOpacity="0.4"
           />
         </svg>
 
@@ -101,13 +164,13 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
           style={{
             position: 'relative',
             zIndex: 1,
-            padding: '28px 38px 24px 38px',
+            padding: '44px 44px 20px 44px',
             flex: 1,
             display: 'flex',
             flexDirection: 'column',
           }}
         >
-          {/* A. HEADER: Top-Left Business Logo/Name/Description & Top-Right Contact Phones */}
+          {/* A. HEADER: Order Center + Kurdish Subtitle (Left) & Phones (Right) */}
           <div
             dir="ltr"
             style={{
@@ -115,407 +178,315 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
               alignItems: 'flex-start',
               justifyContent: 'space-between',
               gap: '20px',
-              paddingBottom: '22px',
-              minHeight: '102px',
+              paddingLeft: '24px',
+              paddingRight: '10px',
             }}
           >
-            {/* Top-Left: Logo, Business Name & Kurdish Description */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', maxWidth: '62%' }}>
-              <img
-                src={biz.logoUrl}
-                alt={biz.companyNameEn}
-                crossOrigin="anonymous"
+            <div>
+              <div
                 style={{
-                  width: '62px',
-                  height: '62px',
-                  objectFit: 'contain',
-                  flexShrink: 0,
-                  borderRadius: '10px',
-                  backgroundColor: '#ffffff',
-                  padding: '4px',
-                  border: '1px solid #e5e7eb',
+                  fontSize: '43px',
+                  fontWeight: 700,
+                  color: '#2d2d2d',
+                  lineHeight: 1.08,
+                  letterSpacing: '-0.6px',
+                  fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                 }}
-              />
-              <div>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
-                  <span
-                    style={{
-                      fontSize: '21px',
-                      fontWeight: 800,
-                      color: '#111827',
-                      letterSpacing: '0.2px',
-                      lineHeight: 1.2,
-                    }}
-                  >
-                    {biz.companyNameEn}
-                  </span>
-                  <span
-                    dir="rtl"
-                    style={{
-                      fontSize: '15px',
-                      fontWeight: 700,
-                      color: '#711612',
-                      lineHeight: 1.2,
-                    }}
-                  >
-                    {biz.companyNameKu}
-                  </span>
-                </div>
-                <div
-                  dir="rtl"
-                  style={{
-                    fontSize: '11.5px',
-                    fontWeight: 500,
-                    color: '#4b5563',
-                    marginTop: '4px',
-                    lineHeight: 1.5,
-                    textAlign: 'left',
-                  }}
-                >
-                  {biz.descriptionKu}
-                </div>
+              >
+                {biz.companyNameEn}
               </div>
-            </div>
-
-            {/* Top-Right: Business Phone Numbers */}
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'flex-end',
-                gap: '5px',
-                paddingTop: '4px',
-                flexShrink: 0,
-              }}
-            >
-              <span
+              <div
                 dir="rtl"
                 style={{
-                  fontSize: '10.5px',
-                  fontWeight: 700,
-                  color: '#6b7280',
-                  marginBottom: '2px',
+                  fontSize: '12.5px',
+                  fontWeight: 500,
+                  color: '#444444',
+                  marginTop: '9px',
+                  textAlign: 'left',
                 }}
               >
-                ژمارەی پەیوەندی
-              </span>
-              {biz.phones.map((phone, i) => (
-                <div
-                  key={i}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '7px',
-                    backgroundColor: 'rgba(255,255,255,0.88)',
-                    border: '1px solid #e5e7eb',
-                    borderRadius: '6px',
-                    padding: '4px 10px',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    color: '#1f2937',
-                    fontFamily: "'Inter', monospace",
-                    letterSpacing: '0.4px',
-                  }}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#711612" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
-                  </svg>
-                  <span>{phone}</span>
-                </div>
-              ))}
+                {biz.descriptionKu}
+              </div>
+            </div>
+
+            <div
+              style={{
+                paddingTop: '24px',
+                fontSize: '13.5px',
+                fontWeight: 700,
+                color: '#222222',
+                fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                whiteSpace: 'nowrap',
+                letterSpacing: '0.2px',
+              }}
+            >
+              {phonesLine}
             </div>
           </div>
 
-          {/* INVOICE TITLE BAR */}
+          {/* B. CUSTOMER INFORMATION ROWS (Left) & INVOICE ID (Right) + DARK DIVIDER */}
           <div
+            dir="ltr"
             style={{
+              marginTop: '34px',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              marginTop: '4px',
-              marginBottom: '16px',
+              alignItems: 'flex-end',
+              justifyContent: 'space-between',
+              gap: '20px',
+              paddingLeft: '36px',
+              paddingRight: '26px',
             }}
           >
+            {/* 4 Clean Label + Light-Grey Box Rows */}
             <div
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '10px',
-                padding: '5px 24px',
-                borderRadius: '999px',
-                backgroundColor: '#f3f4f6',
-                border: '1px solid #e5e7eb',
-              }}
-            >
-              <span style={{ fontSize: '15px', fontWeight: 800, color: '#111827' }}>
-                پسوڵەی فرۆشتن
-              </span>
-              <span style={{ color: '#9ca3af', fontSize: '12px' }}>|</span>
-              <span
-                style={{
-                  fontSize: '11.5px',
-                  fontWeight: 700,
-                  color: '#6b7280',
-                  letterSpacing: '1.5px',
-                  fontFamily: "'Inter', sans-serif",
-                }}
-              >
-                INVOICE
-              </span>
-            </div>
-          </div>
-
-          {/* B. CUSTOMER INFORMATION SECTION + INVOICE ID ON RIGHT SIDE */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '195px 1fr',
-              gap: '16px',
-              alignItems: 'stretch',
-              paddingBottom: '16px',
-              borderBottom: '1.5px solid #d1d5db',
-            }}
-          >
-            {/* Right side (first column in RTL): Invoice ID & Date */}
-            <div
-              style={{
-                backgroundColor: '#f3f4f6',
-                border: '1px solid #e5e7eb',
-                borderRadius: '8px',
-                padding: '12px 14px',
+                width: '325px',
                 display: 'flex',
                 flexDirection: 'column',
-                justifyContent: 'center',
-                gap: '10px',
+                gap: '7px',
               }}
             >
-              <div>
-                <div style={{ fontSize: '11px', fontWeight: 700, color: '#6b7280', marginBottom: '3px' }}>
-                  ژمارەی پسوڵە
-                </div>
-                <div
-                  dir="ltr"
-                  style={{
-                    fontSize: '20px',
-                    fontWeight: 800,
-                    color: '#711612',
-                    fontFamily: "'Inter', monospace",
-                    letterSpacing: '1.5px',
-                    textAlign: 'right',
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e5e7eb',
-                    borderRadius: '6px',
-                    padding: '4px 10px',
-                  }}
-                >
-                  #{invoice.invoiceId}
-                </div>
-              </div>
-
-              <div>
-                <div style={{ fontSize: '11px', fontWeight: 700, color: '#6b7280', marginBottom: '3px' }}>
-                  بەروار
-                </div>
-                <div
-                  dir="ltr"
-                  style={{
-                    fontSize: '12.5px',
-                    fontWeight: 700,
-                    color: '#1f2937',
-                    fontFamily: "'Inter', monospace",
-                    textAlign: 'right',
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e5e7eb',
-                    borderRadius: '6px',
-                    padding: '5px 10px',
-                  }}
-                >
-                  {invoice.invoiceDate || '—'}
-                </div>
-              </div>
-            </div>
-
-            {/* Left/Main side (second column in RTL): Customer Details Rows */}
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: '8px',
-              }}
-            >
-              {/* Row 1: Customer Name */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              {/* Name */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span
                   style={{
-                    width: '98px',
+                    width: '78px',
                     flexShrink: 0,
-                    fontSize: '12px',
+                    fontSize: '14px',
                     fontWeight: 700,
-                    color: '#374151',
+                    color: '#2b2b2b',
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                   }}
                 >
-                  ناوی کڕیار:
+                  Name:
                 </span>
                 <div
+                  dir="auto"
                   style={{
                     flex: 1,
-                    backgroundColor: '#f3f4f6',
-                    border: '1px solid #e5e7eb',
-                    borderRadius: '6px',
-                    padding: '6px 12px',
+                    backgroundColor: '#f2f2f2',
+                    minHeight: '29px',
+                    padding: '4px 10px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                     fontSize: '13px',
-                    fontWeight: 700,
-                    color: '#111827',
-                    minHeight: '32px',
+                    fontWeight: 500,
+                    color: '#333333',
+                    textAlign: 'center',
                   }}
                 >
                   {invoice.customerName || '—'}
                 </div>
               </div>
 
-              {/* Row 2: Phone Number */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              {/* Date */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span
                   style={{
-                    width: '98px',
+                    width: '78px',
                     flexShrink: 0,
-                    fontSize: '12px',
+                    fontSize: '14px',
                     fontWeight: 700,
-                    color: '#374151',
+                    color: '#2b2b2b',
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                   }}
                 >
-                  ژمارەی مۆبایل:
+                  Date:
                 </span>
                 <div
-                  dir="ltr"
                   style={{
                     flex: 1,
-                    backgroundColor: '#f3f4f6',
-                    border: '1px solid #e5e7eb',
-                    borderRadius: '6px',
-                    padding: '6px 12px',
-                    fontSize: '12.5px',
-                    fontWeight: 600,
-                    color: '#1f2937',
-                    fontFamily: "'Inter', monospace",
-                    textAlign: 'right',
-                    minHeight: '32px',
+                    backgroundColor: '#f2f2f2',
+                    minHeight: '29px',
+                    padding: '4px 10px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    color: '#333333',
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                  }}
+                >
+                  {displayDate}
+                </div>
+              </div>
+
+              {/* Phone */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span
+                  style={{
+                    width: '78px',
+                    flexShrink: 0,
+                    fontSize: '14px',
+                    fontWeight: 700,
+                    color: '#2b2b2b',
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                  }}
+                >
+                  Phone:
+                </span>
+                <div
+                  style={{
+                    flex: 1,
+                    backgroundColor: '#f2f2f2',
+                    minHeight: '29px',
+                    padding: '4px 10px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: '#222222',
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                   }}
                 >
                   {invoice.customerPhone || '—'}
                 </div>
               </div>
 
-              {/* Row 3: Address */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              {/* Address */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span
                   style={{
-                    width: '98px',
+                    width: '78px',
                     flexShrink: 0,
-                    fontSize: '12px',
+                    fontSize: '14px',
                     fontWeight: 700,
-                    color: '#374151',
+                    color: '#2b2b2b',
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                   }}
                 >
-                  ناونیشان:
+                  Address:
                 </span>
                 <div
+                  dir="auto"
                   style={{
                     flex: 1,
-                    backgroundColor: '#f3f4f6',
-                    border: '1px solid #e5e7eb',
-                    borderRadius: '6px',
-                    padding: '6px 12px',
-                    fontSize: '12.5px',
+                    backgroundColor: '#f2f2f2',
+                    minHeight: '29px',
+                    padding: '4px 10px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '13px',
                     fontWeight: 500,
-                    color: '#1f2937',
-                    minHeight: '32px',
+                    color: '#333333',
+                    textAlign: 'center',
                   }}
                 >
                   {invoice.customerAddress || '—'}
                 </div>
               </div>
             </div>
+
+            {/* Right: Invoice#XXXXXX aligned with Address row */}
+            <div
+              style={{
+                paddingBottom: '5px',
+                fontSize: '13.5px',
+                fontWeight: 700,
+                color: '#222222',
+                fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Invoice#{invoice.invoiceId}
+            </div>
           </div>
 
-          {/* C. PRODUCTS TABLE (Kurdish RTL, 6 exact columns) */}
-          <div style={{ marginTop: '18px' }}>
+          {/* Horizontal Divider */}
+          <div
+            style={{
+              marginTop: '14px',
+              height: '2px',
+              backgroundColor: '#222222',
+              width: '100%',
+            }}
+          />
+
+          {/* C. PRODUCTS TABLE (Exact RTL column order matching reference) */}
+          <div style={{ marginTop: '26px' }}>
             <table
+              dir="rtl"
               style={{
                 width: '100%',
                 borderCollapse: 'collapse',
-                fontSize: '12px',
-                border: '1px solid #d1d5db',
+                tableLayout: 'fixed',
+                fontSize: '13px',
               }}
             >
               <thead>
-                <tr style={{ backgroundColor: '#e5e7eb', color: '#111827' }}>
+                <tr style={{ backgroundColor: '#e6e6e6', color: '#2c2c2c' }}>
                   <th
                     style={{
-                      padding: '9px 10px',
-                      textAlign: 'right',
-                      fontWeight: 800,
-                      border: '1px solid #d1d5db',
                       width: '32%',
+                      padding: '12px 10px',
+                      textAlign: 'center',
+                      fontWeight: 600,
+                      borderLeft: '1px solid #cccccc',
                     }}
                   >
                     ناوی کاڵا
                   </th>
                   <th
                     style={{
-                      padding: '9px 6px',
+                      width: '9%',
+                      padding: '12px 6px',
                       textAlign: 'center',
-                      fontWeight: 800,
-                      border: '1px solid #d1d5db',
-                      width: '8%',
+                      fontWeight: 600,
+                      borderLeft: '1px solid #cccccc',
                     }}
                   >
-                    ژ
+                    بڕ
                   </th>
                   <th
                     style={{
-                      padding: '9px 8px',
-                      textAlign: 'center',
-                      fontWeight: 800,
-                      border: '1px solid #d1d5db',
                       width: '15%',
+                      padding: '12px 6px',
+                      textAlign: 'center',
+                      fontWeight: 600,
+                      borderLeft: '1px solid #cccccc',
                     }}
                   >
-                    نرخی تاک بە دینار
+                    نرخی تاک IQD
                   </th>
                   <th
                     style={{
-                      padding: '9px 8px',
-                      textAlign: 'center',
-                      fontWeight: 800,
-                      border: '1px solid #d1d5db',
                       width: '15%',
+                      padding: '12px 6px',
+                      textAlign: 'center',
+                      fontWeight: 600,
+                      borderLeft: '1px solid #cccccc',
                     }}
                   >
-                    نرخی تاک بە دۆلار
+                    نرخی تاک USD
                   </th>
                   <th
                     style={{
-                      padding: '9px 8px',
+                      width: '14.5%',
+                      padding: '10px 6px',
                       textAlign: 'center',
-                      fontWeight: 800,
-                      border: '1px solid #d1d5db',
-                      width: '15%',
+                      fontWeight: 600,
+                      lineHeight: 1.35,
+                      borderLeft: '1px solid #cccccc',
                     }}
                   >
-                    کۆی گشتی بە دینار
+                    <div>کۆی گشتی</div>
+                    <div>IQD</div>
                   </th>
                   <th
                     style={{
-                      padding: '9px 8px',
+                      width: '14.5%',
+                      padding: '10px 6px',
                       textAlign: 'center',
-                      fontWeight: 800,
-                      border: '1px solid #d1d5db',
-                      width: '15%',
+                      fontWeight: 600,
+                      lineHeight: 1.35,
                     }}
                   >
-                    کۆی گشتی بە دۆلار
+                    <div>کۆی گشتی</div>
+                    <div>USD</div>
                   </th>
                 </tr>
               </thead>
@@ -528,7 +499,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                         padding: '18px',
                         textAlign: 'center',
                         color: '#9ca3af',
-                        border: '1px solid #e5e7eb',
+                        backgroundColor: '#ffffff',
                       }}
                     >
                       هیچ کاڵایەک زیاد نەکراوە
@@ -539,82 +510,80 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     <tr
                       key={idx}
                       style={{
-                        backgroundColor: idx % 2 === 0 ? '#ffffff' : '#f9fafb',
+                        backgroundColor: idx % 2 === 0 ? '#ffffff' : '#f2f2f2',
+                        color: '#333333',
                       }}
                     >
                       <td
+                        dir="auto"
                         style={{
-                          padding: '8px 10px',
-                          textAlign: 'right',
-                          fontWeight: 600,
-                          color: '#111827',
-                          border: '1px solid #e5e7eb',
+                          padding: '11px 10px',
+                          textAlign: 'center',
+                          fontWeight: 500,
+                          lineHeight: 1.45,
                           wordBreak: 'break-word',
+                          borderLeft: '1px solid #dedede',
                         }}
                       >
                         {item.productName}
                       </td>
                       <td
                         style={{
-                          padding: '8px 6px',
+                          padding: '11px 6px',
                           textAlign: 'center',
-                          fontWeight: 700,
-                          color: '#374151',
-                          border: '1px solid #e5e7eb',
-                          fontFamily: "'Inter', monospace",
+                          fontWeight: 500,
+                          fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          borderLeft: '1px solid #dedede',
                         }}
                       >
-                        <bdi dir="ltr">{item.quantity}</bdi>
+                        <bdi dir="ltr">{fmtUsdClean(item.quantity)}</bdi>
                       </td>
                       <td
                         style={{
-                          padding: '8px 6px',
+                          padding: '11px 6px',
                           textAlign: 'center',
-                          color: '#374151',
-                          border: '1px solid #e5e7eb',
-                          fontFamily: "'Inter', 'Noto Sans Arabic', sans-serif",
+                          fontWeight: 500,
+                          fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          borderLeft: '1px solid #dedede',
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        <bdi dir="ltr">{fmtIqd(item.unitPriceIqd)}</bdi>
+                        <bdi dir="ltr">{fmtIqdClean(item.unitPriceIqd)}</bdi>
                       </td>
                       <td
                         style={{
-                          padding: '8px 6px',
+                          padding: '11px 6px',
                           textAlign: 'center',
-                          color: '#374151',
-                          border: '1px solid #e5e7eb',
-                          fontFamily: "'Inter', monospace",
+                          fontWeight: 500,
+                          fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          borderLeft: '1px solid #dedede',
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        <bdi dir="ltr">{fmtUsd(item.unitPriceUsd)}</bdi>
+                        <bdi dir="ltr">{fmtUsdClean(item.unitPriceUsd)}</bdi>
                       </td>
                       <td
                         style={{
-                          padding: '8px 6px',
+                          padding: '11px 6px',
                           textAlign: 'center',
-                          fontWeight: 700,
-                          color: '#111827',
-                          border: '1px solid #e5e7eb',
-                          fontFamily: "'Inter', 'Noto Sans Arabic', sans-serif",
+                          fontWeight: 500,
+                          fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                          borderLeft: '1px solid #dedede',
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        <bdi dir="ltr">{fmtIqd(item.totalIqd)}</bdi>
+                        <bdi dir="ltr">{fmtIqdClean(item.totalIqd)}</bdi>
                       </td>
                       <td
                         style={{
-                          padding: '8px 6px',
+                          padding: '11px 6px',
                           textAlign: 'center',
-                          fontWeight: 700,
-                          color: '#111827',
-                          border: '1px solid #e5e7eb',
-                          fontFamily: "'Inter', monospace",
+                          fontWeight: 500,
+                          fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        <bdi dir="ltr">{fmtUsd(item.totalUsd)}</bdi>
+                        <bdi dir="ltr">{fmtUsdClean(item.totalUsd)}</bdi>
                       </td>
                     </tr>
                   ))
@@ -623,144 +592,330 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
             </table>
           </div>
 
-          {/* D. FINANCIAL SUMMARY / REPORT */}
-          <div
-            style={{
-              marginTop: '18px',
-              display: 'flex',
-              justifyContent: 'flex-end',
-            }}
-          >
+          {/* D. FINANCIAL REPORT (ڕاپۆرتی کڕین:) — 3-col RTL grid matching reference */}
+          <div style={{ marginTop: '24px' }} dir="rtl">
             <div
               style={{
-                width: '370px',
-                border: '1px solid #d1d5db',
-                borderRadius: '8px',
-                overflow: 'hidden',
-                fontSize: '12.5px',
+                fontSize: '13px',
+                fontWeight: 600,
+                color: '#333333',
+                marginBottom: '10px',
+                textAlign: 'right',
               }}
             >
-              {/* Total USD */}
+              ڕاپۆرتی کڕین:
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr 1fr',
+                gap: '10px',
+              }}
+            >
+              {/* Row 1, Col 1 (Rightmost): Total USD */}
               <div
                 style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
+                  backgroundColor: '#f2f2f2',
                   padding: '8px 14px',
-                  backgroundColor: '#f9fafb',
-                  borderBottom: '1px solid #e5e7eb',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  fontSize: '13px',
+                  color: '#2c2c2c',
                 }}
               >
-                <span style={{ fontWeight: 700, color: '#374151' }}>کۆی گشتی بە دۆلار:</span>
-                <span dir="ltr" style={{ fontWeight: 800, color: '#111827', fontFamily: "'Inter', monospace" }}>
-                  {fmtUsd(invoice.subtotalUsd)}
+                <span style={{ fontWeight: 500 }}>کۆی گشتی بە دۆلار:</span>
+                <span
+                  dir="ltr"
+                  style={{
+                    fontWeight: 600,
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                  }}
+                >
+                  {fmtUsdClean(subtotalUsd)}
                 </span>
               </div>
 
-              {/* Total IQD */}
+              {/* Row 1, Col 2 (Middle): Total IQD */}
               <div
                 style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
+                  backgroundColor: '#f2f2f2',
                   padding: '8px 14px',
-                  backgroundColor: '#ffffff',
-                  borderBottom: '1px solid #e5e7eb',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  fontSize: '13px',
+                  color: '#2c2c2c',
                 }}
               >
-                <span style={{ fontWeight: 700, color: '#374151' }}>کۆی گشتی بە دینار:</span>
-                <span dir="ltr" style={{ fontWeight: 800, color: '#111827' }}>
-                  {fmtIqd(invoice.subtotalIqd)}
+                <span style={{ fontWeight: 500 }}>کۆی گشتی بە دینار:</span>
+                <span
+                  dir="ltr"
+                  style={{
+                    fontWeight: 600,
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                  }}
+                >
+                  {fmtIqdClean(subtotalIqd)}
                 </span>
               </div>
 
-              {/* Discount */}
+              {/* Row 1, Col 3 (Leftmost): Discount */}
               <div
                 style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
+                  backgroundColor: '#f2f2f2',
                   padding: '8px 14px',
-                  backgroundColor: '#f9fafb',
-                  borderBottom: '1px solid #e5e7eb',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  fontSize: '13px',
+                  color: '#2c2c2c',
                 }}
               >
-                <span style={{ fontWeight: 700, color: '#374151' }}>داشکاندن:</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span dir="ltr" style={{ fontWeight: 700, color: '#047857', fontFamily: "'Inter', monospace" }}>
-                    {fmtUsd(invoice.discountUsd)}
-                  </span>
-                  <span style={{ color: '#9ca3af' }}>|</span>
-                  <span dir="ltr" style={{ fontWeight: 600, color: '#047857', fontSize: '11.5px' }}>
-                    {fmtIqd(invoice.discountIqd)}
-                  </span>
-                </div>
+                <span style={{ fontWeight: 500 }}>داشکاندن</span>
+                <span
+                  dir="ltr"
+                  style={{
+                    fontWeight: 600,
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                  }}
+                >
+                  {discountIqd > 0
+                    ? fmtIqdClean(discountIqd)
+                    : discountUsd > 0
+                      ? fmtUsdClean(discountUsd)
+                      : '0'}
+                </span>
               </div>
 
-              {/* Advance Payment */}
+              {/* Row 2, Col 1 (Rightmost): Advance Payment */}
               <div
                 style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
+                  backgroundColor: '#f2f2f2',
                   padding: '8px 14px',
-                  backgroundColor: '#ffffff',
-                  borderBottom: '1px solid #e5e7eb',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  fontSize: '13px',
+                  color: '#2c2c2c',
                 }}
               >
-                <span style={{ fontWeight: 700, color: '#374151' }}>بری پێشەکی:</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span dir="ltr" style={{ fontWeight: 700, color: '#1f2937', fontFamily: "'Inter', monospace" }}>
-                    {fmtUsd(invoice.advancePaymentUsd)}
-                  </span>
-                  <span style={{ color: '#9ca3af' }}>|</span>
-                  <span dir="ltr" style={{ fontWeight: 600, color: '#4b5563', fontSize: '11.5px' }}>
-                    {fmtIqd(invoice.advancePaymentIqd)}
-                  </span>
-                </div>
+                <span style={{ fontWeight: 500 }}>بڕی پێشەکی:</span>
+                <span
+                  dir="ltr"
+                  style={{
+                    fontWeight: 600,
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                  }}
+                >
+                  {fmtIqdClean(advanceIqd)}
+                </span>
               </div>
 
-              {/* Remaining Balance */}
+              {/* Row 2, Col 2 (Middle): Remaining Balance */}
               <div
                 style={{
+                  backgroundColor: '#f2f2f2',
+                  padding: '8px 14px',
                   display: 'flex',
-                  justifyContent: 'space-between',
                   alignItems: 'center',
-                  padding: '10px 14px',
-                  backgroundColor: '#e5e7eb',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  fontSize: '13px',
+                  color: '#2c2c2c',
                 }}
               >
-                <span style={{ fontWeight: 800, color: '#111827', fontSize: '13.5px' }}>بری ماوە:</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span dir="ltr" style={{ fontWeight: 800, color: '#711612', fontSize: '14.5px', fontFamily: "'Inter', monospace" }}>
-                    {fmtUsd(invoice.remainingBalanceUsd)}
-                  </span>
-                  <span style={{ color: '#6b7280' }}>|</span>
-                  <span dir="ltr" style={{ fontWeight: 800, color: '#711612', fontSize: '12.5px' }}>
-                    {fmtIqd(invoice.remainingBalanceIqd)}
-                  </span>
-                </div>
+                <span style={{ fontWeight: 500 }}>بڕی ماوە:</span>
+                <span
+                  dir="ltr"
+                  style={{
+                    fontWeight: 600,
+                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                  }}
+                >
+                  {fmtIqdClean(remainingIqd)}
+                </span>
               </div>
+
+              {/* Row 2, Col 3 (Leftmost): Empty space matching reference */}
+              <div />
             </div>
           </div>
 
-          {/* E. NOTES SECTION */}
-          {hasNotes && (
+          {/* E. PAYMENT TRAIL CARD (Matching reference design) */}
+          <div
+            dir="ltr"
+            style={{
+              marginTop: '24px',
+              backgroundColor: '#ffffff',
+              border: '1px solid #dedede',
+              borderLeft: '3.5px solid #7a1c24',
+              padding: '16px 20px',
+              fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+            }}
+          >
+            {/* Payment Trail Header Row */}
             <div
               style={{
-                marginTop: '18px',
-                backgroundColor: '#f9fafb',
-                border: '1px solid #e5e7eb',
-                borderRadius: '8px',
-                padding: '11px 14px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '16px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <div
+                  style={{
+                    width: '30px',
+                    height: '30px',
+                    borderRadius: '50%',
+                    backgroundColor: '#7a1c24',
+                    color: '#ffffff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '12.5px',
+                    fontWeight: 700,
+                    flexShrink: 0,
+                  }}
+                >
+                  {hasPayment ? 1 : 0}
+                </div>
+                <div>
+                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#222222', lineHeight: 1.3 }}>
+                    Payment trail · {hasPayment ? '1 entry' : '0 entries'}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#777777', marginTop: '2px' }}>
+                    {remainingIqd > 0
+                      ? `${fmtIqdClean(remainingIqd)} IQD still open`
+                      : 'Paid in full — 0 IQD open'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Collection Progress Bar */}
+              <div style={{ width: '160px', flexShrink: 0 }}>
+                <div
+                  style={{
+                    width: '100%',
+                    height: '5px',
+                    borderRadius: '999px',
+                    backgroundColor: '#e6e6e6',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${collectedPercent}%`,
+                      height: '100%',
+                      borderRadius: '999px',
+                      backgroundColor: '#7a1c24',
+                    }}
+                  />
+                </div>
+                <div
+                  style={{
+                    fontSize: '11px',
+                    color: '#666666',
+                    textAlign: 'right',
+                    marginTop: '6px',
+                    fontWeight: 500,
+                  }}
+                >
+                  {collectedPercent}% collected
+                </div>
+              </div>
+            </div>
+
+            {/* Payment Entry Row (when advance payment > 0) */}
+            {hasPayment && (
+              <div
+                style={{
+                  marginTop: '18px',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  justifyContent: 'space-between',
+                  gap: '16px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <div
+                    style={{
+                      width: '24px',
+                      height: '24px',
+                      borderRadius: '50%',
+                      border: '1px solid #d4d4d4',
+                      backgroundColor: '#ffffff',
+                      color: '#555555',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      marginTop: '2px',
+                      marginLeft: '3px',
+                      flexShrink: 0,
+                    }}
+                  >
+                    1
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
+                      {displayDate}
+                    </div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
+                      {fmtIqdClean(advanceIqd)} IQD
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ textAlign: 'right' }}>
+                  <span
+                    style={{
+                      display: 'inline-block',
+                      padding: '2px 10px',
+                      fontSize: '10.5px',
+                      fontWeight: 700,
+                      letterSpacing: '0.5px',
+                      textTransform: 'uppercase',
+                      border: isPaid ? '1px solid #86efac' : '1px solid #d4b072',
+                      backgroundColor: isPaid ? '#f0fdf4' : '#fdf9f0',
+                      color: isPaid ? '#166534' : '#9a6b24',
+                      borderRadius: '2px',
+                    }}
+                  >
+                    {isPaid ? 'PAID' : 'PARTIAL'}
+                  </span>
+                  <div style={{ fontSize: '11px', color: '#888888', marginTop: '6px' }}>
+                    Cash · PAY-{invoiceYear}-{invoice.invoiceId}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* F. NOTES SECTION (Shown cleanly only when notes exist) */}
+          {hasNotes && (
+            <div
+              dir="rtl"
+              style={{
+                marginTop: '16px',
+                backgroundColor: '#f7f7f7',
+                border: '1px solid #e5e5e5',
+                padding: '10px 14px',
               }}
             >
               <div
                 style={{
                   fontSize: '12px',
-                  fontWeight: 800,
-                  color: '#374151',
-                  marginBottom: '5px',
+                  fontWeight: 700,
+                  color: '#333333',
+                  marginBottom: '4px',
                 }}
               >
                 تێبینی:
@@ -769,7 +924,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 style={{
                   fontSize: '12px',
                   color: '#4b5563',
-                  lineHeight: 1.7,
+                  lineHeight: 1.65,
                   whiteSpace: 'pre-wrap',
                 }}
               >
@@ -779,18 +934,21 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
           )}
         </div>
 
-        {/* F. FOOTER: Bottom-Left Signature + Matching Subtle Waves + Business Address & Contact */}
+        {/* G. FOOTER: Bottom Silky Waves + Bottom-Right Address & Circular Logo (No Signature Area) */}
         <div
           style={{
             position: 'relative',
             zIndex: 1,
-            paddingTop: '24px',
+            minHeight: '175px',
             marginTop: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'flex-end',
           }}
         >
-          {/* Matching Bottom Light-Grey Wave Decorations */}
+          {/* Bottom Silky Light-Grey Wave Decorations */}
           <svg
-            viewBox="0 0 794 126"
+            viewBox="0 0 794 210"
             preserveAspectRatio="none"
             aria-hidden="true"
             style={{
@@ -798,100 +956,74 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
               bottom: 0,
               left: 0,
               width: '100%',
-              height: '126px',
+              height: '210px',
               pointerEvents: 'none',
               zIndex: 0,
             }}
           >
+            <defs>
+              <linearGradient id="botWaveGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#e8e8e8" stopOpacity="0.65" />
+                <stop offset="55%" stopColor="#dedede" stopOpacity="0.35" />
+                <stop offset="100%" stopColor="#f2f2f2" stopOpacity="0.5" />
+              </linearGradient>
+              <linearGradient id="botWaveGrad2" x1="0%" y1="20%" x2="90%" y2="100%">
+                <stop offset="0%" stopColor="#d6d6d6" stopOpacity="0.45" />
+                <stop offset="60%" stopColor="#eaeaea" stopOpacity="0.4" />
+                <stop offset="100%" stopColor="#f7f7f7" stopOpacity="0.2" />
+              </linearGradient>
+            </defs>
             <path
-              d="M0,36 C125,6 250,64 410,28 C565,-6 680,46 794,18 L794,126 L0,126 Z"
-              fill="#f1f5f9"
+              d="M0,45 C140,28 245,95 390,136 C535,176 665,148 794,162 L794,210 L0,210 Z"
+              fill="url(#botWaveGrad1)"
             />
             <path
-              d="M0,58 C145,26 285,84 445,48 C600,14 700,66 794,42 L794,126 L0,126 Z"
-              fill="#e5e7eb"
-              fillOpacity="0.65"
+              d="M0,92 C145,78 260,136 420,168 C565,196 685,176 794,186 L794,210 L0,210 Z"
+              fill="url(#botWaveGrad2)"
             />
             <path
-              d="M0,84 C160,56 320,104 490,72 C625,48 715,88 794,72 L794,126 L0,126 Z"
-              fill="#d1d5db"
+              d="M0,66 C135,54 250,118 405,154 C548,186 670,166 794,174 L794,184 C668,176 542,196 398,164 C245,128 130,68 0,80 Z"
+              fill="#dcdcdc"
               fillOpacity="0.45"
             />
           </svg>
 
-          <div style={{ position: 'relative', zIndex: 1, padding: '0 38px 18px 38px' }}>
-            {/* Signature Area at Bottom-Left */}
-            <div
-              dir="ltr"
+          {/* Bottom-Right Address & Circular Order Center Logo */}
+          <div
+            dir="rtl"
+            style={{
+              position: 'relative',
+              zIndex: 1,
+              padding: '0 32px 24px 32px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'flex-start',
+              gap: '14px',
+            }}
+          >
+            <img
+              src={biz.logoUrl}
+              alt={biz.companyNameKu}
+              crossOrigin="anonymous"
               style={{
-                display: 'flex',
-                justifyContent: 'flex-start',
-                marginBottom: '26px',
+                width: '54px',
+                height: '54px',
+                borderRadius: '50%',
+                objectFit: 'cover',
+                flexShrink: 0,
+                border: '1.5px solid #711612',
+                backgroundColor: '#ffffff',
               }}
-            >
-              <div style={{ width: '210px', textAlign: 'center' }}>
-                <div
-                  dir="rtl"
-                  style={{
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    color: '#4b5563',
-                    marginBottom: '24px',
-                  }}
-                >
-                  واژوو
-                </div>
-                <div
-                  style={{
-                    borderTop: '1.5px solid #9ca3af',
-                    paddingTop: '6px',
-                    fontSize: '12.5px',
-                    fontWeight: 800,
-                    color: '#111827',
-                  }}
-                >
-                  {biz.companyNameKu} — {biz.companyNameEn}
-                </div>
-              </div>
-            </div>
-
-            {/* Business Address & Contact Info Along Bottom */}
+            />
             <div
               style={{
-                borderTop: '1px solid #d1d5db',
-                paddingTop: '10px',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: '4px',
-                textAlign: 'center',
+                fontSize: '11.5px',
+                fontWeight: 500,
+                color: '#444444',
+                lineHeight: 1.5,
               }}
             >
-              <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#374151' }}>
-                {biz.addressKu}
-              </div>
-              <div
-                dir="ltr"
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  color: '#4b5563',
-                  fontFamily: "'Inter', monospace",
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexWrap: 'wrap',
-                  gap: '10px',
-                }}
-              >
-                <span>{biz.phones.join('  •  ')}</span>
-                {biz.email && (
-                  <>
-                    <span>|</span>
-                    <span>{biz.email}</span>
-                  </>
-                )}
-              </div>
+              ناونیشان/ {cleanAddress}
             </div>
           </div>
         </div>

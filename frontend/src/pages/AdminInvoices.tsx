@@ -173,10 +173,10 @@ export const AdminInvoices: React.FC = () => {
         setBusinessInfo({
           companyNameEn: g.companyName?.en || DEFAULT_INVOICE_BUSINESS_INFO.companyNameEn,
           companyNameKu: g.companyName?.ku || DEFAULT_INVOICE_BUSINESS_INFO.companyNameKu,
-          descriptionKu: g.tagline?.ku || g.footerDescription?.ku || DEFAULT_INVOICE_BUSINESS_INFO.descriptionKu,
-          phones: phones.length > 0 ? phones : DEFAULT_INVOICE_BUSINESS_INFO.phones,
+          descriptionKu: DEFAULT_INVOICE_BUSINESS_INFO.descriptionKu,
+          phones: phones.length >= 2 ? phones : DEFAULT_INVOICE_BUSINESS_INFO.phones,
           email: g.email || DEFAULT_INVOICE_BUSINESS_INFO.email,
-          addressKu: g.location?.ku || DEFAULT_INVOICE_BUSINESS_INFO.addressKu,
+          addressKu: DEFAULT_INVOICE_BUSINESS_INFO.addressKu,
           logoUrl: '/logo.png',
         });
       }
