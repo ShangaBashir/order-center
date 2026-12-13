@@ -19,6 +19,11 @@ export const FEATURE_FLAG_DEFAULTS: Record<string, boolean> = {
   membersPortal: true,          // Members portal (Admin -> Members: staff/member accounts, member orders, rewards, chat). Off: /api/members*, /api/member-orders*, /api/member-chat* answer 403 FEATURE_DISABLED, portal accounts cannot sign in
   membersChat: true,            // Chat inside the Members portal (off: /api/member-chat/* answer 403 FEATURE_DISABLED, the Chat tab is hidden)
   adminDataExport: true,        // Admin -> Data & backup: "Download all data" ZIP (off: menu item hidden, /api/admin/export/* answer 403 FEATURE_DISABLED)
+  adminInvoices: true,          // Admin -> Invoices (create/edit invoices, payments, PDF). Off: menu item hidden, /api/invoices/* answer 403 FEATURE_DISABLED
+  invoiceRefunds: true,         // Refunds on invoices (off: refund button hidden, POST /api/invoices/:id/refunds answers 403 FEATURE_DISABLED)
+  whatsappMessaging: true,      // All WhatsApp sending: linked WhatsApp number, invoice PDFs, customer account details, automatic order/member notifications. Off: nothing is sent, WhatsApp buttons hidden, /api/whatsapp/connect and send routes answer 403 FEATURE_DISABLED
+  membersFinancials: true,      // Members financials: gifts, cash payments, deductions and "Mark as Sold" (off: buttons hidden, those routes answer 403 FEATURE_DISABLED)
+  customerProfileSync: true,    // Editing a customer copies the new name/phone/email/address onto that customer's orders, invoices and linked accounts (off: only the customer record changes, as before)
 };
 
 export const DEFAULT_USD_TO_IQD = 1500;
@@ -207,5 +212,10 @@ export const FLAGS = {
   newLandingPage: 'newLandingPage',
   membersPortal: 'membersPortal',
   membersChat: 'membersChat',
-  adminDataExport: 'adminDataExport'
+  adminDataExport: 'adminDataExport',
+  adminInvoices: 'adminInvoices',
+  invoiceRefunds: 'invoiceRefunds',
+  whatsappMessaging: 'whatsappMessaging',
+  membersFinancials: 'membersFinancials',
+  customerProfileSync: 'customerProfileSync'
 } as const;

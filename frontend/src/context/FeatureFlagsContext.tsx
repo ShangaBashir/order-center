@@ -121,6 +121,55 @@ export const FEATURE_FLAGS: FeatureFlagInfo[] = [
       ku: '"زانیاری و پاشەکەوت" لە لیستی بەڕێوەبەر دەشارێتەوە (داگرتنی ZIPی هەموو زانیاری و وێنە و فایلەکان)؛ بەستەرەکانی "بەردەست نییە" پیشان دەدەن.',
       ar: 'يخفي "البيانات والنسخ الاحتياطي" في قائمة المسؤول (تنزيل ملف ZIP لكل البيانات والصور والملفات)؛ تعرض الروابط إليه "غير متاح".',
     },
+  },  {
+    name: 'adminInvoices',
+    defaultOn: true,
+    label: { en: 'Invoices', ku: 'پسوولەکان', ar: 'الفواتير' },
+    hides: {
+      en: 'Hides Invoices in the admin menu (invoices, payments, PDFs); links to it show "not available".',
+      ku: 'پسوولەکان لە لیستی بەڕێوەبەر دەشارێتەوە (پسوولە، پارەدان، PDF)؛ بەستەرەکانی "بەردەست نییە" پیشان دەدەن.',
+      ar: 'يخفي الفواتير في قائمة المسؤول (الفواتير والدفعات وملفات PDF)؛ تعرض الروابط إليها "غير متاح".',
+    },
+  },
+  {
+    name: 'invoiceRefunds',
+    defaultOn: true,
+    label: { en: 'Invoice refunds', ku: 'گەڕاندنەوەی پارەی پسوولە', ar: 'استرداد مبالغ الفواتير' },
+    hides: {
+      en: 'Hides the refund option on invoices; the server refuses new refunds.',
+      ku: 'هەڵبژاردەی گەڕاندنەوەی پارە لە پسوولەکان دەشارێتەوە؛ سێرڤەر گەڕاندنەوەی نوێ ڕەت دەکاتەوە.',
+      ar: 'يخفي خيار الاسترداد في الفواتير؛ يرفض الخادم أي استرداد جديد.',
+    },
+  },
+  {
+    name: 'whatsappMessaging',
+    defaultOn: true,
+    label: { en: 'WhatsApp messages', ku: 'نامەکانی واتسئاپ', ar: 'رسائل واتساب' },
+    hides: {
+      en: 'Stops all WhatsApp sending (invoice PDFs, customer account details, automatic order and member messages) and hides the WhatsApp buttons.',
+      ku: 'هەموو ناردنێکی واتسئاپ ڕادەگرێت (PDFی پسوولە، زانیاری هەژماری کڕیار، نامە خۆکارەکانی داواکاری و ئەندامان) و دوگمەکانی واتسئاپ دەشارێتەوە.',
+      ar: 'يوقف كل إرسال عبر واتساب (فواتير PDF وبيانات حساب العميل والرسائل التلقائية للطلبات والأعضاء) ويخفي أزرار واتساب.',
+    },
+  },
+  {
+    name: 'membersFinancials',
+    defaultOn: true,
+    label: { en: 'Members financials', ku: 'دارایی ئەندامان', ar: 'مالية الأعضاء' },
+    hides: {
+      en: 'Hides gifts, cash payments, deductions and "Mark as Sold" in the Members portal; the server refuses them.',
+      ku: 'دیاری، پارەدانی کاش، بڕین و "وەک فرۆشراو دیاری بکە" لە پۆرتاڵی ئەندامان دەشارێتەوە؛ سێرڤەر ڕەتیان دەکاتەوە.',
+      ar: 'يخفي الهدايا والدفعات النقدية والخصومات و"تحديد كمباع" في بوابة الأعضاء؛ يرفضها الخادم.',
+    },
+  },
+  {
+    name: 'customerProfileSync',
+    defaultOn: true,
+    label: { en: 'Update customer everywhere', ku: 'نوێکردنەوەی کڕیار لە هەموو شوێنێک', ar: 'تحديث العميل في كل مكان' },
+    hides: {
+      en: 'When off, editing a customer changes only the customer record, not their orders, invoices or linked accounts.',
+      ku: 'کە کوژاوەیە، دەستکاریکردنی کڕیار تەنها تۆماری کڕیار دەگۆڕێت، نەک داواکاری و پسوولە و هەژمارە بەستراوەکانی.',
+      ar: 'عند الإيقاف، يغيّر تعديل العميل سجل العميل فقط، وليس طلباته أو فواتيره أو حساباته المرتبطة.',
+    },
   },
 ];
 

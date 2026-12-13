@@ -12,6 +12,7 @@ import {
   startLinkedWhatsAppConnection,
 } from '../services/whatsappWebService';
 import { WhatsAppDeliveryStatus } from '../models/WhatsAppLog';
+import { isFeatureOn, sendFeatureDisabled } from '../utils/featureFlags';
 
 const router = Router();
 
@@ -34,6 +35,8 @@ router.get('/status', adminOnly, (_req: AuthRequest, res: Response) => {
 
 // POST /api/whatsapp/connect - Link your WhatsApp phone number (+964 751 194 6651) via QR code or Pairing Code
 router.post('/connect', adminOnly, async (req: AuthRequest, res: Response) => {
+  // Switch: Admin -> Settings -> Website sections -> whatsappMessaging
+  if (!(await isFeatureOn('whatsappMessaging'))) return sendFeatureDisabled(res, 'whatsappMessaging');
   try {
     const mode = req.body?.mode === 'pairing' ? 'pairing' : 'qr';
     const phoneNumber = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber : undefined;

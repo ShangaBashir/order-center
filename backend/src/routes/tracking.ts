@@ -191,7 +191,9 @@ router.get('/:orderId', async (req, res) => {
     if (invoice) {
       const ownsInvoice = admin || invoiceBelongsToAccount(invoice, account);
       const linkedOrders = await resolveOrdersForInvoice(invoice);
-      const authorizedOrders = ownsInvoice
+      // Non-admins only ever see orders the shared ownership rule allows (the legacy product-name
+      // fallback can match orders of other customers with the same name)
+      const authorizedOrders = admin
         ? linkedOrders
         : linkedOrders.filter((ord) => customerCanViewOrder(ord, account).ok);
 

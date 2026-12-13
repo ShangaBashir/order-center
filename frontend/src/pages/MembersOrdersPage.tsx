@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useAuth } from '../context/AuthContext';
+import { useFeature } from '../context/FeatureFlagsContext';
 import { membersApi } from '../api/membersApi';
 import { useMemberRealtime } from '../utils/memberRealtime';
 import { formatDateTime } from '../utils/formatters';
@@ -68,6 +69,8 @@ export const MembersOrdersView: React.FC = () => {
   const { user } = useAuth();
   const role = (user?.role || '').toLowerCase() as DashboardRole;
   const isAdmin = role === 'admin';
+  // Switch: membersFinancials (off: Mark as Sold hidden)
+  const financialsOn = useFeature('membersFinancials');
   const isStaff = role === 'staff';
   const isAdminOrStaff = isAdmin || isStaff;
   const isMember = role === 'member';
@@ -1060,7 +1063,7 @@ export const MembersOrdersView: React.FC = () => {
                       (isAdminOrStaff && (order.status === 'Pending' || order.status === 'Accepted'))) && (
                       <div className="w-full grid grid-cols-2 gap-2.5 overflow-visible">
                         {/* Mark as Sold (Admin ONLY — credits current Member Reward Rate once & sends Message A) */}
-                        {canMarkAsSold && (
+                        {financialsOn && canMarkAsSold && (
                           <button
                             type="button"
                             onClick={() => {

@@ -625,7 +625,10 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
   }
 });
 
-async function hydrateOrdersWithLiveCustomers(list: any[]): Promise<any[]> {
+// allowNameMatch: only for admin views. Customer views are filtered by the ownership rule on the
+// RAW orders first and then hydrated by Customer ID only, so a same-name match can never attach
+// another person's order to a customer.
+async function hydrateOrdersWithLiveCustomers(list: any[], allowNameMatch = true): Promise<any[]> {
   if (!Array.isArray(list) || list.length === 0) return list;
   try {
     const custs: any[] = isDbConnected()
@@ -651,7 +654,7 @@ async function hydrateOrdersWithLiveCustomers(list: any[]): Promise<any[]> {
       if (!ord) return ord;
       const ordCid = String(ord.customerId || '').trim().toLowerCase();
       let cust = ordCid ? byCid.get(ordCid) : null;
-      if (!cust && !ordCid) {
+      if (!cust && !ordCid && allowNameMatch) {
         const nk = String(ord.customerName || '').trim().toLowerCase();
         if (nk && byNameCount.get(nk) === 1) {
           cust = byName.get(nk);
@@ -673,13 +676,21 @@ async function hydrateOrdersWithLiveCustomers(list: any[]): Promise<any[]> {
 }
 
 // Every order (MongoDB when connected, otherwise the in-memory copy)
-async function loadAllOrders(): Promise<any[]> {
+async function loadAllOrdersRaw(): Promise<any[]> {
   // With MongoDB connected (production) the in-memory demo orders must never be returned,
   // not even when the database has no orders yet.
-  const raw = isDbConnected()
+  return isDbConnected()
     ? (await Order.find().sort({ createdAt: -1 }).lean()) || []
     : memoryStore.getAllOrders();
-  return hydrateOrdersWithLiveCustomers(raw);
+}
+
+async function loadAllOrders(): Promise<any[]> {
+  return hydrateOrdersWithLiveCustomers(await loadAllOrdersRaw());
+}
+
+// Customer view: ownership rule on the stored orders first, then live customer details by Customer ID
+async function loadOrdersForAccount(account: any): Promise<any[]> {
+  return hydrateOrdersWithLiveCustomers(filterOrdersForAccount(await loadAllOrdersRaw(), account), false);
 }
 
 // 2. GET /api/orders (all orders for admins; for customers only the orders the shared ownership
@@ -694,7 +705,7 @@ router.get('/', authMiddleware, async (req: AuthRequest, res: Response) => {
     const account = await loadAccount(req.user);
     // Standard users (no Customer ID connected) have no access to orders
     if (!account || !account.customerId) return res.json([]);
-    return res.json(filterOrdersForAccount(await loadAllOrders(), account).map(forCustomer));
+    return res.json((await loadOrdersForAccount(account)).map(forCustomer));
   } catch (err: any) {
     return res.status(500).json({ message: 'Server error retrieving orders.' });
   }
@@ -705,7 +716,7 @@ router.get('/mine', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     const account = await loadAccount(req.user);
     if (!account || !account.customerId) return res.json([]);
-    return res.json(filterOrdersForAccount(await loadAllOrders(), account).map(forCustomer));
+    return res.json((await loadOrdersForAccount(account)).map(forCustomer));
   } catch (err: any) {
     return res.status(500).json({ message: 'Server error retrieving your orders.' });
   }
@@ -803,17 +814,19 @@ router.get('/:orderId', authMiddleware, async (req: AuthRequest, res: Response) 
     }
 
     const rawOrder = await findOrderByAnyId(rawId);
-    const [order] = rawOrder ? await hydrateOrdersWithLiveCustomers([rawOrder]) : [null];
 
     if (admin) {
+      const [order] = rawOrder ? await hydrateOrdersWithLiveCustomers([rawOrder]) : [null];
       if (!order) return res.status(404).json({ message: 'Order not found.' });
       return res.json(order);
     }
 
-    if (!order || !customerCanViewOrder(order, account).ok) {
+    // Ownership is checked on the stored order, before any live customer details are filled in
+    if (!rawOrder || !customerCanViewOrder(rawOrder, account).ok) {
       const r = refusal('ORDER_NOT_LINKED');
       return res.status(r.status).json(r.body);
     }
+    const [order] = await hydrateOrdersWithLiveCustomers([rawOrder], false);
     return res.json(forCustomer(order));
   } catch (err: any) {
     return res.status(500).json({ message: 'Server error retrieving order.' });

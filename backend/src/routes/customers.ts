@@ -20,6 +20,7 @@ import {
   sendTextMessageViaLinkedWhatsApp,
 } from '../services/whatsappWebService';
 import { decryptCustomerPassword, encryptCustomerPassword } from '../utils/passwordVault';
+import { isFeatureOn, sendFeatureDisabled } from '../utils/featureFlags';
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
@@ -305,11 +306,13 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: 'Customer password must be at least 6 characters (or leave blank to auto-generate).' });
     }
 
-    // If this customer already signed up on the website with their own password, preserve it when admin left password blank
+    // If this customer already signed up on the website with their own password, never replace it
+    // unless the admin typed a new password. An earlier admin-issued password (readable copy) is reused.
     const existingSignedUpUser = email ? await findExistingCustomerUser(email, '') : null;
-    const existingOwnPassword = decryptCustomerPassword(existingSignedUpUser?.savedPasswordEnc);
-    const keepExistingOwnPassword = Boolean(!rawPasswordInput && existingOwnPassword);
-    const finalPassword = rawPasswordInput || existingOwnPassword || generateCustomerPassword();
+    const existingIssuedPassword = decryptCustomerPassword(existingSignedUpUser?.savedPasswordEnc);
+    const userHasOwnPassword = Boolean(existingSignedUpUser?.password && !existingIssuedPassword);
+    const keepExistingOwnPassword = Boolean(!rawPasswordInput && (existingIssuedPassword || userHasOwnPassword));
+    const finalPassword = rawPasswordInput || existingIssuedPassword || (userHasOwnPassword ? '' : generateCustomerPassword());
 
     const cleanPhone = (phone || '').replace(/\D/g, '');
     const cleanSecondary = (secondaryPhone || '').replace(/\D/g, '');
@@ -498,6 +501,20 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
     let updatedOrdersCount = 0;
     let updatedInvoicesCount = 0;
 
+    // Switch: Admin -> Settings -> Website sections -> customerProfileSync.
+    // Off: only the customer record changes (orders keep their own delivery contact, as before).
+    if (!(await isFeatureOn('customerProfileSync'))) {
+      let ordersWithOtherPhone = 0;
+      try {
+        const newKey = phoneKey(updatedCust.phone);
+        const custOrders: any[] = isDbConnected()
+          ? await Order.find({ customerId: updatedCust.customerId }).select('phone').lean()
+          : memoryStore.getAllOrders().filter(o => (o.customerId || '') === updatedCust.customerId);
+        ordersWithOtherPhone = custOrders.filter(o => phoneKey(o.phone) !== newKey).length;
+      } catch (e) {}
+      return res.json({ message: 'Customer updated successfully', customer: updatedCust, ordersWithOtherPhone });
+    }
+
     try {
       const memOrdersSynced = memoryStore.syncCustomerToOrders(prevCust, syncPayload);
       memoryStore.syncCustomerToUsers(syncPayload);
@@ -512,17 +529,15 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
           [phoneKey(prevCust?.phone), phoneKey(prevCust?.secondaryPhone), phoneKey(updatedCust.phone)]
             .filter((k) => k.length >= 7)
         );
-        const oldNameLower = String(prevCust?.name || '').trim().toLowerCase();
-
         const allOrders = await Order.find({}, { _id: 1, customerId: 1, phone: 1, customerName: 1 }).lean();
         const matchingOrderIds = allOrders
           .filter((o: any) => {
             const oid = String(o?.customerId || '').trim().toLowerCase();
             if (oid) return idSetLower.has(oid);
+            // Orders without a Customer ID are matched by phone only (never by name: different
+            // people can share a name)
             const op = phoneKey(o?.phone);
-            if (op.length >= 7 && oldPhones.has(op)) return true;
-            const on = String(o?.customerName || '').trim().toLowerCase();
-            return Boolean(oldNameLower && on === oldNameLower);
+            return op.length >= 7 && oldPhones.has(op);
           })
           .map((o: any) => o._id);
 
@@ -678,6 +693,8 @@ router.delete('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
 
 // 5. POST /api/customers/:id/send-whatsapp - Send welcome & account details to customer via linked WhatsApp
 router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Response) => {
+  // Switch: Admin -> Settings -> Website sections -> whatsappMessaging
+  if (!(await isFeatureOn('whatsappMessaging'))) return sendFeatureDisabled(res, 'whatsappMessaging');
   const rawId = String(req.params.id || '').trim();
   if (!rawId) {
     return res.status(400).json({ message: 'Customer ID is required.' });
@@ -742,8 +759,12 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
 
     let accountPassword = '';
     let shouldForceUpdateHash = false;
+    // The customer set their own password (only a hash exists): never replace it, never send it
+    const userHasOwnPassword = Boolean(existingUser?.password && !ownSavedPassword);
 
-    if (ownSavedPassword) {
+    if (userHasOwnPassword) {
+      accountPassword = '';
+    } else if (ownSavedPassword) {
       // Customer already signed up (or set/reset) their own password -> ALWAYS send their own password
       accountPassword = ownSavedPassword;
       // Double-check that the stored bcrypt hash matches their own password; re-sync if ever mismatched
@@ -759,7 +780,7 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
     }
 
     // Persist synced accountPassword on the Customer record
-    if (String(customer.accountPassword || '').trim() !== accountPassword) {
+    if (!userHasOwnPassword && String(customer.accountPassword || '').trim() !== accountPassword) {
       const custKey = customer.customerId || String(customer._id || rawId);
       if (isDbConnected()) {
         await Customer.findOneAndUpdate(
@@ -771,7 +792,7 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
     }
 
     // Guarantee the website login account exists and its bcrypt hash matches accountPassword
-    if (customer.email) {
+    if (customer.email && !userHasOwnPassword) {
       await provisionCustomerLoginAccount({
         customerId: customer.customerId,
         name: customer.name,
@@ -788,7 +809,9 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
       customerId: customer.customerId,
       phone: customer.phone || customer.secondaryPhone,
       email: customer.email,
-      password: accountPassword,
+      password: userHasOwnPassword
+        ? 'The password you chose (use "Forgot password" on the website if you need a new one)'
+        : accountPassword,
     });
 
     const result = await sendTextMessageViaLinkedWhatsApp({

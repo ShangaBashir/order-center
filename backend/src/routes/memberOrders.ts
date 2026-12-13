@@ -6,6 +6,13 @@ import MemberReward from '../models/MemberReward';
 import MemberSettings from '../models/MemberSettings';
 import MemberTransaction from '../models/MemberTransaction';
 import { AuthRequest, requireDashboardRoles, getEffectiveRole } from '../middleware/auth';
+import { isFeatureOn, sendFeatureDisabled } from '../utils/featureFlags';
+
+// Switch: Admin -> Settings -> Website sections -> membersFinancials (gifts, cash payments, deductions, Mark as Sold)
+const requireMembersFinancials = async (_req: any, res: any, next: any) => {
+  if (!(await isFeatureOn('membersFinancials'))) return sendFeatureDisabled(res, 'membersFinancials');
+  next();
+};
 import { memberStore, MemberOrderData, MemberSettingsData, MemberTransactionData } from '../memberStore';
 import { memberRealtimeHub } from '../memberRealtime';
 import { findDashboardAccountById, listDashboardAccounts } from './members';
@@ -613,7 +620,7 @@ router.get('/members/:memberId', requireDashboardRoles('admin', 'staff'), async 
 });
 
 // 2a-1. POST /api/member-orders/members/:memberId/gift - Add Gift / Bonus (Admin ONLY)
-router.post('/members/:memberId/gift', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+router.post('/members/:memberId/gift', requireDashboardRoles('admin'), requireMembersFinancials, async (req: AuthRequest, res: Response) => {
   try {
     const memberId = String(req.params.memberId || '').trim();
     const member = await findDashboardAccountById(memberId);
@@ -761,7 +768,7 @@ router.post('/members/:memberId/gift', requireDashboardRoles('admin'), async (re
 });
 
 // 2a-2. POST /api/member-orders/members/:memberId/cash-payment - Record Cash Payment (Partial or Full, Admin ONLY)
-router.post('/members/:memberId/cash-payment', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+router.post('/members/:memberId/cash-payment', requireDashboardRoles('admin'), requireMembersFinancials, async (req: AuthRequest, res: Response) => {
   try {
     const memberId = String(req.params.memberId || '').trim();
     const member = await findDashboardAccountById(memberId);
@@ -938,7 +945,7 @@ router.post('/members/:memberId/cash-payment', requireDashboardRoles('admin'), a
 });
 
 // 2a-3. POST /api/member-orders/members/:memberId/deduction - Manual Balance Deduction (Admin ONLY, triggers Message D)
-router.post('/members/:memberId/deduction', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+router.post('/members/:memberId/deduction', requireDashboardRoles('admin'), requireMembersFinancials, async (req: AuthRequest, res: Response) => {
   try {
     const memberId = String(req.params.memberId || '').trim();
     const member = await findDashboardAccountById(memberId);
@@ -2176,7 +2183,7 @@ async function withOrderSaleLock<T>(orderKey: string, fn: () => Promise<T>): Pro
 }
 
 // 8a. POST /api/member-orders/:id/mark-sold - Admin marks an accepted order as Sold & credits current Member Reward Rate ONCE (+ Message A)
-router.post('/:id/mark-sold', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+router.post('/:id/mark-sold', requireDashboardRoles('admin'), requireMembersFinancials, async (req: AuthRequest, res: Response) => {
   const rawId = String(req.params.id || '').trim();
   const actorId = String(req.user?.id || 'admin_1');
   const actorName = String(req.user?.name || req.user?.email || 'Admin');

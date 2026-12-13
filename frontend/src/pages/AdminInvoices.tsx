@@ -25,6 +25,8 @@ import { downloadInvoicePdf, generateInvoicePdfBlob, printInvoiceElement, WHATSA
 import { invoiceApi, customerApi, orderApi, websiteContentApi, whatsappApi, LinkedWhatsAppStatus } from '../api';
 import { AdminInvoice, AdminOrder, Customer, InvoiceItem } from '../types';
 import { useSettings } from '../context/SettingsContext';
+import { useFeature } from '../context/FeatureFlagsContext';
+import { FeatureUnavailable } from '../components/FeatureUnavailable';
 import { useNavigationGuard, useUnsavedChangesCheck } from '../context/NavigationGuardContext';
 import { formatPhoneNumber } from '../utils/formatters';
 import { phoneKey } from '../utils/phoneKey';
@@ -338,7 +340,22 @@ interface PendingInvoiceNav {
   target?: string;
 }
 
+// Switch: Admin -> Settings -> Website sections -> adminInvoices
 export const AdminInvoices: React.FC = () => {
+  const on = useFeature('adminInvoices');
+  if (!on) {
+    return (
+      <AdminLayout>
+        <FeatureUnavailable backTo="/admin" />
+      </AdminLayout>
+    );
+  }
+  return <AdminInvoicesInner />;
+};
+
+const AdminInvoicesInner: React.FC = () => {
+  const waOn = useFeature('whatsappMessaging');
+  const refundsOn = useFeature('invoiceRefunds');
   const { usdToIqdRate } = useSettings();
   const navigate = useNavigate();
   const { registerGuard } = useNavigationGuard();
@@ -1699,7 +1716,7 @@ export const AdminInvoices: React.FC = () => {
               <span>{actionError}</span>
             </span>
             <div className="flex items-center gap-2 flex-shrink-0">
-              {failedWhatsAppRetry && (
+              {waOn && failedWhatsAppRetry && (
                 <button
                   type="button"
                   disabled={!!sendingWhatsAppIds[failedWhatsAppRetry.invoice._id || failedWhatsAppRetry.invoice.invoiceId]}
@@ -1739,7 +1756,7 @@ export const AdminInvoices: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                {waStatus?.connected ? (
+                {!waOn ? null : waStatus?.connected ? (
                   <div className="inline-flex items-center gap-2 px-3 py-2 rounded-md bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold shadow-sm">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                     <WhatsAppIcon className="w-3.5 h-3.5 text-[#128C7E]" />
@@ -1915,6 +1932,7 @@ export const AdminInvoices: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => openRefundModal(inv)}
+                                  style={refundsOn ? undefined : { display: 'none' }}
                                   className="w-9 h-9 flex items-center justify-center rounded bg-rose-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 transition"
                                   title="Record Customer Refund"
                                   aria-label="Record Customer Refund"
@@ -1926,6 +1944,7 @@ export const AdminInvoices: React.FC = () => {
                                   type="button"
                                   disabled={!!sendingWhatsAppIds[rowKey]}
                                   onClick={() => handleSendInvoiceViaWhatsApp(inv)}
+                                  style={waOn ? undefined : { display: 'none' }}
                                   className="w-9 h-9 flex items-center justify-center rounded bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white border border-[#25D366]/40 transition disabled:opacity-50"
                                   title={
                                     sendingWhatsAppIds[rowKey]
@@ -2659,6 +2678,7 @@ export const AdminInvoices: React.FC = () => {
                   !!sendingWhatsAppIds[previewInvoice._id || previewInvoice.invoiceId]
                 }
                 onClick={() => handleSendInvoiceViaWhatsApp(previewInvoice)}
+                style={waOn ? undefined : { display: 'none' }}
                 title={
                   !previewInvoice._id
                     ? 'Save the invoice first before sending via WhatsApp'

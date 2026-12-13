@@ -2,6 +2,13 @@ import fs from 'fs';
 import path from 'path';
 import QRCode from 'qrcode';
 import { buildInvoiceWhatsAppCaption } from './whatsappCloudService';
+import { isFeatureOn } from '../utils/featureFlags';
+
+const WHATSAPP_OFF = {
+  ok: false as const,
+  code: 'FEATURE_DISABLED',
+  message: 'WhatsApp messages are switched off (Admin -> Settings -> Website sections -> WhatsApp messages).',
+};
 
 export type LinkedWhatsAppState = 'disconnected' | 'connecting' | 'qr' | 'pairing' | 'connected';
 
@@ -446,6 +453,16 @@ export async function disconnectLinkedWhatsApp(clearAuth = true): Promise<Linked
  */
 export function resumeLinkedWhatsAppIfSaved(): void {
   if (!hasSavedCredentials()) return;
+  void isFeatureOn('whatsappMessaging').then((on) => {
+    if (!on) {
+      console.log('Saved WhatsApp linked session found, but WhatsApp messages are switched off; not resuming.');
+      return;
+    }
+    resumeNow();
+  });
+}
+
+function resumeNow(): void {
   console.log('Saved WhatsApp linked session detected. Resuming connection in background...');
   void initializeSocket({ mode: 'qr', pairingPhoneDigits: DEFAULT_SENDER_DIGITS });
 }
@@ -530,6 +547,8 @@ export async function sendInvoicePdfViaLinkedWhatsApp(params: {
       message: string;
     }
 > {
+  // Switch: whatsappMessaging (off: nothing is sent)
+  if (!(await isFeatureOn('whatsappMessaging'))) return WHATSAPP_OFF;
   if (!isLinkedWhatsAppConnected() || !activeSock) {
     return {
       ok: false,
@@ -635,6 +654,8 @@ export async function sendTextMessageViaLinkedWhatsApp(params: {
       message: string;
     }
 > {
+  // Switch: whatsappMessaging (off: nothing is sent)
+  if (!(await isFeatureOn('whatsappMessaging'))) return WHATSAPP_OFF;
   if (!isLinkedWhatsAppConnected() || !activeSock) {
     return {
       ok: false,

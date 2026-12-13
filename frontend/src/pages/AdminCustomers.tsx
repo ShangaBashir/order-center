@@ -12,6 +12,7 @@ import { Customer, AdminOrder } from '../types';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { WhatsAppConnectModal, WhatsAppIcon } from '../components/WhatsAppConnectModal';
 import { useSettings } from '../context/SettingsContext';
+import { useFeature } from '../context/FeatureFlagsContext';
 import { formatPhoneNumber } from '../utils/formatters';
 import { Skeleton, SkeletonCircle, SkeletonRegion } from '../components/skeleton';
 
@@ -21,6 +22,8 @@ const customerPhoneKeys = (c: { phone?: string; secondaryPhone?: string }) =>
   [phoneKey(c.phone), phoneKey(c.secondaryPhone)].filter(k => k.length >= 7);
 
 export const AdminCustomers: React.FC = () => {
+  // Switch: whatsappMessaging (off: the send-account-details WhatsApp buttons are hidden)
+  const waOn = useFeature('whatsappMessaging');
   // Phones and tablets: order/customer cards instead of a wide table (status and actions always visible)
   const showCards = useAdminCards();
   const navigate = useNavigate();
@@ -462,6 +465,7 @@ export const AdminCustomers: React.FC = () => {
                           type="button"
                           disabled={!!sendingWhatsAppIds[cust._id || cust.customerId]}
                           onClick={() => handleSendCustomerWhatsApp(cust)}
+                          style={waOn ? undefined : { display: 'none' }}
                           className="w-10 h-10 flex items-center justify-center rounded-lg bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white border border-[#25D366]/40 transition disabled:opacity-50"
                           title={
                             sendingWhatsAppIds[cust._id || cust.customerId]
@@ -595,6 +599,7 @@ export const AdminCustomers: React.FC = () => {
                             type="button"
                             disabled={!!sendingWhatsAppIds[cust._id || cust.customerId]}
                             onClick={() => handleSendCustomerWhatsApp(cust)}
+                            style={waOn ? undefined : { display: 'none' }}
                             className="w-10 h-10 flex items-center justify-center rounded-lg bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white border border-[#25D366]/40 transition disabled:opacity-50"
                             title={
                               sendingWhatsAppIds[cust._id || cust.customerId]
@@ -924,6 +929,7 @@ export const AdminCustomers: React.FC = () => {
                 type="button"
                 disabled={!!sendingWhatsAppIds[viewCustomer._id || viewCustomer.customerId]}
                 onClick={() => handleSendCustomerWhatsApp(viewCustomer)}
+                style={waOn ? undefined : { display: 'none' }}
                 className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#25D366] hover:bg-[#1ebe5d] transition inline-flex items-center gap-1.5 disabled:opacity-50"
               >
                 {sendingWhatsAppIds[viewCustomer._id || viewCustomer.customerId] ? (
