@@ -271,6 +271,7 @@ export const AdminAddOrder: React.FC = () => {
 
   const [loadingOrder, setLoadingOrder] = useState<boolean>(isEditMode);
   const [loadOrderError, setLoadOrderError] = useState<string>('');
+  const [editingOrderMeta, setEditingOrderMeta] = useState<{ _id?: string; orderId: string; createdAt?: string } | null>(null);
   const [originalOrderPhone, setOriginalOrderPhone] = useState<string>('');
   const [editInitialSnapshot, setEditInitialSnapshot] = useState<string>('');
 
@@ -314,6 +315,7 @@ export const AdminAddOrder: React.FC = () => {
     setFormData(nextFormData);
     setProductItems(nextItems);
     setSelectedCustomerId((ord.customerId || '').trim());
+    setEditingOrderMeta({ _id: ord._id, orderId: ord.orderId, createdAt: ord.createdAt });
     setOriginalOrderPhone(ord.phone || '');
     setEditInitialSnapshot(JSON.stringify({ formData: nextFormData, productItems: nextItems }));
   }, [usdToIqdRate]);
@@ -327,6 +329,7 @@ export const AdminAddOrder: React.FC = () => {
     if (!editOrderIdParam) {
       setLoadingOrder(false);
       setLoadOrderError('');
+      setEditingOrderMeta(null);
       setOriginalOrderPhone('');
       setEditInitialSnapshot('');
       setSelectedCustomerId('');
@@ -556,6 +559,11 @@ export const AdminAddOrder: React.FC = () => {
     if (submittingRef.current) return;
     setErrorMsg('');
 
+    if (isEditMode && (loadingOrder || !!loadOrderError)) {
+      setErrorMsg('Please wait until the original order finishes loading before saving.');
+      return;
+    }
+
     if (anyPhotoProcessing) {
       setErrorMsg('A product photo is still being prepared. Please wait a moment and save again.');
       return;
@@ -729,14 +737,38 @@ export const AdminAddOrder: React.FC = () => {
         exchangeRate: firstItem.sellingExchangeRate || usdToIqdRate,
       };
 
-      if (isEditMode && editOrderIdParam) {
+      const isUpdatingExistingOrder =
+        isEditMode ||
+        /^\/admin\/orders\/.+\/edit\/?$/i.test(location.pathname) ||
+        Boolean(editingOrderMeta?.orderId);
+
+      if (isUpdatingExistingOrder) {
+        const targetOrderId = (editingOrderMeta?.orderId || editOrderIdParam || '').trim();
+        if (!targetOrderId) {
+          setErrorMsg('Cannot update order: original Order ID is missing.');
+          return;
+        }
         if (!payload.productImage) {
           payload.removePhoto = true;
         }
-        broadcastLocalOrderEvent({ type: 'ORDER_UPDATED', orderId: editOrderIdParam, status: formData.status });
-        await orderApi.updateOrder(editOrderIdParam, payload as any);
+        // Never allow immutable identity fields or create-only keys on an update payload
+        delete payload._id;
+        delete payload.orderId;
+        delete payload.createdAt;
+        delete payload.updatedAt;
+        delete payload.statusHistory;
+        delete payload.clientRequestId;
+        payload.statusEventId = requestIdRef.current;
+
+        const updatedOrder = await orderApi.updateOrder(targetOrderId, payload as any);
+        const canonicalOrderId = updatedOrder?.orderId || targetOrderId;
         requestIdRef.current = newRequestId();
-        navigate('/admin/orders', { state: { updatedOrderId: editOrderIdParam } });
+        broadcastLocalOrderEvent({
+          type: 'ORDER_UPDATED',
+          orderId: canonicalOrderId,
+          status: updatedOrder?.status || formData.status,
+        });
+        navigate('/admin/orders', { state: { updatedOrderId: canonicalOrderId } });
         return;
       }
 

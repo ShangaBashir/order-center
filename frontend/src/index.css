@@ -28,6 +28,11 @@
     box-sizing: border-box;
   }
 
+  /* Prevent Tailwind Preflight's `img { display: block }` from breaking html2canvas's 1x1 baseline probe */
+  img[width="1"][height="1"] {
+    display: inline-block !important;
+  }
+
   html {
     scroll-behavior: auto !important;
     overflow-x: clip;

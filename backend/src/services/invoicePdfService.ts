@@ -24,7 +24,7 @@ interface PdfBusinessInfo {
 }
 
 const DEFAULT_BIZ: PdfBusinessInfo = {
-  companyNameEn: 'OrderCenter',
+  companyNameEn: 'Order Center Company',
   descriptionKu: 'کڕین و هێنانەوەی کاڵاکانتان لە چین و وێبسایتە جیهانییەکان',
   phonesLine: '0770-156-6233 --- 0751-194-6651',
   addressKu: 'ناونیشان/ سلێمانی - بەختیاری تازە - خوار زانکۆی پۆلەتەکنیکی سلێمانی - خوار فەلافیلۆ',
@@ -52,6 +52,63 @@ const formatDateDDMMYYYY = (raw?: string): string => {
 
 const hasRtlChars = (s: string): boolean => /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(s || '');
 
+/**
+ * Reorders words/tokens of an RTL Kurdish/Arabic string into visual LTR order for PDFKit
+ * (PDFKit shapes individual Kurdish glyphs via fontkit, but lays out space-separated words LTR).
+ * Keeps contiguous Latin/numeric tokens in their natural LTR order and mirrors trailing punctuation.
+ */
+const toPdfKitRtlLine = (line: string): string => {
+  if (!hasRtlChars(line)) return line;
+  const rawTokens = line.trim().split(/\s+/).filter(Boolean);
+  if (rawTokens.length === 0) return '';
+
+  // Detach leading/trailing punctuation like ":" or "/" so it stays on the visual left of RTL phrases
+  const tokens: string[] = [];
+  for (const tok of rawTokens) {
+    const m = /^([:/\-.,!?()]+)?(.*?)([:/\-.,!?()]+)?$/.exec(tok);
+    if (!m || !m[2]) {
+      tokens.push(tok);
+      continue;
+    }
+    const [, lead, core, trail] = m;
+    if (lead) tokens.push(lead);
+    tokens.push(core);
+    if (trail) tokens.push(trail);
+  }
+
+  // Group contiguous pure-LTR runs (Latin letters / digits) so they do not reverse internally
+  const groups: string[] = [];
+  let ltrRun: string[] = [];
+  const flushLtr = () => {
+    if (ltrRun.length > 0) {
+      groups.push(ltrRun.join(' '));
+      ltrRun = [];
+    }
+  };
+
+  for (const tok of tokens) {
+    const isLtrWord = /[A-Za-z0-9]/.test(tok) && !hasRtlChars(tok);
+    if (isLtrWord) {
+      ltrRun.push(tok);
+    } else {
+      flushLtr();
+      groups.push(tok);
+    }
+  }
+  flushLtr();
+
+  return groups.reverse().join('  ');
+};
+
+const toPdfKitRtl = (text: string): string => {
+  if (!hasRtlChars(text)) return text;
+  return text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => toPdfKitRtlLine(line))
+    .join('\n');
+};
+
 async function loadBusinessInfo(): Promise<PdfBusinessInfo> {
   try {
     let general: any = null;
@@ -66,7 +123,7 @@ async function loadBusinessInfo(): Promise<PdfBusinessInfo> {
         .map((p: any) => String(p || '').trim().replace(/\s+/g, '-'))
         .filter(Boolean);
       return {
-        companyNameEn: general.companyName?.en || DEFAULT_BIZ.companyNameEn,
+        companyNameEn: DEFAULT_BIZ.companyNameEn,
         descriptionKu: DEFAULT_BIZ.descriptionKu,
         phonesLine: phones.length >= 2 ? phones.join(' --- ') : DEFAULT_BIZ.phonesLine,
         addressKu: DEFAULT_BIZ.addressKu,
@@ -87,6 +144,7 @@ export function buildSafeInvoiceFilename(invoice: Pick<IInvoice, 'invoiceId' | '
 
 function computeInvoiceRevisionHash(invoice: IInvoice): string {
   const digestInput = JSON.stringify({
+    layoutVersion: 9,
     invoiceId: invoice.invoiceId,
     invoiceDate: invoice.invoiceDate,
     customerName: invoice.customerName,
@@ -101,6 +159,12 @@ function computeInvoiceRevisionHash(invoice: IInvoice): string {
       amountUsd: p.amountUsd,
       paidAt: p.paidAt,
       paymentType: p.paymentType,
+    })),
+    refunds: (invoice.refunds || []).map((r) => ({
+      refundRef: r.refundRef,
+      amountUsd: r.amountUsd,
+      reason: r.reason,
+      refundedAt: r.refundedAt,
     })),
     notes: invoice.notes,
   });
@@ -135,10 +199,48 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
   const recordedPayments = Array.isArray(invoice.payments)
     ? invoice.payments.filter((p) => (Number(p.amountUsd) || 0) > 0)
     : [];
-  const displayPayments =
+  const recordedRefunds = Array.isArray(invoice.refunds)
+    ? invoice.refunds.filter((r) => (Number(r.amountUsd) || 0) > 0)
+    : [];
+
+  const totalPaymentsReceivedUsd =
+    recordedPayments.length > 0
+      ? Math.round(recordedPayments.reduce((s, p) => s + (Number(p.amountUsd) || 0), 0) * 100) / 100
+      : advanceUsd;
+  const totalRefundedUsd =
+    Math.round(recordedRefunds.reduce((s, r) => s + (Number(r.amountUsd) || 0), 0) * 100) / 100;
+  const netPaymentsRetainedUsd = Math.max(
+    0,
+    Math.round((totalPaymentsReceivedUsd - totalRefundedUsd) * 100) / 100
+  );
+
+  type PdfTrailItem =
+    | {
+        kind: 'payment';
+        payNum: number;
+        sortTs: number;
+        orderIdx: number;
+        dateLabel: string;
+        amountUsd: number;
+        isFull: boolean;
+      }
+    | {
+        kind: 'refund';
+        sortTs: number;
+        orderIdx: number;
+        dateLabel: string;
+        amountUsd: number;
+        reason: string;
+        refundRef: string;
+      };
+
+  const paymentItems: PdfTrailItem[] =
     recordedPayments.length > 0
       ? recordedPayments.map((p, idx) => ({
-          num: idx + 1,
+          kind: 'payment' as const,
+          payNum: idx + 1,
+          sortTs: new Date(p.paidAt || invoice.invoiceDate || 0).getTime() || 0,
+          orderIdx: idx,
           dateLabel: formatDateDDMMYYYY(p.paidAt || invoice.invoiceDate),
           amountUsd: Number(p.amountUsd) || 0,
           isFull: p.paymentType === 'full',
@@ -146,13 +248,32 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
       : advanceUsd > 0
         ? [
             {
-              num: 1,
+              kind: 'payment' as const,
+              payNum: 1,
+              sortTs: new Date(invoice.invoiceDate || 0).getTime() || 0,
+              orderIdx: 0,
               dateLabel: displayDate,
               amountUsd: advanceUsd,
               isFull: remainingUsd <= 0,
             },
           ]
         : [];
+
+  const refundItems: PdfTrailItem[] = recordedRefunds.map((r, idx) => ({
+    kind: 'refund' as const,
+    sortTs: new Date(r.refundedAt || invoice.invoiceDate || 0).getTime() || 0,
+    orderIdx: 10000 + idx,
+    dateLabel: formatDateDDMMYYYY(r.refundedAt || invoice.invoiceDate),
+    amountUsd: Number(r.amountUsd) || 0,
+    reason: String(r.reason || '').trim() || 'Customer Refund',
+    refundRef: String(r.refundRef || `REF-${invoiceYear}-${String(idx + 1).padStart(4, '0')}`),
+  }));
+
+  const displayTrail: PdfTrailItem[] = [...paymentItems, ...refundItems].sort((a, b) =>
+    a.sortTs !== b.sortTs ? a.sortTs - b.sortTs : a.orderIdx - b.orderIdx
+  );
+  const paymentCountTotal = paymentItems.length;
+  const hasRefunds = refundItems.length > 0;
 
   return new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({
@@ -180,29 +301,68 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
     const marginX = 34;
     const contentW = A4_W - marginX * 2;
     const footerReserve = 122;
-    const pageBottomNoFooter = A4_H - 36;
+    const pageBottomNoFooter = A4_H - 42;
     const pageBottomWithFooter = A4_H - footerReserve;
+
+    // Computes optically centered Y coordinate for single-line text inside a box of (boxY, boxH)
+    const centeredTextY = (boxY: number, boxH: number, isKurdishFont = false): number => {
+      const lh = doc.currentLineHeight(false);
+      return boxY + (boxH - lh) / 2 + (isKurdishFont ? -0.5 : 0.8);
+    };
+
+    const drawPageFooter = () => {
+      // Signature line + Name (bottom-left, no handwritten scribble)
+      const sigX = marginX + 30;
+      const sigW = 115;
+      const sigLineY = A4_H - 78;
+      doc.save();
+      doc.rect(sigX, sigLineY, sigW, 0.8).fill('#777777');
+      doc.restore();
+
+      doc
+        .fillColor('#2b2b2b')
+        .font(kuFont)
+        .fontSize(11.5)
+        .text(toPdfKitRtl('واژام یاسین قادر'), sigX, sigLineY + 6, {
+          width: sigW,
+          align: 'center',
+        });
+
+      // Maroon circular logo + Kurdish address (bottom-right)
+      const logoSize = 42;
+      const logoX = A4_W - marginX - logoSize;
+      const logoY = A4_H - 54;
+      if (hasLogoImg) {
+        doc.image(LOGO_IMG_PATH, logoX, logoY, { width: logoSize, height: logoSize });
+      }
+      doc
+        .fillColor('#444444')
+        .font(kuFont)
+        .fontSize(8.8)
+        .text(toPdfKitRtl(biz.addressKu), marginX + 10, logoY + 14, {
+          width: logoX - marginX - 20,
+          align: 'right',
+        });
+    };
 
     const drawPageChrome = (isFirstPage: boolean) => {
       if (hasBgImg) {
         doc.image(BG_IMG_PATH, 0, 0, { width: A4_W, height: A4_H });
       }
-      // Mask bottom waves initially; we redraw bottom waves + footer only on the final page
-      doc.save();
-      doc.rect(0, A4_H - 145, A4_W, 145).fill('#ffffff');
-      doc.restore();
+      // Keep bottom wave background design on EVERY page (signature, address & logo draw once on the last page)
 
-      // Header: Brand title + Kurdish subtitle (every page)
-      doc.fillColor('#2d2d2d').font(enBold).fontSize(30).text(biz.companyNameEn, marginX + 14, 28, {
+      // Header: Brand title + Kurdish subtitle (every page, spanning to right edge of customer boxes)
+      doc.fillColor('#2d2d2d').font(enBold).fontSize(24).text(biz.companyNameEn, marginX + 14, 30, {
         lineBreak: false,
       });
       doc
         .fillColor('#444444')
         .font(kuFont)
-        .fontSize(9.5)
-        .text(biz.descriptionKu, marginX + 14, 64, {
-          width: 310,
+        .fontSize(10.5)
+        .text(toPdfKitRtl(biz.descriptionKu), marginX + 14, 59, {
+          width: 280,
           align: 'left',
+          lineBreak: false,
         });
 
       // Phone numbers ONLY on Page 1
@@ -211,7 +371,7 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
           .fillColor('#222222')
           .font(enBold)
           .fontSize(10.5)
-          .text(biz.phonesLine, A4_W - marginX - 210, 44, {
+          .text(biz.phonesLine, A4_W - marginX - 210, 40, {
             width: 204,
             align: 'right',
             lineBreak: false,
@@ -236,7 +396,8 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
 
         infoRows.forEach((r, i) => {
           const ry = infoTop + i * (rowH + rowGap);
-          doc.fillColor('#2b2b2b').font(enBold).fontSize(10.5).text(r.label, labelX, ry + 5, {
+          doc.fillColor('#2b2b2b').font(enBold).fontSize(10.5);
+          doc.text(r.label, labelX, centeredTextY(ry, rowH, false), {
             width: 56,
             lineBreak: false,
           });
@@ -247,25 +408,22 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
           doc
             .fillColor(r.bold ? '#222222' : '#333333')
             .font(useKu ? kuFont : r.bold ? enBold : enReg)
-            .fontSize(r.bold ? 9.5 : 9.5)
-            .text(r.value, boxX + 6, ry + (useKu ? 4 : 6), {
-              width: boxW - 12,
-              align: 'center',
-              ellipsis: true,
-              lineBreak: false,
-            });
+            .fontSize(9.5);
+          doc.text(useKu ? toPdfKitRtl(r.value) : r.value, boxX + 6, centeredTextY(ry, rowH, useKu), {
+            width: boxW - 12,
+            align: 'center',
+            ellipsis: true,
+            lineBreak: false,
+          });
         });
 
         const lastRowY = infoTop + 3 * (rowH + rowGap);
-        doc
-          .fillColor('#222222')
-          .font(enBold)
-          .fontSize(10.5)
-          .text(`Invoice#${invoice.invoiceId}`, A4_W - marginX - 150, lastRowY + 5, {
-            width: 140,
-            align: 'right',
-            lineBreak: false,
-          });
+        doc.fillColor('#222222').font(enBold).fontSize(10.5);
+        doc.text(`Invoice#${invoice.invoiceId}`, A4_W - marginX - 150, centeredTextY(lastRowY, rowH, false), {
+          width: 140,
+          align: 'right',
+          lineBreak: false,
+        });
 
         const divY = lastRowY + rowH + 12;
         doc.save();
@@ -279,49 +437,6 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
       doc.rect(marginX, divY, contentW, 1.5).fill('#222222');
       doc.restore();
       return divY + 16;
-    };
-
-    const drawFooterOnLastPage = () => {
-      // Restore bottom wave graphics on final page
-      if (hasBgImg) {
-        doc.save();
-        doc.rect(0, A4_H - 145, A4_W, 145).clip();
-        doc.image(BG_IMG_PATH, 0, 0, { width: A4_W, height: A4_H });
-        doc.restore();
-      }
-
-      // Signature line + Name (bottom-left, no handwritten scribble)
-      const sigX = marginX + 30;
-      const sigW = 115;
-      const sigLineY = A4_H - 78;
-      doc.save();
-      doc.rect(sigX, sigLineY, sigW, 0.8).fill('#777777');
-      doc.restore();
-
-      doc
-        .fillColor('#2b2b2b')
-        .font(kuFont)
-        .fontSize(11.5)
-        .text('واژام یاسین قادر', sigX, sigLineY + 6, {
-          width: sigW,
-          align: 'center',
-        });
-
-      // Maroon circular logo + Kurdish address (bottom-right)
-      const logoSize = 42;
-      const logoX = A4_W - marginX - logoSize;
-      const logoY = A4_H - 54;
-      if (hasLogoImg) {
-        doc.image(LOGO_IMG_PATH, logoX, logoY, { width: logoSize, height: logoSize });
-      }
-      doc
-        .fillColor('#444444')
-        .font(kuFont)
-        .fontSize(8.8)
-        .text(biz.addressKu, marginX + 10, logoY + 14, {
-          width: logoX - marginX - 20,
-          align: 'right',
-        });
     };
 
     // RTL Table columns (left-to-right coordinates): [کۆی گشتی | نرخی تاک | بڕ | ناوی کاڵا]
@@ -346,10 +461,11 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
       doc.restore();
 
       doc.fillColor('#2c2c2c').font(kuFont).fontSize(9.8);
-      doc.text('کۆی گشتی', colTotalX, y + 8, { width: colTotalW, align: 'center' });
-      doc.text('نرخی تاک', colUnitX, y + 8, { width: colUnitW, align: 'center' });
-      doc.text('بڕ', colQtyX, y + 8, { width: colQtyW, align: 'center' });
-      doc.text('ناوی کاڵا', colNameX, y + 8, { width: colNameW, align: 'center' });
+      const headerTextY = centeredTextY(y, h, true);
+      doc.text(toPdfKitRtl('کۆی گشتی'), colTotalX, headerTextY, { width: colTotalW, align: 'center', lineBreak: false });
+      doc.text(toPdfKitRtl('نرخی تاک'), colUnitX, headerTextY, { width: colUnitW, align: 'center', lineBreak: false });
+      doc.text(toPdfKitRtl('بڕ'), colQtyX, headerTextY, { width: colQtyW, align: 'center', lineBreak: false });
+      doc.text(toPdfKitRtl('ناوی کاڵا'), colNameX, headerTextY, { width: colNameW, align: 'center', lineBreak: false });
       return y + h;
     };
 
@@ -368,7 +484,7 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
     // 1. Products Table
     if (items.length === 0) {
       y = drawTableHeader(y);
-      doc.fillColor('#9ca3af').font(kuFont).fontSize(9.5).text('هیچ کاڵایەک زیاد نەکراوە', marginX, y + 10, {
+      doc.fillColor('#9ca3af').font(kuFont).fontSize(9.5).text(toPdfKitRtl('هیچ کاڵایەک زیاد نەکراوە'), marginX, y + 10, {
         width: contentW,
         align: 'center',
       });
@@ -395,8 +511,8 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
         doc.moveTo(colNameX, y).lineTo(colNameX, y + rowH).stroke();
         doc.restore();
 
-        const midY = y + Math.max(6, (rowH - 12) / 2);
         doc.fillColor('#333333').font(enReg).fontSize(9.5);
+        const midY = centeredTextY(y, rowH, false);
         doc.text(fmtUsdClean(item.totalUsd), colTotalX, midY, { width: colTotalW, align: 'center', lineBreak: false });
         doc.text(fmtUsdClean(item.unitPriceUsd), colUnitX, midY, { width: colUnitW, align: 'center', lineBreak: false });
         doc.text(fmtUsdClean(item.quantity), colQtyX, midY, { width: colQtyW, align: 'center', lineBreak: false });
@@ -405,7 +521,7 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
           .fillColor('#333333')
           .font(useKu ? kuFont : enReg)
           .fontSize(9.5)
-          .text(nameStr, colNameX + 7, y + Math.max(5, (rowH - textH) / 2), {
+          .text(useKu ? toPdfKitRtl(nameStr) : nameStr, colNameX + 7, y + Math.max(5, (rowH - textH) / 2 + (useKu ? -0.5 : 0.6)), {
             width: colNameW - 14,
             align: 'center',
           });
@@ -419,7 +535,7 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
     ensurePageSpace(summaryH + 14);
     y += 14;
 
-    doc.fillColor('#333333').font(kuFont).fontSize(10).text('ڕاپۆرتی کڕین:', marginX, y, {
+    doc.fillColor('#333333').font(kuFont).fontSize(10).text(toPdfKitRtl('ڕاپۆرتی کڕین:'), marginX, y, {
       width: contentW,
       align: 'right',
     });
@@ -440,12 +556,14 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
       doc.save();
       doc.rect(cell.x, cell.y, halfW, cellH).fill('#f2f2f2');
       doc.restore();
-      doc.fillColor('#2c2c2c').font(enBold).fontSize(9.5).text(cell.value, cell.x + 10, cell.y + 8, {
+      doc.fillColor('#2c2c2c').font(enBold).fontSize(9.5);
+      doc.text(cell.value, cell.x + 10, centeredTextY(cell.y, cellH, false), {
         width: halfW * 0.45,
         align: 'left',
         lineBreak: false,
       });
-      doc.fillColor('#2c2c2c').font(kuFont).fontSize(9.5).text(cell.label, cell.x + halfW * 0.42, cell.y + 6, {
+      doc.fillColor('#2c2c2c').font(kuFont).fontSize(9.5);
+      doc.text(toPdfKitRtl(cell.label), cell.x + halfW * 0.42, centeredTextY(cell.y, cellH, true), {
         width: halfW * 0.58 - 10,
         align: 'right',
         lineBreak: false,
@@ -455,7 +573,9 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
 
     // 3. Payment Trail + Notes ALWAYS kept together above the footer
     const trimmedNotes = (invoice.notes || '').trim();
-    const trailH = 58 + displayPayments.length * 38;
+    const trailRowsH = displayTrail.reduce((sum, e) => sum + (e.kind === 'refund' ? 48 : 38), 0);
+    const refundSummaryStripH = hasRefunds ? 44 : 0;
+    const trailH = 58 + trailRowsH + refundSummaryStripH;
     let notesH = 0;
     if (trimmedNotes) {
       doc.font(hasRtlChars(trimmedNotes) ? kuFont : enReg).fontSize(9);
@@ -472,7 +592,7 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
       y += 10;
     }
 
-    // Draw Payment Trail Card (Admin notes NEVER included)
+    // Draw Payment Trail Card (USD only; Admin notes & IQD exchange rates NEVER included)
     const cardTop = y;
     doc.save();
     doc.rect(marginX, cardTop, contentW, trailH).fill('#ffffff');
@@ -484,18 +604,19 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
     doc.save();
     doc.circle(marginX + 24, cardTop + 24, 11).fill('#7a1c24');
     doc.restore();
-    doc
-      .fillColor('#ffffff')
-      .font(enBold)
-      .fontSize(9)
-      .text(String(displayPayments.length), marginX + 13, cardTop + 20, { width: 22, align: 'center', lineBreak: false });
+    doc.fillColor('#ffffff').font(enBold).fontSize(9);
+    doc.text(String(displayTrail.length), marginX + 13, centeredTextY(cardTop + 13, 22, false), {
+      width: 22,
+      align: 'center',
+      lineBreak: false,
+    });
 
     doc
       .fillColor('#222222')
       .font(enBold)
       .fontSize(9.8)
       .text(
-        `Payment trail · ${displayPayments.length} ${displayPayments.length === 1 ? 'entry' : 'entries'}`,
+        `Payment trail · ${displayTrail.length} ${displayTrail.length === 1 ? 'entry' : 'entries'}`,
         marginX + 44,
         cardTop + 14,
         { lineBreak: false }
@@ -528,51 +649,144 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
       .text(`${collectedPct}% collected`, barX, barY + 8, { width: barW, align: 'right', lineBreak: false });
 
     let py = cardTop + 48;
-    displayPayments.forEach((entry, idx) => {
+
+    // Payment Trail Summary Strip (distinguishing incoming payments vs outgoing refunds — USD ONLY)
+    if (hasRefunds) {
+      const sumBoxY = py - 2;
+      const sumBoxH = 34;
+      const sumInnerW = contentW - 28;
+      const colW = sumInnerW / 4;
+      doc.save();
+      doc.rect(marginX + 14, sumBoxY, sumInnerW, sumBoxH).fillAndStroke('#fafafa', '#ececec');
+      doc.restore();
+
+      const summaryMetrics = [
+        { label: 'Payments Received', value: `$${totalPaymentsReceivedUsd.toFixed(2)}`, color: '#166534' },
+        { label: 'Customer Refunds', value: `-$${totalRefundedUsd.toFixed(2)}`, color: '#b91c1c' },
+        { label: 'Net Retained', value: `$${netPaymentsRetainedUsd.toFixed(2)}`, color: '#222222' },
+        { label: 'Remaining Due', value: `$${remainingUsd.toFixed(2)}`, color: remainingUsd > 0 ? '#7a1c24' : '#166534' },
+      ];
+      summaryMetrics.forEach((m, mIdx) => {
+        const cx = marginX + 14 + mIdx * colW;
+        if (mIdx > 0) {
+          doc.save();
+          doc.rect(cx, sumBoxY + 5, 0.6, sumBoxH - 10).fill('#e5e5e5');
+          doc.restore();
+        }
+        doc.fillColor('#777777').font(enReg).fontSize(6.8).text(m.label, cx + 6, sumBoxY + 6, {
+          width: colW - 12,
+          align: 'left',
+          lineBreak: false,
+        });
+        doc.fillColor(m.color).font(enBold).fontSize(8.5).text(m.value, cx + 6, sumBoxY + 17, {
+          width: colW - 12,
+          align: 'left',
+          lineBreak: false,
+        });
+      });
+
+      py += refundSummaryStripH;
+    }
+
+    displayTrail.forEach((entry, idx) => {
       if (idx > 0) {
         doc.save();
         doc.rect(marginX + 14, py - 4, contentW - 28, 0.6).fill('#f0f0f0');
         doc.restore();
       }
-      doc.save();
-      doc.circle(marginX + 24, py + 11, 8.5).fillAndStroke('#ffffff', '#d4d4d4');
-      doc.restore();
-      doc
-        .fillColor('#555555')
-        .font(enReg)
-        .fontSize(8)
-        .text(String(entry.num), marginX + 15.5, py + 8, { width: 17, align: 'center', lineBreak: false });
 
-      doc.fillColor('#222222').font(enBold).fontSize(9).text(entry.dateLabel, marginX + 44, py + 2, { lineBreak: false });
-      doc
-        .fillColor('#222222')
-        .font(enBold)
-        .fontSize(9)
-        .text(`$${fmtUsdClean(entry.amountUsd)}`, marginX + 44, py + 14, { lineBreak: false });
+      if (entry.kind === 'refund') {
+        doc.save();
+        doc.circle(marginX + 24, py + 14, 8.5).fillAndStroke('#fef2f2', '#fca5a5');
+        doc.restore();
+        doc.fillColor('#b91c1c').font(enBold).fontSize(8);
+        doc.text(String(idx + 1), marginX + 15.5, centeredTextY(py + 5.5, 17, false), {
+          width: 17,
+          align: 'center',
+          lineBreak: false,
+        });
 
-      const entryPaid = isPaid && (idx === displayPayments.length - 1 || entry.isFull);
-      const badgeLabel = entryPaid ? 'PAID' : 'PARTIAL';
-      const badgeW = entryPaid ? 42 : 52;
-      const badgeX = marginX + contentW - badgeW - 14;
-      doc.save();
-      doc
-        .rect(badgeX, py + 1, badgeW, 14)
-        .fillAndStroke(entryPaid ? '#f0fdf4' : '#fdf9f0', entryPaid ? '#86efac' : '#d4b072');
-      doc.restore();
-      doc
-        .fillColor(entryPaid ? '#166534' : '#9a6b24')
-        .font(enBold)
-        .fontSize(7.5)
-        .text(badgeLabel, badgeX, py + 5, { width: badgeW, align: 'center', lineBreak: false });
+        doc.fillColor('#222222').font(enBold).fontSize(9).text(entry.dateLabel, marginX + 44, py + 1, { lineBreak: false });
+        doc
+          .fillColor('#b91c1c')
+          .font(enBold)
+          .fontSize(9)
+          .text(`-$${entry.amountUsd.toFixed(2)}`, marginX + 44, py + 13, { lineBreak: false });
 
-      const refStr = `Cash · PAY-${invoiceYear}-${invoice.invoiceId}${displayPayments.length > 1 ? `-${entry.num}` : ''}`;
-      doc
-        .fillColor('#888888')
-        .font(enReg)
-        .fontSize(8)
-        .text(refStr, marginX + contentW - 160 - 14, py + 18, { width: 160, align: 'right', lineBreak: false });
+        const reasonUseKu = hasRtlChars(entry.reason);
+        doc
+          .fillColor('#666666')
+          .font(reasonUseKu ? kuFont : enReg)
+          .fontSize(7.8)
+          .text(
+            reasonUseKu ? `Reason: ${toPdfKitRtl(entry.reason)}` : `Reason: ${entry.reason}`,
+            marginX + 44,
+            py + 25,
+            { width: contentW - 220, ellipsis: true, lineBreak: false }
+          );
 
-      py += 38;
+        const badgeW = 50;
+        const badgeX = marginX + contentW - badgeW - 14;
+        doc.save();
+        doc.rect(badgeX, py + 1, badgeW, 14).fillAndStroke('#fef2f2', '#fca5a5');
+        doc.restore();
+        doc.fillColor('#b91c1c').font(enBold).fontSize(7.5);
+        doc.text('REFUND', badgeX, centeredTextY(py + 1, 14, false), {
+          width: badgeW,
+          align: 'center',
+          lineBreak: false,
+        });
+
+        doc
+          .fillColor('#888888')
+          .font(enReg)
+          .fontSize(8)
+          .text(entry.refundRef, marginX + contentW - 160 - 14, py + 18, { width: 160, align: 'right', lineBreak: false });
+
+        py += 48;
+      } else {
+        doc.save();
+        doc.circle(marginX + 24, py + 11, 8.5).fillAndStroke('#ffffff', '#d4d4d4');
+        doc.restore();
+        doc.fillColor('#555555').font(enReg).fontSize(8);
+        doc.text(String(idx + 1), marginX + 15.5, centeredTextY(py + 2.5, 17, false), {
+          width: 17,
+          align: 'center',
+          lineBreak: false,
+        });
+
+        doc.fillColor('#222222').font(enBold).fontSize(9).text(entry.dateLabel, marginX + 44, py + 2, { lineBreak: false });
+        doc
+          .fillColor('#222222')
+          .font(enBold)
+          .fontSize(9)
+          .text(`$${fmtUsdClean(entry.amountUsd)}`, marginX + 44, py + 14, { lineBreak: false });
+
+        const entryPaid = isPaid && (entry.payNum === paymentCountTotal || entry.isFull);
+        const badgeLabel = entryPaid ? 'PAID' : 'PARTIAL';
+        const badgeW = entryPaid ? 42 : 52;
+        const badgeX = marginX + contentW - badgeW - 14;
+        doc.save();
+        doc
+          .rect(badgeX, py + 1, badgeW, 14)
+          .fillAndStroke(entryPaid ? '#f0fdf4' : '#fdf9f0', entryPaid ? '#86efac' : '#d4b072');
+        doc.restore();
+        doc.fillColor(entryPaid ? '#166534' : '#9a6b24').font(enBold).fontSize(7.5);
+        doc.text(badgeLabel, badgeX, centeredTextY(py + 1, 14, false), {
+          width: badgeW,
+          align: 'center',
+          lineBreak: false,
+        });
+
+        const refStr = `Cash · PAY-${invoiceYear}-${invoice.invoiceId}${paymentCountTotal > 1 ? `-${entry.payNum}` : ''}`;
+        doc
+          .fillColor('#888888')
+          .font(enReg)
+          .fontSize(8)
+          .text(refStr, marginX + contentW - 160 - 14, py + 18, { width: 160, align: 'right', lineBreak: false });
+
+        py += 38;
+      }
     });
 
     y = cardTop + trailH + 12;
@@ -580,26 +794,30 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
     // 4. Customer-facing Notes (if present)
     if (trimmedNotes) {
       const noteUseKu = hasRtlChars(trimmedNotes);
+      doc.font(noteUseKu ? kuFont : enReg).fontSize(9);
+      const measuredNoteH = doc.heightOfString(trimmedNotes, { width: contentW - 24, lineGap: 3 });
+      const finalNotesH = Math.max(48, measuredNoteH + 34);
       doc.save();
-      doc.rect(marginX, y, contentW, notesH).fillAndStroke('#f7f7f7', '#e5e5e5');
+      doc.rect(marginX, y, contentW, finalNotesH).fillAndStroke('#f7f7f7', '#e5e5e5');
       doc.restore();
 
-      doc.fillColor('#333333').font(kuFont).fontSize(9.5).text('تێبینی:', marginX + 10, y + 6, {
-        width: contentW - 20,
+      doc.fillColor('#333333').font(kuFont).fontSize(9.5).text(toPdfKitRtl('تێبینی:'), marginX + 12, y + 8, {
+        width: contentW - 24,
         align: 'right',
       });
       doc
         .fillColor('#4b5563')
         .font(noteUseKu ? kuFont : enReg)
         .fontSize(9)
-        .text(trimmedNotes, marginX + 10, y + 22, {
-          width: contentW - 20,
+        .text(noteUseKu ? toPdfKitRtl(trimmedNotes) : trimmedNotes, marginX + 12, y + 25, {
+          width: contentW - 24,
           align: noteUseKu ? 'right' : 'left',
+          lineGap: 3,
         });
     }
 
-    // 5. Footer ONLY on the final page
-    drawFooterOnLastPage();
+    // 5. Footer (Signature, Name, Address & Logo) ONLY once on the last page
+    drawPageFooter();
 
     doc.end();
   });

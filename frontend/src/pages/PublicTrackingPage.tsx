@@ -27,6 +27,7 @@ export const PublicTrackingPage: React.FC = () => {
 
   const [orderIdInput, setOrderIdInput] = useState(initialId);
   const [trackingData, setTrackingData] = useState<PublicTrackingData | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string>('');
   const [loading, setLoading] = useState(false);
   // The error is kept as the server's answer (or a text key) and translated when shown, so the text
   // follows the visitor's language even if it changes after the error arrived.
@@ -61,11 +62,18 @@ export const PublicTrackingPage: React.FC = () => {
     setErrorFixable(false);
     setNeedsSignIn(false);
     setTrackingData(null);
+    setSelectedOrderId('');
     setTrackedId('');
     try {
       const data = await orderApi.trackOrder(idToSearch.trim());
       setTrackingData(data);
-      setTrackedId(data?.orderId || idToSearch.trim());
+      const firstOrderId = data?.shipments?.[0]?.orderId || data?.orderId || '';
+      setSelectedOrderId(firstOrderId);
+      setTrackedId(
+        data?.matchedBy === 'invoice' && data?.invoiceId
+          ? data.invoiceId
+          : (data?.orderId || idToSearch.trim())
+      );
       if (searchParams.get('id') !== idToSearch.trim()) {
         setSearchParams({ id: idToSearch.trim() }, { replace: true });
       }
@@ -99,13 +107,22 @@ export const PublicTrackingPage: React.FC = () => {
   }, [t]);
 
   const activeLookupId = trackedId;
+  const shipmentsList: PublicTrackingData[] = trackingData
+    ? (trackingData.shipments && trackingData.shipments.length > 0 ? trackingData.shipments : [trackingData])
+    : [];
+  const activeShipment: PublicTrackingData | null =
+    shipmentsList.find((s) => s.orderId === selectedOrderId) || shipmentsList[0] || null;
+  const realtimeTargetIds = shipmentsList.length > 0
+    ? shipmentsList.map((s) => s.orderId).filter(Boolean)
+    : activeLookupId;
 
-  // Real-time SSE / Broadcast listener (only for an order that was found)
-  const { isLivePulse } = useRealtimeTracking(activeLookupId, (event) => {
+  // Real-time SSE / Broadcast listener (only for an order/invoice that was found)
+  const { isLivePulse } = useRealtimeTracking(realtimeTargetIds, (event) => {
     if (!activeLookupId) return;
-    if (event.type === 'ORDER_DELETED') {
+    if (event.type === 'ORDER_DELETED' && shipmentsList.length <= 1) {
       setErrorMsg({ key: 'track.deleted' });
       setTrackingData(null);
+      setSelectedOrderId('');
       setTrackedId('');
     } else {
       fetchTrackingSilent(activeLookupId);
@@ -127,7 +144,7 @@ export const PublicTrackingPage: React.FC = () => {
     }
   }, []);
 
-  const isCanceledOrder = !!trackingData && getProgressStepIndex(trackingData.status) === -1;
+  const isCanceledOrder = !!activeShipment && getProgressStepIndex(activeShipment.status) === -1;
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -283,33 +300,88 @@ export const PublicTrackingPage: React.FC = () => {
             </SkeletonRegion>
           )}
 
+          {/* Multi-shipment selector when tracked via an Invoice ID with multiple linked orders */}
+          {trackingData && trackingData.matchedBy === 'invoice' && shipmentsList.length > 1 && (
+            <div className="bg-white rounded-xl shadow-md border border-slate-200 p-4 space-y-3 animate-fade-in">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#711612] uppercase tracking-wider">
+                  <Package className="w-4 h-4" />
+                  <span>
+                    {t('track.invoiceId')} <bdi dir="ltr">#{trackingData.invoiceId}</bdi> — {t('track.invoiceShipments')} ({shipmentsList.length})
+                  </span>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {shipmentsList.map((shipment) => {
+                  const isSelected = activeShipment?.orderId === shipment.orderId;
+                  const shipmentCanceled = getProgressStepIndex(shipment.status) === -1;
+                  return (
+                    <button
+                      key={shipment.orderId}
+                      type="button"
+                      onClick={() => setSelectedOrderId(shipment.orderId)}
+                      className={`text-start p-3 rounded-lg border transition-all ${
+                        isSelected
+                          ? 'bg-[#711612] text-white border-[#711612] shadow-md ring-2 ring-[#D4AF37]/50'
+                          : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className={`text-[11px] font-mono font-bold ${isSelected ? 'text-[#D4AF37]' : 'text-[#711612]'}`}>
+                          <bdi dir="ltr">{shipment.orderId}</bdi>
+                        </span>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          shipmentCanceled
+                            ? (isSelected ? 'bg-red-500/80 text-white' : 'bg-red-100 text-red-700')
+                            : (isSelected ? 'bg-white/20 text-white' : 'bg-[#711612]/10 text-[#711612]')
+                        }`}>
+                          {shipmentCanceled ? t('track.canceledStatus') : statusLabel(shipment.status, t)}
+                        </span>
+                      </div>
+                      <div className={`text-xs font-semibold truncate ${isSelected ? 'text-white' : 'text-slate-700'}`}>
+                        <bdi>{shipment.productName}</bdi>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Tracking Result View */}
-          {trackingData && (
+          {activeShipment && (
             <div className="bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden divide-y divide-slate-200 animate-fade-in">
               
               {/* Header Info Banner */}
               <div className="bg-[#711612] text-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#D4AF37]/40">
                 <div>
-                  <span className="text-xs uppercase tracking-wider text-[#D4AF37] font-bold block mb-1">
-                    {t('track.orderId')}: <bdi dir="ltr">{trackingData.orderId}</bdi>
-                  </span>
-                  <h2 className="text-xl sm:text-2xl font-bold break-words"><bdi>{trackingData.productName}</bdi></h2>
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <span className="text-xs uppercase tracking-wider text-[#D4AF37] font-bold">
+                      {t('track.orderId')}: <bdi dir="ltr">{activeShipment.orderId}</bdi>
+                    </span>
+                    {trackingData?.matchedBy === 'invoice' && trackingData.invoiceId && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40">
+                        {t('track.invoiceId')}: <bdi dir="ltr" className="ms-1">#{trackingData.invoiceId}</bdi>
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-bold break-words"><bdi>{activeShipment.productName}</bdi></h2>
                   <div className="flex flex-wrap items-center gap-2.5 mt-2 text-xs text-white/80">
-                    {trackingData.customerName && (
+                    {activeShipment.customerName && (
                       <>
                         <span className="font-bold text-white bg-white/20 px-2.5 py-0.5 rounded-full border border-white/30">
-                          {t('track.customer')}: <bdi>{trackingData.customerName}</bdi>
+                          {t('track.customer')}: <bdi>{activeShipment.customerName}</bdi>
                         </span>
                         <span>•</span>
                       </>
                     )}
-                    <span>{t('track.quantity')}: {trackingData.quantity}</span>
+                    <span>{t('track.quantity')}: {activeShipment.quantity}</span>
                     <span>•</span>
-                    <span className="font-bold text-[#D4AF37]">{t('track.total')}: <bdi dir="ltr">{formatOrderPrice(trackingData.totalPrice, trackingData.currency)}</bdi></span>
-                    {trackingData.shippingMethod && (
+                    <span className="font-bold text-[#D4AF37]">{t('track.total')}: <bdi dir="ltr">{formatOrderPrice(activeShipment.totalPrice, activeShipment.currency)}</bdi></span>
+                    {activeShipment.shippingMethod && (
                       <>
                         <span>•</span>
-                        <span>{t('track.method')}: {placeLabel('method', trackingData.shippingMethod, t)}</span>
+                        <span>{t('track.method')}: {placeLabel('method', activeShipment.shippingMethod, t)}</span>
                       </>
                     )}
                   </div>
@@ -323,7 +395,7 @@ export const PublicTrackingPage: React.FC = () => {
                     </div>
                     <span className="inline-block text-base sm:text-lg font-extrabold text-white bg-red-600 px-3 py-0.5 rounded-md mt-0.5">{t('track.canceledStatus')}</span>
                     <span className="text-[10px] text-white/60 block mt-1.5">
-                      {t('track.updated')}: <bdi>{localDateTime(trackingData.updatedAt || '')}</bdi>
+                      {t('track.updated')}: <bdi>{localDateTime(activeShipment.updatedAt || '')}</bdi>
                     </span>
                   </div>
                 ) : (
@@ -342,9 +414,9 @@ export const PublicTrackingPage: React.FC = () => {
                     </span>
                   </div>
                   <span className="text-[10px] text-white/70 uppercase tracking-wider block">{t('track.currentStatus')}</span>
-                  <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block mt-0.5">{statusLabel(trackingData.status, t)}</span>
+                  <span className="text-base sm:text-lg font-extrabold text-[#D4AF37] block mt-0.5">{statusLabel(activeShipment.status, t)}</span>
                   <span className="text-[10px] text-white/60 block mt-1">
-                    {t('track.updated')}: <bdi>{localDateTime(trackingData.updatedAt || '')}</bdi>
+                    {t('track.updated')}: <bdi>{localDateTime(activeShipment.updatedAt || '')}</bdi>
                   </span>
                 </div>
                 )}
@@ -354,21 +426,21 @@ export const PublicTrackingPage: React.FC = () => {
               <div className={`p-6 grid grid-cols-2 gap-4 bg-slate-50/70 ${isCanceledOrder ? 'sm:grid-cols-3' : 'sm:grid-cols-4'}`}>
                 <div className={`bg-white p-3.5 rounded-md border border-slate-200 min-w-0 ${isCanceledOrder ? 'col-span-2 sm:col-span-1' : ''}`}>
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.customer')}</span>
-                  <span dir="auto" className="text-xs font-bold text-slate-800 block mt-0.5 truncate text-start" title={trackingData.customerName || t('track.na')}>{trackingData.customerName || t('track.na')}</span>
+                  <span dir="auto" className="text-xs font-bold text-slate-800 block mt-0.5 truncate text-start" title={activeShipment.customerName || t('track.na')}>{activeShipment.customerName || t('track.na')}</span>
                 </div>
                 <div className="bg-white p-3.5 rounded-md border border-slate-200">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.origin')}</span>
-                  <span className="text-xs font-bold text-slate-800 block mt-0.5">{placeLabel('country', trackingData.originCountry, t)}</span>
+                  <span className="text-xs font-bold text-slate-800 block mt-0.5">{placeLabel('country', activeShipment.originCountry, t)}</span>
                 </div>
                 <div className="bg-white p-3.5 rounded-md border border-slate-200">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.destination')}</span>
-                  <span className="text-xs font-bold text-slate-800 block mt-0.5">{placeLabel('country', trackingData.destinationCountry, t)}</span>
+                  <span className="text-xs font-bold text-slate-800 block mt-0.5">{placeLabel('country', activeShipment.destinationCountry, t)}</span>
                 </div>
                 {/* A canceled order will not be delivered: no estimated delivery */}
                 {!isCanceledOrder && (
                   <div className="bg-white p-3.5 rounded-md border border-slate-200">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">{t('track.eta')}</span>
-                    <span className="text-xs font-bold text-[#711612] block mt-0.5"><bdi>{localDate(trackingData.estimatedDelivery)}</bdi></span>
+                    <span className="text-xs font-bold text-[#711612] block mt-0.5"><bdi>{localDate(activeShipment.estimatedDelivery)}</bdi></span>
                   </div>
                 )}
               </div>
@@ -380,9 +452,9 @@ export const PublicTrackingPage: React.FC = () => {
                 </h3>
 
                 <OrderProgressStepper
-                  status={trackingData.status}
-                  statusHistory={trackingData.statusHistory}
-                  estimatedDelivery={trackingData.estimatedDelivery}
+                  status={activeShipment.status}
+                  statusHistory={activeShipment.statusHistory}
+                  estimatedDelivery={activeShipment.estimatedDelivery}
                   variant="full"
                 />
               </div>

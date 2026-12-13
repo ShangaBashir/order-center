@@ -1,14 +1,23 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { UserPlus, ArrowLeft, CheckCircle2, User, Phone, Mail, MapPin, FileText, Hash } from 'lucide-react';
+import { UserPlus, ArrowLeft, CheckCircle2, User, Phone, Mail, MapPin, FileText, Hash, Lock, RefreshCw } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { customerApi } from '../api';
 import { formatPhoneNumber } from '../utils/formatters';
 
+const generateReadablePassword = () => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = 'OC';
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+};
+
 export const AddCustomerPage: React.FC = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
-  const [successNotice, setSuccessNotice] = useState<{ id: string; name: string } | null>(null);
+  const [successNotice, setSuccessNotice] = useState<{ id: string; name: string; password?: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   const [formData, setFormData] = useState({
@@ -18,6 +27,7 @@ export const AddCustomerPage: React.FC = () => {
     email: '',
     address: '',
     notes: '',
+    accountPassword: '',
   });
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -68,13 +78,19 @@ export const AddCustomerPage: React.FC = () => {
       return;
     }
 
+    if (formData.accountPassword.trim() && formData.accountPassword.trim().length < 6) {
+      setErrorMsg('Customer password must be at least 6 characters (or leave blank to auto-generate).');
+      return;
+    }
+
     setLoading(true);
 
     try {
       const res = await customerApi.createCustomer(formData);
       setSuccessNotice({
         id: res.customerId || res.customer.customerId,
-        name: res.customer.name
+        name: res.customer.name,
+        password: res.accountPassword || res.customer.accountPassword,
       });
       setTimeout(() => {
         navigate('/admin/customers');
@@ -131,7 +147,11 @@ export const AddCustomerPage: React.FC = () => {
               <div>
                 <div className="font-bold text-sm">Customer Successfully Created!</div>
                 <div className="text-xs text-emerald-700 mt-0.5">
-                  Assigned ID <span className="font-mono font-bold">{successNotice.id}</span> for {successNotice.name}. Redirecting to directory...
+                  Assigned ID <span className="font-mono font-bold">{successNotice.id}</span> for {successNotice.name}
+                  {successNotice.password ? (
+                    <> · Password: <span className="font-mono font-bold">{successNotice.password}</span></>
+                  ) : null}
+                  . Redirecting to directory...
                 </div>
               </div>
             </div>
@@ -261,6 +281,38 @@ export const AddCustomerPage: React.FC = () => {
                       <span>⚠️ Primary and secondary phone numbers cannot be the same.</span>
                     </p>
                   )}
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                    Account Password <span className="text-xs font-normal text-slate-400 normal-case">(Optional — auto-generated if left blank)</span>
+                  </label>
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        name="accountPassword"
+                        autoComplete="off"
+                        value={formData.accountPassword}
+                        onChange={handleChange}
+                        placeholder="Leave blank to auto-generate (e.g. OC7K4M9P)"
+                        className="w-full pl-9 pr-4 py-2.5 text-sm font-mono border-slate-300 rounded-xl shadow-sm focus:border-[#711612] focus:ring-[#711612] border"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, accountPassword: generateReadablePassword() })}
+                      className="px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 inline-flex items-center gap-1.5 transition flex-shrink-0"
+                      title="Generate random password"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Generate</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Creates the customer's website login account automatically (when email is entered) and is included when sending details via WhatsApp.
+                  </p>
                 </div>
 
                 <div className="md:col-span-2">

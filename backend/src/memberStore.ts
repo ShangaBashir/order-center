@@ -60,6 +60,24 @@ export interface MemberOrderData {
   completedAt?: string;
   cancelledAt?: string;
   cancellationReason: string;
+  adminReleaseNote?: string;
+  adminReleasedFromMemberId?: string;
+  adminReleasedFromMemberName?: string;
+  adminReleasedByName?: string;
+  adminReleasedAt?: string;
+  adminCancelCountsByMember?: Record<string, number>;
+  reclaimedById?: string;
+  reclaimedByName?: string;
+  reclaimedByRole?: string;
+  reclaimedAt?: string;
+  reclaimedFromMemberId?: string;
+  reclaimedFromMemberName?: string;
+  reclaimNote?: string;
+  isSold?: boolean;
+  soldAt?: string;
+  soldById?: string;
+  soldByName?: string;
+  soldRewardAmount?: number;
   rewardAmount: number;
   rewardGranted: boolean;
   rewardMonth: string;
@@ -82,6 +100,26 @@ export interface MemberRewardData {
   approvedByName: string;
   approvedAt: string;
   createdAt: string;
+}
+
+export interface MemberTransactionData {
+  _id: string;
+  transactionId: string;
+  clientRequestId?: string;
+  memberId: string;
+  memberName: string;
+  memberEmail: string;
+  type: 'Gift' | 'Cash Payment' | 'Manual Deduction';
+  paymentMode: 'partial' | 'full' | '';
+  amount: number;
+  currency: string;
+  note: string;
+  balanceBefore: number;
+  balanceAfter: number;
+  adminId: string;
+  adminName: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ChatParticipant {
@@ -152,6 +190,7 @@ class MemberStore {
   private accounts: MemberAccountData[] = [];
   private orders: MemberOrderData[] = [];
   private rewards: MemberRewardData[] = [];
+  private transactions: MemberTransactionData[] = [];
   private conversations: ChatConversationData[] = [];
   private messages: ChatMessageData[] = [];
   private settings: MemberSettingsData;
@@ -160,6 +199,7 @@ class MemberStore {
   private accountsPath = path.join(this.dataDir, 'memberAccounts.json');
   private ordersPath = path.join(this.dataDir, 'memberOrders.json');
   private rewardsPath = path.join(this.dataDir, 'memberRewards.json');
+  private transactionsPath = path.join(this.dataDir, 'memberTransactions.json');
   private conversationsPath = path.join(this.dataDir, 'chatConversations.json');
   private messagesPath = path.join(this.dataDir, 'chatMessages.json');
   private settingsPath = path.join(this.dataDir, 'memberSettings.json');
@@ -168,6 +208,7 @@ class MemberStore {
     this.accounts = this.loadJson<MemberAccountData[]>(this.accountsPath, []);
     this.orders = this.loadJson<MemberOrderData[]>(this.ordersPath, []);
     this.rewards = this.loadJson<MemberRewardData[]>(this.rewardsPath, []);
+    this.transactions = this.loadJson<MemberTransactionData[]>(this.transactionsPath, []);
     this.conversations = this.loadJson<ChatConversationData[]>(this.conversationsPath, []);
     this.messages = this.loadJson<ChatMessageData[]>(this.messagesPath, []);
     this.settings = this.loadJson<MemberSettingsData>(this.settingsPath, {
@@ -371,6 +412,50 @@ class MemberStore {
     }
 
     return { updatedRewards, updatedOrders };
+  }
+
+  // ---- Member Financial Transactions (Gifts / Bonuses & Cash Payments) ----
+  public getAllTransactions(): MemberTransactionData[] {
+    return [...this.transactions].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }
+
+  public getTransactionsByMember(memberId: string): MemberTransactionData[] {
+    return this.getAllTransactions().filter(t => String(t.memberId) === String(memberId));
+  }
+
+  public findTransactionByClientRequestId(clientRequestId: string): MemberTransactionData | null {
+    if (!clientRequestId) return null;
+    return this.transactions.find(t => t.clientRequestId === clientRequestId) || null;
+  }
+
+  public addTransaction(
+    input: Omit<MemberTransactionData, '_id' | 'transactionId' | 'createdAt' | 'updatedAt'> & {
+      transactionId?: string;
+      createdAt?: string;
+    }
+  ): MemberTransactionData {
+    const now = input.createdAt || new Date().toISOString();
+    const year = new Date(now).getFullYear();
+    const existingCount = this.transactions.length;
+    let seq = existingCount + 1;
+    let txId = input.transactionId || `MTX-${year}-${String(seq).padStart(5, '0')}`;
+    while (this.transactions.some(t => t.transactionId === txId)) {
+      seq += 1;
+      txId = `MTX-${year}-${String(seq).padStart(5, '0')}`;
+    }
+
+    const record: MemberTransactionData = {
+      ...input,
+      _id: `mtx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      transactionId: txId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.transactions.unshift(record);
+    this.saveJson(this.transactionsPath, this.transactions);
+    return record;
   }
 
   // ---- Chat Conversations & Messages ----

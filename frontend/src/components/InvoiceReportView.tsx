@@ -1,43 +1,61 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   FileBarChart2,
   Printer,
+  Download,
   Wallet,
-  Package,
-  User,
-  Phone,
-  MapPin,
-  Mail,
   ExternalLink,
-  DollarSign,
-  TrendingUp,
-  Clock,
-  Lock,
-  FileText,
-  Truck,
-  CheckCircle2,
-  Scale,
-  StickyNote,
+  Loader2,
 } from 'lucide-react';
-import { AdminInvoice, AdminOrder, Customer, OrderProductItem } from '../types';
+import { AdminInvoice, AdminOrder, Customer, InvoiceItem, OrderProductItem } from '../types';
 import { phoneKey } from '../utils/phoneKey';
+import {
+  DEFAULT_INVOICE_BUSINESS_INFO,
+  InvoiceBusinessInfo,
+} from './InvoiceDocument';
+import { downloadInvoicePdf, printInvoiceElement } from '../utils/invoiceExport';
+
+const itemHasManualPricing = (it: InvoiceItem): boolean =>
+  !it.sourceOrderId &&
+  (it.costPriceUsd !== undefined ||
+    it.sellingPriceUsd !== undefined ||
+    it.costShippingFeeUsd !== undefined ||
+    it.sellShippingFeeUsd !== undefined ||
+    it.discountUsd !== undefined ||
+    it.shippingWeightKg !== undefined);
 
 interface InvoiceReportViewProps {
   invoice: AdminInvoice;
   orders: AdminOrder[];
   customers: Customer[];
   defaultExchangeRate: number;
+  businessInfo?: Partial<InvoiceBusinessInfo>;
   onBack: () => void;
   onOpenPayments: (invoice: AdminInvoice) => void;
 }
 
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 
-const fmtUsd = (n: number) => `$${round2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const fmtUsd = (n: number) =>
+  `$${round2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const fmtIqd = (n: number) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} IQD`;
+
+const fmtDateDDMMYYYY = (raw?: string): string => {
+  const trimmed = (raw || '').trim();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  const d = new Date(trimmed);
+  if (!isNaN(d.getTime())) {
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const year = d.getFullYear();
+    return `${day}/${month}/${year}`;
+  }
+  return trimmed || '—';
+};
 
 const fmtDateTime = (raw?: string): string => {
   if (!raw) return '—';
@@ -52,6 +70,12 @@ const fmtDateTime = (raw?: string): string => {
     hour12: true,
   });
 };
+
+const formatPhoneWithDashes = (phone: string): string =>
+  (phone || '').trim().replace(/\s+/g, '-');
+
+const hasRtlChars = (text: string): boolean =>
+  /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text || '');
 
 interface NormalizedOrderLine {
   productName: string;
@@ -212,14 +236,391 @@ const normalizeOrderLines = (ord: AdminOrder, fallbackRate: number): NormalizedO
   ];
 };
 
+const normalizeManualInvoiceLine = (it: InvoiceItem, fallbackRate: number): NormalizedOrderLine => {
+  const qty = it.quantity && it.quantity > 0 ? it.quantity : 1;
+  const weightKg = Number(it.shippingWeightKg) || 0;
+  const weightMult = weightKg > 0 ? weightKg : 1;
+
+  const costRate = it.costExchangeRate || fallbackRate;
+  const sellRate = it.sellingExchangeRate || fallbackRate;
+  const costShipRate = it.costShippingExchangeRate || fallbackRate;
+  const sellShipRate = it.sellShippingExchangeRate || fallbackRate;
+  const discRate = it.discountExchangeRate || fallbackRate;
+
+  const costUsd = round2(it.costPriceUsd || 0);
+  const costIqd = it.costPriceIqd ? Math.round(it.costPriceIqd) : Math.round(costUsd * costRate);
+  const sellUsd = round2(it.sellingPriceUsd ?? it.unitPriceUsd ?? 0);
+  const sellIqd =
+    it.sellingPriceIqd !== undefined
+      ? Math.round(it.sellingPriceIqd)
+      : it.unitPriceIqd
+        ? Math.round(it.unitPriceIqd)
+        : Math.round(sellUsd * sellRate);
+
+  const costShipUnitUsd = round2(it.costShippingFeeUsd || 0);
+  const costShipUnitIqd = it.costShippingFeeIqd
+    ? Math.round(it.costShippingFeeIqd)
+    : Math.round(costShipUnitUsd * costShipRate);
+  const costShipUsd = round2(weightMult * costShipUnitUsd);
+  const costShipIqd = Math.round(weightMult * costShipUnitIqd);
+
+  const sellShipUnitUsd = round2(it.sellShippingFeeUsd || 0);
+  const sellShipUnitIqd = it.sellShippingFeeIqd
+    ? Math.round(it.sellShippingFeeIqd)
+    : Math.round(sellShipUnitUsd * sellShipRate);
+  const sellShipUsd = it.shippingFee !== undefined ? round2(it.shippingFee) : round2(weightMult * sellShipUnitUsd);
+  const sellShipIqd =
+    it.shippingFeeIqd !== undefined ? Math.round(it.shippingFeeIqd) : Math.round(weightMult * sellShipUnitIqd);
+
+  const discUsd = round2(it.discountUsd || 0);
+  const discIqd = it.discountIqd ? Math.round(it.discountIqd) : Math.round(discUsd * discRate);
+
+  const totalCostUsd = round2(costUsd * qty + costShipUsd);
+  const totalCostIqd = Math.round(costIqd * qty + costShipIqd);
+  const totalSellUsd = Math.max(0, round2(sellUsd * qty + sellShipUsd - discUsd));
+  const totalSellIqd = Math.max(0, Math.round(sellIqd * qty + sellShipIqd - discIqd));
+
+  return {
+    productName: it.productName || '—',
+    quantity: qty,
+    shippingWeightKg: weightKg,
+    costPriceUsd: costUsd,
+    costPriceIqd: costIqd,
+    costExchangeRate: costRate,
+    sellingPriceUsd: sellUsd,
+    sellingPriceIqd: sellIqd,
+    sellingExchangeRate: sellRate,
+    costShippingFeeUsd: costShipUsd,
+    costShippingFeeIqd: costShipIqd,
+    costShippingExchangeRate: costShipRate,
+    sellShippingFeeUsd: sellShipUsd,
+    sellShippingFeeIqd: sellShipIqd,
+    sellShippingExchangeRate: sellShipRate,
+    discountUsd: discUsd,
+    discountIqd: discIqd,
+    discountExchangeRate: discRate,
+    totalCostUsd,
+    totalCostIqd,
+    totalSellUsd,
+    totalSellIqd,
+    profitUsd: round2(totalSellUsd - totalCostUsd),
+    profitIqd: Math.round(totalSellIqd - totalCostIqd),
+  };
+};
+
+interface ReportBlock {
+  id: string;
+  estimatedHeight: number;
+  render: () => React.ReactNode;
+}
+
+interface ReportPage {
+  blocks: ReportBlock[];
+  usedHeight: number;
+}
+
+// Same 2-pass A4 paginator strategy as InvoiceDocument:
+// bottom wave background stays on every page; signature/address/logo render ONLY on the last page.
+const paginateReportBlocks = (blocks: ReportBlock[]): ReportPage[] => {
+  const PAGE_1_WITH_FOOTER = 605;
+  const PAGE_1_NO_FOOTER = 745;
+  const PAGE_NEXT_NO_FOOTER = 885;
+  const PAGE_NEXT_WITH_FOOTER = 755;
+
+  const pack = (page1Max: number, pageNextMax: number): ReportPage[] => {
+    const pages: ReportPage[] = [];
+    let current: ReportPage = { blocks: [], usedHeight: 0 };
+    let pageIdx = 0;
+
+    for (const block of blocks) {
+      const maxH = pageIdx === 0 ? page1Max : pageNextMax;
+      if (current.usedHeight + block.estimatedHeight > maxH && current.blocks.length > 0) {
+        pages.push(current);
+        current = { blocks: [], usedHeight: 0 };
+        pageIdx += 1;
+      }
+      current.blocks.push(block);
+      current.usedHeight += block.estimatedHeight;
+    }
+
+    if (current.blocks.length > 0 || pages.length === 0) {
+      pages.push(current);
+    }
+    return pages;
+  };
+
+  const singlePass = pack(PAGE_1_WITH_FOOTER, PAGE_NEXT_WITH_FOOTER);
+  if (singlePass.length === 1) {
+    return singlePass;
+  }
+
+  const multiPages = pack(PAGE_1_NO_FOOTER, PAGE_NEXT_NO_FOOTER);
+  if (multiPages.length === 1) {
+    return singlePass;
+  }
+
+  const last = multiPages[multiPages.length - 1];
+  if (last.usedHeight > PAGE_NEXT_WITH_FOOTER) {
+    const safePages = pack(PAGE_1_NO_FOOTER, PAGE_NEXT_WITH_FOOTER);
+    return safePages.length === 1 ? singlePass : safePages;
+  }
+
+  return multiPages;
+};
+
+const estimateTextLines = (text: string, charsPerLine: number): number => {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return 1;
+  return trimmed
+    .split(/\r?\n/)
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
+};
+
+const INTER_FONT = "'Inter', 'Segoe UI', Arial, sans-serif";
+const DOC_FONT = "'NRT Kurdish', 'NRT', 'Inter', 'Segoe UI', Tahoma, sans-serif";
+
+const sectionHeadingStyle: React.CSSProperties = {
+  fontSize: '12px',
+  fontWeight: 700,
+  color: '#2c2c2c',
+  letterSpacing: '0.35px',
+  textTransform: 'uppercase',
+  fontFamily: INTER_FONT,
+  marginBottom: '8px',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: '10px',
+};
+
+const tableHeaderCellStyle: React.CSSProperties = {
+  padding: '8px 6px',
+  textAlign: 'center',
+  verticalAlign: 'middle',
+  lineHeight: '1.35',
+  fontWeight: 700,
+  fontSize: '10.5px',
+  color: '#2c2c2c',
+  borderLeft: '1px solid #cccccc',
+  fontFamily: INTER_FONT,
+};
+
+const renderCostBreakdownTable = (
+  lines: NormalizedOrderLine[],
+  startIndex: number
+): React.ReactNode => (
+  <table
+    dir="ltr"
+    style={{
+      width: '100%',
+      borderCollapse: 'collapse',
+      tableLayout: 'fixed',
+      fontSize: '10px',
+      fontFamily: INTER_FONT,
+    }}
+  >
+    <thead>
+      <tr style={{ backgroundColor: '#e6e6e6', color: '#2c2c2c' }}>
+        <th style={{ ...tableHeaderCellStyle, width: '23%', textAlign: 'left', borderLeft: 'none', paddingLeft: '8px' }}>
+          Product
+        </th>
+        <th style={{ ...tableHeaderCellStyle, width: '8%' }}>Qty / Kg</th>
+        <th style={{ ...tableHeaderCellStyle, width: '15%' }}>Cost ($ / IQD)</th>
+        <th style={{ ...tableHeaderCellStyle, width: '15%' }}>Sell ($ / IQD)</th>
+        <th style={{ ...tableHeaderCellStyle, width: '14%' }}>Ship (Cost / Sell)</th>
+        <th style={{ ...tableHeaderCellStyle, width: '11%' }}>Discount</th>
+        <th style={{ ...tableHeaderCellStyle, width: '14%' }}>Profit</th>
+      </tr>
+    </thead>
+    <tbody>
+      {lines.map((line, idx) => {
+        const globalIdx = startIndex + idx;
+        return (
+          <tr
+            key={globalIdx}
+            style={{
+              backgroundColor: globalIdx % 2 === 0 ? '#ffffff' : '#f2f2f2',
+              color: '#333333',
+            }}
+          >
+            <td
+              style={{
+                padding: '7px 8px',
+                verticalAlign: 'middle',
+                textAlign: 'left',
+                lineHeight: '1.35',
+                wordBreak: 'break-word',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {line.productImage && (
+                  <img
+                    src={line.productImage}
+                    alt={line.productName}
+                    crossOrigin="anonymous"
+                    style={{
+                      width: '26px',
+                      height: '26px',
+                      borderRadius: '3px',
+                      objectFit: 'cover',
+                      border: '1px solid #dedede',
+                      flexShrink: 0,
+                    }}
+                  />
+                )}
+                <div style={{ minWidth: 0 }}>
+                  <div
+                    dir="auto"
+                    style={{
+                      fontWeight: 600,
+                      color: '#222222',
+                      fontFamily: DOC_FONT,
+                      fontSize: '10.5px',
+                    }}
+                  >
+                    {line.productName}
+                  </div>
+                </div>
+              </div>
+            </td>
+            <td
+              style={{
+                padding: '7px 4px',
+                textAlign: 'center',
+                verticalAlign: 'middle',
+                borderLeft: '1px solid #dedede',
+                lineHeight: '1.35',
+              }}
+            >
+              <div style={{ fontWeight: 700, color: '#222222' }}>×{line.quantity}</div>
+              {line.shippingWeightKg > 0 && (
+                <div style={{ fontSize: '9px', color: '#666666' }}>{line.shippingWeightKg} kg</div>
+              )}
+            </td>
+            <td
+              style={{
+                padding: '7px 5px',
+                textAlign: 'center',
+                verticalAlign: 'middle',
+                borderLeft: '1px solid #dedede',
+                lineHeight: '1.3',
+                wordBreak: 'break-word',
+              }}
+            >
+              <div style={{ fontWeight: 700, color: '#7a1c24' }}>{fmtUsd(line.costPriceUsd)}</div>
+              <div style={{ fontSize: '8.8px', color: '#555555' }}>{fmtIqd(line.costPriceIqd)}</div>
+              <div style={{ fontSize: '8.2px', color: '#888888' }}>
+                1$ = {line.costExchangeRate.toLocaleString('en-US')}
+              </div>
+            </td>
+            <td
+              style={{
+                padding: '7px 5px',
+                textAlign: 'center',
+                verticalAlign: 'middle',
+                borderLeft: '1px solid #dedede',
+                lineHeight: '1.3',
+                wordBreak: 'break-word',
+              }}
+            >
+              <div style={{ fontWeight: 700, color: '#222222' }}>{fmtUsd(line.sellingPriceUsd)}</div>
+              <div style={{ fontSize: '8.8px', color: '#555555' }}>{fmtIqd(line.sellingPriceIqd)}</div>
+              <div style={{ fontSize: '8.2px', color: '#888888' }}>
+                1$ = {line.sellingExchangeRate.toLocaleString('en-US')}
+              </div>
+            </td>
+            <td
+              style={{
+                padding: '7px 5px',
+                textAlign: 'center',
+                verticalAlign: 'middle',
+                borderLeft: '1px solid #dedede',
+                lineHeight: '1.3',
+                wordBreak: 'break-word',
+              }}
+            >
+              <div style={{ fontSize: '9.2px', color: '#7a1c24', fontWeight: 600 }}>
+                C: {fmtUsd(line.costShippingFeeUsd)}
+              </div>
+              <div style={{ fontSize: '9.2px', color: '#333333', fontWeight: 600 }}>
+                S: {fmtUsd(line.sellShippingFeeUsd)}
+              </div>
+              {(line.costShippingFeeUsd > 0 || line.sellShippingFeeUsd > 0) && (
+                <div style={{ fontSize: '8.2px', color: '#777777' }}>
+                  {fmtIqd(line.sellShippingFeeIqd)}
+                </div>
+              )}
+            </td>
+            <td
+              style={{
+                padding: '7px 5px',
+                textAlign: 'center',
+                verticalAlign: 'middle',
+                borderLeft: '1px solid #dedede',
+                lineHeight: '1.3',
+                wordBreak: 'break-word',
+              }}
+            >
+              <div style={{ fontWeight: 600, color: '#9a3412' }}>{fmtUsd(line.discountUsd)}</div>
+              <div style={{ fontSize: '8.5px', color: '#666666' }}>{fmtIqd(line.discountIqd)}</div>
+            </td>
+            <td
+              style={{
+                padding: '7px 5px',
+                textAlign: 'center',
+                verticalAlign: 'middle',
+                borderLeft: '1px solid #dedede',
+                lineHeight: '1.3',
+                wordBreak: 'break-word',
+              }}
+            >
+              <div
+                style={{
+                  fontWeight: 700,
+                  color: line.profitUsd >= 0 ? '#166534' : '#b91c1c',
+                }}
+              >
+                {fmtUsd(line.profitUsd)}
+              </div>
+              <div style={{ fontSize: '8.8px', color: '#555555' }}>{fmtIqd(line.profitIqd)}</div>
+            </td>
+          </tr>
+        );
+      })}
+    </tbody>
+  </table>
+);
+
 export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
   invoice,
   orders,
   customers,
   defaultExchangeRate,
+  businessInfo,
   onBack,
   onOpenPayments,
 }) => {
+  const reportDocRef = useRef<HTMLDivElement>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [printingReport, setPrintingReport] = useState(false);
+
+  const biz: InvoiceBusinessInfo = {
+    ...DEFAULT_INVOICE_BUSINESS_INFO,
+    ...businessInfo,
+    phones:
+      businessInfo?.phones && businessInfo.phones.length > 0
+        ? businessInfo.phones
+        : DEFAULT_INVOICE_BUSINESS_INFO.phones,
+  };
+
+  const phonesLine = biz.phones.map(formatPhoneWithDashes).join(' --- ');
+  const displayDate = fmtDateDDMMYYYY(invoice.invoiceDate);
+  const invoiceYear =
+    /^(\d{4})/.exec(invoice.invoiceDate || '')?.[1] || String(new Date().getFullYear());
+  const cleanAddress = (biz.addressKu || DEFAULT_INVOICE_BUSINESS_INFO.addressKu)
+    .replace(/^ناونیشان\s*[/:\-]\s*/u, '')
+    .trim();
+
   const baseRate = invoice.exchangeRate || defaultExchangeRate || 1500;
 
   // Match full Customer directory profile
@@ -249,7 +650,6 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
       }
     }
 
-    // Also fallback-match any legacy invoice rows without sourceOrderId against this customer's orders
     const cidKey = (invoice.customerId || matchedCustomer?.customerId || '').trim().toLowerCase();
     const pKey = phoneKey(invoice.customerPhone || matchedCustomer?.phone);
     const nKey = (invoice.customerName || '').trim().toLowerCase();
@@ -264,7 +664,7 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
     });
 
     for (const item of invoice.items || []) {
-      if (item.sourceOrderId) continue;
+      if (item.sourceOrderId || itemHasManualPricing(item)) continue;
       const itemName = (item.productName || '').trim().toLowerCase();
       if (!itemName) continue;
       const matched = customerOrders.find(
@@ -280,7 +680,14 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
     return Array.from(foundMap.values());
   }, [invoice, orders, matchedCustomer]);
 
-  // Aggregate financial totals across all linked orders
+  // Normalize manually added invoice items that carry Add-Order pricing details
+  const manualPricingLines = useMemo<NormalizedOrderLine[]>(() => {
+    return (invoice.items || [])
+      .filter(itemHasManualPricing)
+      .map((item) => normalizeManualInvoiceLine(item, baseRate));
+  }, [invoice.items, baseRate]);
+
+  // Aggregate financial totals across all linked orders and manually priced invoice items
   const orderFinancials = useMemo(() => {
     let productCostUsd = 0;
     let productCostIqd = 0;
@@ -294,21 +701,29 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
     let orderDiscountIqd = 0;
     let totalWeightKg = 0;
 
+    const accumulateLine = (l: NormalizedOrderLine) => {
+      productCostUsd += l.costPriceUsd * l.quantity;
+      productCostIqd += l.costPriceIqd * l.quantity;
+      shippingCostUsd += l.costShippingFeeUsd;
+      shippingCostIqd += l.costShippingFeeIqd;
+      productSellUsd += l.sellingPriceUsd * l.quantity;
+      productSellIqd += l.sellingPriceIqd * l.quantity;
+      shippingSellUsd += l.sellShippingFeeUsd;
+      shippingSellIqd += l.sellShippingFeeIqd;
+      orderDiscountUsd += l.discountUsd;
+      orderDiscountIqd += l.discountIqd;
+      totalWeightKg += l.shippingWeightKg;
+    };
+
     for (const ord of linkedOrders) {
       const lines = normalizeOrderLines(ord, baseRate);
       for (const l of lines) {
-        productCostUsd += l.costPriceUsd * l.quantity;
-        productCostIqd += l.costPriceIqd * l.quantity;
-        shippingCostUsd += l.costShippingFeeUsd;
-        shippingCostIqd += l.costShippingFeeIqd;
-        productSellUsd += l.sellingPriceUsd * l.quantity;
-        productSellIqd += l.sellingPriceIqd * l.quantity;
-        shippingSellUsd += l.sellShippingFeeUsd;
-        shippingSellIqd += l.sellShippingFeeIqd;
-        orderDiscountUsd += l.discountUsd;
-        orderDiscountIqd += l.discountIqd;
-        totalWeightKg += l.shippingWeightKg;
+        accumulateLine(l);
       }
+    }
+
+    for (const ml of manualPricingLines) {
+      accumulateLine(ml);
     }
 
     const totalCostUsd = round2(productCostUsd + shippingCostUsd);
@@ -333,7 +748,7 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
       totalOrderSellIqd,
       totalWeightKg: Math.round(totalWeightKg * 1000) / 1000,
     };
-  }, [linkedOrders, baseRate]);
+  }, [linkedOrders, manualPricingLines, baseRate]);
 
   const invoiceSubtotalUsd = round2(invoice.subtotalUsd || 0);
   const invoiceSubtotalIqd = invoice.subtotalIqd ? Math.round(invoice.subtotalIqd) : Math.round(invoiceSubtotalUsd * baseRate);
@@ -343,6 +758,7 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
   const invoiceNetIqd = Math.max(0, Math.round(invoiceSubtotalIqd - invoiceDiscountIqd));
 
   const payments = Array.isArray(invoice.payments) ? invoice.payments : [];
+  const refunds = Array.isArray(invoice.refunds) ? invoice.refunds : [];
   const totalPaidUsd =
     payments.length > 0
       ? round2(payments.reduce((s, p) => s + (Number(p.amountUsd) || 0), 0))
@@ -352,29 +768,1304 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
       ? Math.round(payments.reduce((s, p) => s + (Number(p.amountIqd) || 0), 0))
       : Math.round(invoice.advancePaymentIqd || totalPaidUsd * baseRate);
 
+  const totalRefundedUsd = round2(refunds.reduce((s, r) => s + (Number(r.amountUsd) || 0), 0));
+  const totalRefundedIqd = Math.round(refunds.reduce((s, r) => s + (Number(r.amountIqd) || 0), 0));
+  const netPaymentsRetainedUsd = Math.max(0, round2(totalPaidUsd - totalRefundedUsd));
+  const netPaymentsRetainedIqd = Math.max(0, Math.round(totalPaidIqd - totalRefundedIqd));
+
+  // Do NOT treat customer refunds as unpaid invoice debt
   const remainingUsd = Math.max(0, round2(invoiceNetUsd - totalPaidUsd));
   const remainingIqd = Math.max(0, Math.round(invoiceNetIqd - totalPaidIqd));
   const isPaid = remainingUsd <= 0 && (invoiceNetUsd > 0 || totalPaidUsd > 0);
+  const collectedPercent =
+    invoiceNetUsd > 0
+      ? Math.min(100, Math.round((totalPaidUsd / invoiceNetUsd) * 100))
+      : isPaid
+        ? 100
+        : 0;
 
-  // Profit calculated against invoice net revenue (or linked order sell if no cost exists)
-  const netProfitUsd = round2(invoiceNetUsd - orderFinancials.totalCostUsd);
-  const netProfitIqd = Math.round(invoiceNetIqd - orderFinancials.totalCostIqd);
+  const hasCostBasis = linkedOrders.length > 0 || manualPricingLines.length > 0;
+  // Critical Accounting Rule: Refund reduces invoice profit ONCE (never double-subtracted)
+  const netProfitUsd = round2(invoiceNetUsd - orderFinancials.totalCostUsd - totalRefundedUsd);
+  const netProfitIqd = Math.round(invoiceNetIqd - orderFinancials.totalCostIqd - totalRefundedIqd);
+  const adjustedRevenueUsd = Math.max(0, round2(invoiceNetUsd - totalRefundedUsd));
   const profitMarginPct =
-    invoiceNetUsd > 0 && linkedOrders.length > 0 ? Math.round((netProfitUsd / invoiceNetUsd) * 1000) / 10 : null;
+    adjustedRevenueUsd > 0 && hasCostBasis ? Math.round((netProfitUsd / adjustedRevenueUsd) * 1000) / 10 : null;
 
   const adminPaymentNotes = payments.filter((p) => (p.adminNote || '').trim().length > 0);
+  const resolvedCustomerId = invoice.customerId || matchedCustomer?.customerId || '—';
+  const resolvedPhone = `${invoice.customerPhone || matchedCustomer?.phone || '—'}${
+    matchedCustomer?.secondaryPhone ? ` / ${matchedCustomer.secondaryPhone}` : ''
+  }`;
+  const resolvedAddress = invoice.customerAddress || matchedCustomer?.address || '—';
+  const resolvedEmail = matchedCustomer?.email || '—';
+
+  const handlePrintReport = async () => {
+    if (!reportDocRef.current || printingReport) return;
+    setPrintingReport(true);
+    try {
+      await printInvoiceElement(reportDocRef.current, `Report #${invoice.invoiceId}`);
+    } finally {
+      setPrintingReport(false);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!reportDocRef.current || exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      const safeCustomer = (invoice.customerName || 'customer')
+        .replace(/[^\w\u0600-\u06FF-]+/g, '_')
+        .slice(0, 32);
+      await downloadInvoicePdf(reportDocRef.current, `Report_${invoice.invoiceId}_${safeCustomer}.pdf`);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  // Build ordered, cleanly paginated A4 report blocks using the exact same visual elements as InvoiceDocument
+  const blocks = useMemo<ReportBlock[]>(() => {
+    const list: ReportBlock[] = [];
+    const items = invoice.items || [];
+
+    // 1. Financial Summary Grid (exact #f2f2f2 invoice summary style + maroon left accent)
+    list.push({
+      id: 'financial-summary',
+      estimatedHeight: 176,
+      render: () => (
+        <div dir="ltr" style={{ marginTop: '16px', fontFamily: INTER_FONT }}>
+          <div style={sectionHeadingStyle}>
+            <span>Financial Summary (Admin Report)</span>
+            <span style={{ fontSize: '11px', fontWeight: 600, color: '#666666', textTransform: 'none' }}>
+              1 USD = {baseRate.toLocaleString('en-US')} IQD
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '8px',
+            }}
+          >
+            {/* Box 1: Net Sell Total */}
+            <div
+              style={{
+                backgroundColor: '#f2f2f2',
+                borderLeft: '3px solid #2c2c2c',
+                padding: '9px 12px',
+              }}
+            >
+              <div style={{ fontSize: '10px', fontWeight: 700, color: '#555555', textTransform: 'uppercase' }}>
+                Invoice Net Sell Total
+              </div>
+              <div style={{ fontSize: '15px', fontWeight: 800, color: '#222222', marginTop: '3px', lineHeight: 1.2 }}>
+                {fmtUsd(invoiceNetUsd)}
+              </div>
+              <div style={{ fontSize: '10.5px', color: '#555555', marginTop: '2px' }}>
+                {fmtIqd(invoiceNetIqd)}
+              </div>
+            </div>
+
+            {/* Box 2: Total Cost */}
+            <div
+              style={{
+                backgroundColor: '#f2f2f2',
+                borderLeft: '3px solid #7a1c24',
+                padding: '9px 12px',
+              }}
+            >
+              <div style={{ fontSize: '10px', fontWeight: 700, color: '#555555', textTransform: 'uppercase' }}>
+                Total Cost (Orders &amp; Manual)
+              </div>
+              <div style={{ fontSize: '15px', fontWeight: 800, color: '#7a1c24', marginTop: '3px', lineHeight: 1.2 }}>
+                {fmtUsd(orderFinancials.totalCostUsd)}
+              </div>
+              <div style={{ fontSize: '10.5px', color: '#555555', marginTop: '2px' }}>
+                {fmtIqd(orderFinancials.totalCostIqd)} · Prod {fmtUsd(orderFinancials.productCostUsd)} / Ship{' '}
+                {fmtUsd(orderFinancials.shippingCostUsd)}
+              </div>
+            </div>
+
+            {/* Box 3: Paid, Refunds & Net Retained */}
+            <div
+              style={{
+                backgroundColor: '#f2f2f2',
+                borderLeft: '3px solid #166534',
+                padding: '9px 12px',
+              }}
+            >
+              <div style={{ fontSize: '10px', fontWeight: 700, color: '#555555', textTransform: 'uppercase' }}>
+                {totalRefundedUsd > 0 ? 'Net Payments Retained' : 'Paid vs. Remaining'}
+              </div>
+              <div style={{ fontSize: '15px', fontWeight: 800, color: '#166534', marginTop: '3px', lineHeight: 1.2 }}>
+                {fmtUsd(totalRefundedUsd > 0 ? netPaymentsRetainedUsd : totalPaidUsd)}
+              </div>
+              {totalRefundedUsd > 0 ? (
+                <div style={{ fontSize: '10px', color: '#444444', fontWeight: 600, marginTop: '2px', lineHeight: 1.35 }}>
+                  <div>
+                    Paid: {fmtUsd(totalPaidUsd)} · <span style={{ color: '#b91c1c' }}>Refunded: −{fmtUsd(totalRefundedUsd)} ({fmtIqd(totalRefundedIqd)})</span>
+                  </div>
+                  <div style={{ color: remainingUsd > 0 ? '#7a1c24' : '#166534' }}>
+                    {remainingUsd > 0
+                      ? `Remaining Due: ${fmtUsd(remainingUsd)}`
+                      : `Net Retained: ${fmtIqd(netPaymentsRetainedIqd)}`}
+                  </div>
+                </div>
+              ) : (
+                <div style={{ fontSize: '10.5px', color: remainingUsd > 0 ? '#7a1c24' : '#166534', fontWeight: 600, marginTop: '2px' }}>
+                  {remainingUsd > 0
+                    ? `Remaining: ${fmtUsd(remainingUsd)} (${fmtIqd(remainingIqd)})`
+                    : `Fully Collected (${fmtIqd(totalPaidIqd)})`}
+                </div>
+              )}
+            </div>
+
+            {/* Box 4: Net Profit */}
+            <div
+              style={{
+                backgroundColor: '#f2f2f2',
+                borderLeft: `3px solid ${netProfitUsd >= 0 ? '#1e3a8a' : '#b91c1c'}`,
+                padding: '9px 12px',
+              }}
+            >
+              <div style={{ fontSize: '10px', fontWeight: 700, color: '#555555', textTransform: 'uppercase' }}>
+                Net Profit (Admin){totalRefundedUsd > 0 ? ' · After Refunds' : ''}
+              </div>
+              <div
+                style={{
+                  fontSize: '15px',
+                  fontWeight: 800,
+                  color: !hasCostBasis ? '#555555' : netProfitUsd >= 0 ? '#1e3a8a' : '#b91c1c',
+                  marginTop: '3px',
+                  lineHeight: 1.2,
+                }}
+              >
+                {hasCostBasis ? fmtUsd(netProfitUsd) : 'N/A'}
+              </div>
+              <div style={{ fontSize: '10.5px', color: '#555555', marginTop: '2px' }}>
+                {hasCostBasis
+                  ? `${fmtIqd(netProfitIqd)}${profitMarginPct !== null ? ` · Margin ${profitMarginPct}%` : ''}`
+                  : 'No cost basis linked'}
+              </div>
+            </div>
+          </div>
+        </div>
+      ),
+    });
+
+    // 2. Invoice & Customer Metadata Strip
+    list.push({
+      id: 'metadata-overview',
+      estimatedHeight: 86,
+      render: () => (
+        <div dir="ltr" style={{ marginTop: '12px', fontFamily: INTER_FONT }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, 1fr)',
+              gap: '6px',
+            }}
+          >
+            {[
+              {
+                label: 'Payment Mode',
+                value: invoice.paymentMode === 'full' ? 'Full Payment' : 'Partial (Installments)',
+              },
+              { label: 'Customer ID', value: resolvedCustomerId },
+              { label: 'Email', value: resolvedEmail },
+              { label: 'Created At', value: fmtDateTime(invoice.createdAt) },
+              { label: 'Last Updated', value: fmtDateTime(invoice.updatedAt) },
+              {
+                label: 'Linked Sources',
+                value: [
+                  linkedOrders.length > 0 ? `${linkedOrders.length} Order(s)` : '',
+                  manualPricingLines.length > 0 ? `${manualPricingLines.length} Manual` : '',
+                  orderFinancials.totalWeightKg > 0 ? `${orderFinancials.totalWeightKg} kg` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || 'Manual Items',
+              },
+            ].map((cell) => (
+              <div
+                key={cell.label}
+                style={{
+                  backgroundColor: '#f7f7f7',
+                  border: '1px solid #e5e5e5',
+                  padding: '6px 9px',
+                  minWidth: 0,
+                }}
+              >
+                <div style={{ fontSize: '9px', fontWeight: 700, color: '#777777', textTransform: 'uppercase' }}>
+                  {cell.label}
+                </div>
+                <div
+                  style={{
+                    fontSize: '10.5px',
+                    fontWeight: 600,
+                    color: '#222222',
+                    marginTop: '2px',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                  title={cell.value}
+                >
+                  {cell.value}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ),
+    });
+
+    // 3. Invoice Line Items Table (chunked in groups so long invoices paginate cleanly)
+    const ITEM_CHUNK_SIZE = 7;
+    if (items.length === 0) {
+      list.push({
+        id: 'invoice-items-empty',
+        estimatedHeight: 90,
+        render: () => (
+          <div dir="ltr" style={{ marginTop: '14px', fontFamily: INTER_FONT }}>
+            <div style={sectionHeadingStyle}>
+              <span>Invoice Line Items (0)</span>
+            </div>
+            <div
+              style={{
+                backgroundColor: '#f7f7f7',
+                border: '1px solid #e5e5e5',
+                padding: '14px',
+                textAlign: 'center',
+                fontSize: '11.5px',
+                color: '#777777',
+              }}
+            >
+              No line items recorded on this invoice.
+            </div>
+          </div>
+        ),
+      });
+    } else {
+      for (let start = 0; start < items.length; start += ITEM_CHUNK_SIZE) {
+        const chunk = items.slice(start, start + ITEM_CHUNK_SIZE);
+        const isLastChunk = start + ITEM_CHUNK_SIZE >= items.length;
+        const rowsHeight = chunk.reduce((sum, it) => {
+          const lines = Math.max(1, Math.ceil((it.productName || '').length / 26));
+          return sum + 24 + lines * 14;
+        }, 0);
+
+        list.push({
+          id: `invoice-items-${start}`,
+          estimatedHeight: 58 + rowsHeight + (isLastChunk ? 122 : 0),
+          render: () => (
+            <div dir="ltr" style={{ marginTop: '14px', fontFamily: INTER_FONT }}>
+              <div style={sectionHeadingStyle}>
+                <span>
+                  Invoice Line Items ({items.length})
+                  {start > 0 ? ' — Continued' : ''}
+                </span>
+                <span style={{ fontSize: '10.5px', fontWeight: 600, color: '#666666', textTransform: 'none' }}>
+                  Rate: 1 USD = {baseRate.toLocaleString('en-US')} IQD
+                </span>
+              </div>
+
+              <table
+                dir="ltr"
+                style={{
+                  width: '100%',
+                  borderCollapse: 'collapse',
+                  tableLayout: 'fixed',
+                  fontSize: '11px',
+                }}
+              >
+                <thead>
+                  <tr style={{ backgroundColor: '#e6e6e6', color: '#2c2c2c' }}>
+                    <th style={{ ...tableHeaderCellStyle, width: '6%', borderLeft: 'none' }}>#</th>
+                    <th style={{ ...tableHeaderCellStyle, width: '31%', textAlign: 'left', paddingLeft: '8px' }}>
+                      Product Name
+                    </th>
+                    <th style={{ ...tableHeaderCellStyle, width: '14%' }}>Source</th>
+                    <th style={{ ...tableHeaderCellStyle, width: '7%' }}>Qty</th>
+                    <th style={{ ...tableHeaderCellStyle, width: '21%' }}>Unit ($ / IQD)</th>
+                    <th style={{ ...tableHeaderCellStyle, width: '21%' }}>Total ($ / IQD)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {chunk.map((item, idx) => {
+                    const globalIdx = start + idx;
+                    const unitIqd = item.unitPriceIqd || Math.round(item.unitPriceUsd * baseRate);
+                    const totalIqd = item.totalIqd || Math.round(item.totalUsd * baseRate);
+                    return (
+                      <tr
+                        key={globalIdx}
+                        style={{
+                          backgroundColor: globalIdx % 2 === 0 ? '#ffffff' : '#f2f2f2',
+                          color: '#333333',
+                        }}
+                      >
+                        <td
+                          style={{
+                            padding: '8px 4px',
+                            textAlign: 'center',
+                            verticalAlign: 'middle',
+                            color: '#666666',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {globalIdx + 1}
+                        </td>
+                        <td
+                          dir="auto"
+                          style={{
+                            padding: '8px 8px',
+                            textAlign: 'left',
+                            verticalAlign: 'middle',
+                            fontWeight: 600,
+                            color: '#222222',
+                            fontFamily: DOC_FONT,
+                            lineHeight: '1.35',
+                            wordBreak: 'break-word',
+                            borderLeft: '1px solid #dedede',
+                          }}
+                        >
+                          {item.productName}
+                        </td>
+                        <td
+                          style={{
+                            padding: '8px 5px',
+                            textAlign: 'center',
+                            verticalAlign: 'middle',
+                            fontSize: '10px',
+                            color: item.sourceOrderId ? '#222222' : '#777777',
+                            fontWeight: item.sourceOrderId ? 600 : 500,
+                            borderLeft: '1px solid #dedede',
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {item.sourceOrderId || 'Manual'}
+                        </td>
+                        <td
+                          style={{
+                            padding: '8px 4px',
+                            textAlign: 'center',
+                            verticalAlign: 'middle',
+                            fontWeight: 700,
+                            borderLeft: '1px solid #dedede',
+                          }}
+                        >
+                          {item.quantity}
+                        </td>
+                        <td
+                          style={{
+                            padding: '8px 6px',
+                            textAlign: 'center',
+                            verticalAlign: 'middle',
+                            borderLeft: '1px solid #dedede',
+                            lineHeight: '1.3',
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          <div style={{ fontWeight: 600, color: '#222222' }}>{fmtUsd(item.unitPriceUsd)}</div>
+                          <div style={{ fontSize: '9.5px', color: '#666666' }}>{fmtIqd(unitIqd)}</div>
+                        </td>
+                        <td
+                          style={{
+                            padding: '8px 6px',
+                            textAlign: 'center',
+                            verticalAlign: 'middle',
+                            borderLeft: '1px solid #dedede',
+                            lineHeight: '1.3',
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, color: '#222222' }}>{fmtUsd(item.totalUsd)}</div>
+                          <div style={{ fontSize: '9.5px', color: '#555555' }}>{fmtIqd(totalIqd)}</div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              {/* Financial Breakdown Grid right below final chunk (matching InvoiceDocument #f2f2f2 grid) */}
+              {isLastChunk && (
+                <div
+                  style={{
+                    marginTop: '8px',
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '6px',
+                  }}
+                >
+                  {[
+                    { label: 'Subtotal:', usd: fmtUsd(invoiceSubtotalUsd), iqd: fmtIqd(invoiceSubtotalIqd), color: '#222222' },
+                    { label: 'Discount:', usd: `-${fmtUsd(invoiceDiscountUsd)}`, iqd: `-${fmtIqd(invoiceDiscountIqd)}`, color: '#9a3412' },
+                    { label: 'Net Payable:', usd: fmtUsd(invoiceNetUsd), iqd: fmtIqd(invoiceNetIqd), color: '#222222' },
+                    { label: 'Total Paid:', usd: fmtUsd(totalPaidUsd), iqd: fmtIqd(totalPaidIqd), color: '#166534' },
+                  ].map((row) => (
+                    <div
+                      key={row.label}
+                      style={{
+                        backgroundColor: '#f2f2f2',
+                        padding: '6px 11px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                      }}
+                    >
+                      <span style={{ fontSize: '11px', fontWeight: 600, color: '#444444' }}>{row.label}</span>
+                      <div style={{ textAlign: 'right', lineHeight: 1.25 }}>
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: row.color }}>{row.usd}</div>
+                        <div style={{ fontSize: '9.5px', color: '#666666' }}>{row.iqd}</div>
+                      </div>
+                    </div>
+                  ))}
+                  <div
+                    style={{
+                      gridColumn: '1 / -1',
+                      backgroundColor: '#f2f2f2',
+                      borderLeft: '3.5px solid #7a1c24',
+                      padding: '7px 12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                    }}
+                  >
+                    <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#7a1c24' }}>Remaining Balance:</span>
+                    <div style={{ textAlign: 'right', lineHeight: 1.25 }}>
+                      <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#7a1c24' }}>
+                        {fmtUsd(remainingUsd)}
+                      </span>
+                      <span style={{ fontSize: '10px', fontWeight: 600, color: '#666666', marginLeft: '8px' }}>
+                        ({fmtIqd(remainingIqd)})
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          ),
+        });
+      }
+    }
+
+    // 4. Payment & Refund Trail + Admin Notes Card (chronological, with internal IQD & manual exchange rates)
+    type ReportTrailItem =
+      | { kind: 'payment'; sortTs: number; orderIdx: number; payNum: number; entry: (typeof payments)[number] }
+      | { kind: 'refund'; sortTs: number; orderIdx: number; entry: (typeof refunds)[number] };
+
+    const combinedReportTrail: ReportTrailItem[] = [
+      ...payments.map((p, i) => ({
+        kind: 'payment' as const,
+        sortTs: new Date(p.paidAt || invoice.invoiceDate || 0).getTime() || 0,
+        orderIdx: i,
+        payNum: i + 1,
+        entry: p,
+      })),
+      ...refunds.map((r, i) => ({
+        kind: 'refund' as const,
+        sortTs: new Date(r.refundedAt || invoice.invoiceDate || 0).getTime() || 0,
+        orderIdx: 10000 + i,
+        entry: r,
+      })),
+    ].sort((a, b) => (a.sortTs !== b.sortTs ? a.sortTs - b.sortTs : a.orderIdx - b.orderIdx));
+
+    const PAYMENT_CHUNK_SIZE = 6;
+    if (combinedReportTrail.length === 0) {
+      list.push({
+        id: 'payment-trail-empty',
+        estimatedHeight: 96,
+        render: () => (
+          <div
+            dir="ltr"
+            style={{
+              marginTop: '14px',
+              backgroundColor: '#ffffff',
+              border: '1px solid #dedede',
+              borderLeft: '3.5px solid #7a1c24',
+              padding: '13px 16px',
+              fontFamily: INTER_FONT,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div
+                  style={{
+                    width: '28px',
+                    height: '28px',
+                    borderRadius: '50%',
+                    backgroundColor: '#7a1c24',
+                    color: '#ffffff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    flexShrink: 0,
+                  }}
+                >
+                  0
+                </div>
+                <div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222' }}>
+                    Payment trail · 0 entries
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#777777', marginTop: '2px' }}>
+                    {totalPaidUsd > 0
+                      ? `Legacy advance payment recorded: ${fmtUsd(totalPaidUsd)} (${fmtIqd(totalPaidIqd)})`
+                      : 'No payments recorded yet for this invoice.'}
+                  </div>
+                </div>
+              </div>
+              <div style={{ width: '140px', flexShrink: 0 }}>
+                <div style={{ width: '100%', height: '5px', borderRadius: '999px', backgroundColor: '#e6e6e6', overflow: 'hidden' }}>
+                  <div style={{ width: `${collectedPercent}%`, height: '100%', borderRadius: '999px', backgroundColor: '#7a1c24' }} />
+                </div>
+                <div style={{ fontSize: '10.5px', color: '#666666', textAlign: 'right', marginTop: '4px', fontWeight: 500 }}>
+                  {collectedPercent}% collected
+                </div>
+              </div>
+            </div>
+          </div>
+        ),
+      });
+    } else {
+      for (let pStart = 0; pStart < combinedReportTrail.length; pStart += PAYMENT_CHUNK_SIZE) {
+        const chunk = combinedReportTrail.slice(pStart, pStart + PAYMENT_CHUNK_SIZE);
+        const entriesHeight = chunk.reduce((sum, item) => {
+          const noteText = (item.entry.adminNote || '').trim();
+          const baseH = item.kind === 'refund' ? 68 : 54;
+          return sum + baseH + (noteText ? 22 * estimateTextLines(noteText, 74) : 0);
+        }, 0);
+        list.push({
+          id: `payment-trail-${pStart}`,
+          estimatedHeight: (pStart === 0 ? (refunds.length > 0 ? 124 : 74) : 36) + entriesHeight,
+          render: () => (
+            <div
+              dir="ltr"
+              style={{
+                marginTop: '14px',
+                backgroundColor: '#ffffff',
+                border: '1px solid #dedede',
+                borderLeft: '3.5px solid #7a1c24',
+                padding: '13px 16px',
+                fontFamily: INTER_FONT,
+              }}
+            >
+              {pStart === 0 ? (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div
+                        style={{
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '50%',
+                          backgroundColor: '#7a1c24',
+                          color: '#ffffff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          flexShrink: 0,
+                        }}
+                      >
+                        {combinedReportTrail.length}
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222' }}>
+                          Payment &amp; Refund Trail (Admin) · {combinedReportTrail.length}{' '}
+                          {combinedReportTrail.length === 1 ? 'entry' : 'entries'}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#777777', marginTop: '2px' }}>
+                          {remainingUsd > 0 ? `${fmtUsd(remainingUsd)} still open` : 'Paid in full — $0.00 open'}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ width: '140px', flexShrink: 0 }}>
+                      <div style={{ width: '100%', height: '5px', borderRadius: '999px', backgroundColor: '#e6e6e6', overflow: 'hidden' }}>
+                        <div style={{ width: `${collectedPercent}%`, height: '100%', borderRadius: '999px', backgroundColor: '#7a1c24' }} />
+                      </div>
+                      <div style={{ fontSize: '10.5px', color: '#666666', textAlign: 'right', marginTop: '4px', fontWeight: 500 }}>
+                        {collectedPercent}% collected
+                      </div>
+                    </div>
+                  </div>
+
+                  {refunds.length > 0 && (
+                    <div
+                      style={{
+                        marginTop: '10px',
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(4, 1fr)',
+                        gap: '8px',
+                        backgroundColor: '#fafafa',
+                        border: '1px solid #ececec',
+                        padding: '7px 10px',
+                        borderRadius: '4px',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '9px', fontWeight: 700, color: '#777777', textTransform: 'uppercase' }}>
+                          Payments Received
+                        </div>
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#166534' }}>{fmtUsd(totalPaidUsd)}</div>
+                        <div style={{ fontSize: '9px', color: '#666666' }}>{fmtIqd(totalPaidIqd)}</div>
+                      </div>
+                      <div style={{ borderLeft: '1px solid #e5e5e5', paddingLeft: '8px' }}>
+                        <div style={{ fontSize: '9px', fontWeight: 700, color: '#777777', textTransform: 'uppercase' }}>
+                          Customer Refunds
+                        </div>
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#b91c1c' }}>−{fmtUsd(totalRefundedUsd)}</div>
+                        <div style={{ fontSize: '9px', color: '#b91c1c' }}>−{fmtIqd(totalRefundedIqd)}</div>
+                      </div>
+                      <div style={{ borderLeft: '1px solid #e5e5e5', paddingLeft: '8px' }}>
+                        <div style={{ fontSize: '9px', fontWeight: 700, color: '#777777', textTransform: 'uppercase' }}>
+                          Net Retained
+                        </div>
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#222222' }}>{fmtUsd(netPaymentsRetainedUsd)}</div>
+                        <div style={{ fontSize: '9px', color: '#666666' }}>{fmtIqd(netPaymentsRetainedIqd)}</div>
+                      </div>
+                      <div style={{ borderLeft: '1px solid #e5e5e5', paddingLeft: '8px' }}>
+                        <div style={{ fontSize: '9px', fontWeight: 700, color: '#777777', textTransform: 'uppercase' }}>
+                          Remaining Due
+                        </div>
+                        <div style={{ fontSize: '11.5px', fontWeight: 700, color: remainingUsd > 0 ? '#7a1c24' : '#166534' }}>
+                          {fmtUsd(remainingUsd)}
+                        </div>
+                        <div style={{ fontSize: '9px', color: '#666666' }}>{fmtIqd(remainingIqd)}</div>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#222222', marginBottom: '6px' }}>
+                  Payment &amp; Refund Trail (Continued)
+                </div>
+              )}
+
+              <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                {chunk.map((item, idx) => {
+                  const globalIdx = pStart + idx;
+                  if (item.kind === 'refund') {
+                    const r = item.entry;
+                    return (
+                      <div
+                        key={r.id || r.refundRef || globalIdx}
+                        style={{
+                          paddingTop: idx > 0 ? '8px' : 0,
+                          borderTop: idx > 0 ? '1px solid #f0f0f0' : 'none',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                            <div
+                              style={{
+                                width: '22px',
+                                height: '22px',
+                                borderRadius: '50%',
+                                border: '1px solid #fca5a5',
+                                backgroundColor: '#fef2f2',
+                                color: '#b91c1c',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {globalIdx + 1}
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#222222' }}>
+                                {fmtDateTime(r.refundedAt)}
+                              </div>
+                              <div style={{ fontSize: '11px', color: '#444444', marginTop: '1px' }}>
+                                <strong style={{ color: '#b91c1c' }}>−{fmtUsd(r.amountUsd)}</strong> ·{' '}
+                                <span style={{ color: '#b91c1c' }}>−{fmtIqd(r.amountIqd)}</span> ·{' '}
+                                <span style={{ color: '#777777' }}>
+                                  1$ = {(r.exchangeRate || baseRate).toLocaleString('en-US')}
+                                </span>
+                              </div>
+                              <div dir="auto" style={{ fontSize: '10.5px', color: '#555555', marginTop: '2px' }}>
+                                <strong>Reason:</strong> {r.reason}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                padding: '3px 8px',
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                letterSpacing: '0.4px',
+                                textTransform: 'uppercase',
+                                border: '1px solid #fca5a5',
+                                backgroundColor: '#fef2f2',
+                                color: '#b91c1c',
+                                borderRadius: '3px',
+                              }}
+                            >
+                              REFUND
+                            </span>
+                            <div style={{ fontSize: '10px', color: '#888888', marginTop: '3px' }}>{r.refundRef}</div>
+                          </div>
+                        </div>
+
+                        {(r.adminNote || '').trim() && (
+                          <div
+                            dir="auto"
+                            style={{
+                              marginTop: '5px',
+                              marginLeft: '32px',
+                              backgroundColor: '#fef2f2',
+                              border: '1px solid #fecaca',
+                              padding: '5px 8px',
+                              fontSize: '10.5px',
+                              color: '#7f1d1d',
+                              fontFamily: DOC_FONT,
+                              whiteSpace: 'pre-wrap',
+                              lineHeight: 1.4,
+                            }}
+                          >
+                            <strong>Internal Refund Note:</strong> {r.adminNote}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  const p = item.entry;
+                  const isFull = p.paymentType === 'full' || (isPaid && item.payNum === payments.length);
+                  return (
+                    <div
+                      key={p.id || globalIdx}
+                      style={{
+                        paddingTop: idx > 0 ? '8px' : 0,
+                        borderTop: idx > 0 ? '1px solid #f0f0f0' : 'none',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <div
+                            style={{
+                              width: '22px',
+                              height: '22px',
+                              borderRadius: '50%',
+                              border: '1px solid #d4d4d4',
+                              backgroundColor: '#ffffff',
+                              color: '#555555',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '10.5px',
+                              fontWeight: 600,
+                              flexShrink: 0,
+                            }}
+                          >
+                            {globalIdx + 1}
+                          </div>
+                          <div>
+                            <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#222222' }}>
+                              {fmtDateTime(p.paidAt)}
+                            </div>
+                            <div style={{ fontSize: '11px', color: '#444444', marginTop: '1px' }}>
+                              <strong style={{ color: '#166534' }}>{fmtUsd(p.amountUsd)}</strong> ·{' '}
+                              {fmtIqd(p.amountIqd)} ·{' '}
+                              <span style={{ color: '#777777' }}>
+                                1$ = {(p.exchangeRate || baseRate).toLocaleString('en-US')}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              padding: '3px 8px',
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              letterSpacing: '0.4px',
+                              textTransform: 'uppercase',
+                              border: isFull ? '1px solid #86efac' : '1px solid #d4b072',
+                              backgroundColor: isFull ? '#f0fdf4' : '#fdf9f0',
+                              color: isFull ? '#166534' : '#9a6b24',
+                              borderRadius: '3px',
+                            }}
+                          >
+                            {isFull ? 'FULL' : 'PARTIAL'}
+                          </span>
+                          <div style={{ fontSize: '10px', color: '#888888', marginTop: '3px' }}>
+                            PAY-{invoiceYear}-{invoice.invoiceId}
+                            {payments.length > 1 ? `-${item.payNum}` : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      {(p.adminNote || '').trim() && (
+                        <div
+                          dir="auto"
+                          style={{
+                            marginTop: '5px',
+                            marginLeft: '32px',
+                            backgroundColor: '#fdf9f0',
+                            border: '1px solid #ead5a8',
+                            padding: '5px 8px',
+                            fontSize: '10.5px',
+                            color: '#6b420d',
+                            fontFamily: DOC_FONT,
+                            whiteSpace: 'pre-wrap',
+                            lineHeight: 1.4,
+                          }}
+                        >
+                          <strong>Admin Note:</strong> {p.adminNote}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ),
+        });
+      }
+    }
+
+    // 5A. Manual Invoice Products Cost vs. Sell Breakdown
+    const COST_CHUNK_SIZE = 5;
+    if (manualPricingLines.length > 0) {
+      const manCostUsd = round2(manualPricingLines.reduce((s, l) => s + l.totalCostUsd, 0));
+      const manCostIqd = Math.round(manualPricingLines.reduce((s, l) => s + l.totalCostIqd, 0));
+      const manSellUsd = round2(manualPricingLines.reduce((s, l) => s + l.totalSellUsd, 0));
+      const manSellIqd = Math.round(manualPricingLines.reduce((s, l) => s + l.totalSellIqd, 0));
+      const manProfitUsd = round2(manSellUsd - manCostUsd);
+      const manProfitIqd = Math.round(manSellIqd - manCostIqd);
+
+      for (let start = 0; start < manualPricingLines.length; start += COST_CHUNK_SIZE) {
+        const chunk = manualPricingLines.slice(start, start + COST_CHUNK_SIZE);
+        const isLast = start + COST_CHUNK_SIZE >= manualPricingLines.length;
+        list.push({
+          id: `manual-cost-${start}`,
+          estimatedHeight: 64 + chunk.length * 48 + (isLast ? 62 : 0),
+          render: () => (
+            <div dir="ltr" style={{ marginTop: '14px', fontFamily: INTER_FONT }}>
+              <div style={sectionHeadingStyle}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <span
+                    style={{
+                      backgroundColor: '#7a1c24',
+                      color: '#ffffff',
+                      padding: '2px 8px',
+                      fontSize: '10.5px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    Manual Invoice Products ({manualPricingLines.length})
+                  </span>
+                  {start > 0 && <span style={{ fontSize: '10.5px', color: '#666666' }}>Continued</span>}
+                </span>
+              </div>
+
+              {renderCostBreakdownTable(chunk, start)}
+
+              {isLast && (
+                <div
+                  style={{
+                    marginTop: '7px',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: '6px',
+                  }}
+                >
+                  <div style={{ backgroundColor: '#f2f2f2', padding: '6px 10px' }}>
+                    <div style={{ fontSize: '9px', fontWeight: 700, color: '#666666', textTransform: 'uppercase' }}>
+                      Manual Total Cost
+                    </div>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#7a1c24', marginTop: '2px' }}>
+                      {fmtUsd(manCostUsd)}
+                    </div>
+                    <div style={{ fontSize: '9.5px', color: '#555555' }}>{fmtIqd(manCostIqd)}</div>
+                  </div>
+                  <div style={{ backgroundColor: '#f2f2f2', padding: '6px 10px' }}>
+                    <div style={{ fontSize: '9px', fontWeight: 700, color: '#666666', textTransform: 'uppercase' }}>
+                      Manual Total Sell
+                    </div>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#222222', marginTop: '2px' }}>
+                      {fmtUsd(manSellUsd)}
+                    </div>
+                    <div style={{ fontSize: '9.5px', color: '#555555' }}>{fmtIqd(manSellIqd)}</div>
+                  </div>
+                  <div style={{ backgroundColor: '#f2f2f2', borderLeft: '3px solid #166534', padding: '6px 10px' }}>
+                    <div style={{ fontSize: '9px', fontWeight: 700, color: '#166534', textTransform: 'uppercase' }}>
+                      Manual Net Profit
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        color: manProfitUsd >= 0 ? '#166534' : '#b91c1c',
+                        marginTop: '2px',
+                      }}
+                    >
+                      {fmtUsd(manProfitUsd)}
+                    </div>
+                    <div style={{ fontSize: '9.5px', color: '#555555' }}>{fmtIqd(manProfitIqd)}</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          ),
+        });
+      }
+    }
+
+    // 5B. Linked Orders — Full Cost vs. Sell, Profit, Notes & Status Timeline
+    for (const ord of linkedOrders) {
+      const lines = normalizeOrderLines(ord, baseRate);
+      const ordCostUsd = round2(lines.reduce((s, l) => s + l.totalCostUsd, 0));
+      const ordCostIqd = Math.round(lines.reduce((s, l) => s + l.totalCostIqd, 0));
+      const ordSellUsd = round2(lines.reduce((s, l) => s + l.totalSellUsd, 0));
+      const ordSellIqd = Math.round(lines.reduce((s, l) => s + l.totalSellIqd, 0));
+      const ordProfitUsd = round2(ordSellUsd - ordCostUsd);
+      const ordProfitIqd = Math.round(ordSellIqd - ordCostIqd);
+
+      for (let start = 0; start < lines.length; start += COST_CHUNK_SIZE) {
+        const chunk = lines.slice(start, start + COST_CHUNK_SIZE);
+        const isLast = start + COST_CHUNK_SIZE >= lines.length;
+
+        list.push({
+          id: `order-${ord.orderId}-${start}`,
+          estimatedHeight: 82 + chunk.length * 48 + (isLast ? 62 : 0),
+          render: () => (
+            <div dir="ltr" style={{ marginTop: '14px', fontFamily: INTER_FONT }}>
+              {/* Order Header Bar */}
+              <div
+                style={{
+                  backgroundColor: '#f2f2f2',
+                  borderLeft: '3.5px solid #7a1c24',
+                  padding: '7px 10px',
+                  marginBottom: '6px',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '6px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <span
+                    style={{
+                      backgroundColor: '#7a1c24',
+                      color: '#ffffff',
+                      padding: '2px 7px',
+                      fontSize: '10.5px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {ord.orderId}
+                  </span>
+                  <span
+                    style={{
+                      padding: '2px 7px',
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      border: '1px solid #d4b072',
+                      backgroundColor: '#fdf9f0',
+                      color: '#9a6b24',
+                    }}
+                  >
+                    {ord.status}
+                  </span>
+                  {ord.shippingMethod && (
+                    <span style={{ fontSize: '10px', color: '#444444', fontWeight: 600 }}>
+                      {ord.shippingMethod}
+                    </span>
+                  )}
+                  {(ord.originCountry || ord.destinationCountry) && (
+                    <span style={{ fontSize: '10px', color: '#222222', fontWeight: 600 }}>
+                      {ord.originCountry || '—'} → {ord.destinationCountry || '—'}
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: '9.5px', color: '#555555', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {ord.trackingNumber && <span>Tracking: <strong>{ord.trackingNumber}</strong></span>}
+                  {ord.estimatedDelivery && <span>ETA: <strong>{ord.estimatedDelivery}</strong></span>}
+                  {ord.approximateDeliveryDate && <span>Close: <strong>{ord.approximateDeliveryDate}</strong></span>}
+                  <span>Created: {fmtDateDDMMYYYY(ord.createdAt)}</span>
+                </div>
+              </div>
+
+              {renderCostBreakdownTable(chunk, start)}
+
+              {isLast && (
+                <div
+                  style={{
+                    marginTop: '7px',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: '6px',
+                  }}
+                >
+                  <div style={{ backgroundColor: '#f2f2f2', padding: '6px 10px' }}>
+                    <div style={{ fontSize: '9px', fontWeight: 700, color: '#666666', textTransform: 'uppercase' }}>
+                      Order Total Cost
+                    </div>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#7a1c24', marginTop: '2px' }}>
+                      {fmtUsd(ordCostUsd)}
+                    </div>
+                    <div style={{ fontSize: '9.5px', color: '#555555' }}>{fmtIqd(ordCostIqd)}</div>
+                  </div>
+                  <div style={{ backgroundColor: '#f2f2f2', padding: '6px 10px' }}>
+                    <div style={{ fontSize: '9px', fontWeight: 700, color: '#666666', textTransform: 'uppercase' }}>
+                      Order Total Sell
+                    </div>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#222222', marginTop: '2px' }}>
+                      {fmtUsd(ordSellUsd)}
+                    </div>
+                    <div style={{ fontSize: '9.5px', color: '#555555' }}>{fmtIqd(ordSellIqd)}</div>
+                  </div>
+                  <div style={{ backgroundColor: '#f2f2f2', borderLeft: '3px solid #166534', padding: '6px 10px' }}>
+                    <div style={{ fontSize: '9px', fontWeight: 700, color: '#166534', textTransform: 'uppercase' }}>
+                      Order Net Profit
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        color: ordProfitUsd >= 0 ? '#166534' : '#b91c1c',
+                        marginTop: '2px',
+                      }}
+                    >
+                      {fmtUsd(ordProfitUsd)}
+                    </div>
+                    <div style={{ fontSize: '9.5px', color: '#555555' }}>{fmtIqd(ordProfitIqd)}</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          ),
+        });
+      }
+
+      // Order Notes + Status History block (compact)
+      const custNote = (ord.customerNote || '').trim();
+      const intNote = (ord.internalNote || ord.notes || '').trim();
+      const statusHist = Array.isArray(ord.statusHistory) ? ord.statusHistory : [];
+      if (custNote || intNote || statusHist.length > 0) {
+        const noteLines = Math.max(
+          custNote ? estimateTextLines(custNote, 40) : 0,
+          intNote ? estimateTextLines(intNote, 40) : 0
+        );
+        const notesH = custNote || intNote ? 36 + noteLines * 15 : 0;
+        const histH = statusHist.length > 0 ? 32 + statusHist.length * 19 : 0;
+
+        list.push({
+          id: `order-meta-${ord.orderId}`,
+          estimatedHeight: 14 + notesH + histH,
+          render: () => (
+            <div dir="ltr" style={{ marginTop: '8px', fontFamily: INTER_FONT, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {(custNote || intNote) && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                  <div style={{ backgroundColor: '#f7f7f7', border: '1px solid #e5e5e5', padding: '7px 10px' }}>
+                    <div style={{ fontSize: '9.5px', fontWeight: 700, color: '#444444', textTransform: 'uppercase', marginBottom: '3px' }}>
+                      {ord.orderId} · Customer Note
+                    </div>
+                    <div dir="auto" style={{ fontSize: '10.5px', color: '#333333', fontFamily: DOC_FONT, whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
+                      {custNote || 'No customer note'}
+                    </div>
+                  </div>
+                  <div style={{ backgroundColor: '#fdf9f0', border: '1px solid #ead5a8', padding: '7px 10px' }}>
+                    <div style={{ fontSize: '9.5px', fontWeight: 700, color: '#7a4b0b', textTransform: 'uppercase', marginBottom: '3px' }}>
+                      {ord.orderId} · Internal Admin Note
+                    </div>
+                    <div dir="auto" style={{ fontSize: '10.5px', color: '#5c3807', fontFamily: DOC_FONT, whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>
+                      {intNote || 'No internal note'}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {statusHist.length > 0 && (
+                <div style={{ backgroundColor: '#f7f7f7', border: '1px solid #e5e5e5', padding: '7px 10px' }}>
+                  <div style={{ fontSize: '9.5px', fontWeight: 700, color: '#444444', textTransform: 'uppercase', marginBottom: '4px' }}>
+                    {ord.orderId} · Status Timeline ({statusHist.length})
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                    {statusHist.map((st, sIdx) => (
+                      <div
+                        key={sIdx}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          fontSize: '10px',
+                          borderTop: sIdx > 0 ? '1px solid #eaeaea' : 'none',
+                          paddingTop: sIdx > 0 ? '3px' : 0,
+                        }}
+                      >
+                        <div>
+                          <strong style={{ color: '#7a1c24' }}>{st.status}</strong>
+                          {st.note && <span style={{ color: '#555555' }}> — {st.note}</span>}
+                        </div>
+                        <span style={{ color: '#777777', whiteSpace: 'nowrap' }}>{fmtDateTime(st.date)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ),
+        });
+      }
+    }
+
+    // 6. Consolidated Invoice & Admin Payment Notes (same #f7f7f7 invoice notes box style)
+    const trimmedInvNotes = (invoice.notes || '').trim();
+    if (trimmedInvNotes || adminPaymentNotes.length > 0) {
+      const invNoteLines = trimmedInvNotes ? estimateTextLines(trimmedInvNotes, 42) : 1;
+      const payNoteLines = adminPaymentNotes.reduce(
+        (sum, p) => sum + 1 + estimateTextLines(p.adminNote || '', 40),
+        0
+      );
+      const boxLines = Math.max(invNoteLines, payNoteLines, 1);
+
+      list.push({
+        id: 'notes-summary',
+        estimatedHeight: 58 + boxLines * 17,
+        render: () => {
+          const invNotesIsRtl = hasRtlChars(trimmedInvNotes);
+          return (
+            <div dir="ltr" style={{ marginTop: '14px', fontFamily: INTER_FONT }}>
+              <div style={sectionHeadingStyle}>
+                <span>Invoice &amp; Admin Payment Notes</span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <div
+                  style={{
+                    backgroundColor: '#f7f7f7',
+                    border: '1px solid #e5e5e5',
+                    padding: '10px 12px',
+                  }}
+                >
+                  <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#333333', marginBottom: '5px' }}>
+                    Invoice Notes (Shown on Invoice)
+                  </div>
+                  <div
+                    dir={invNotesIsRtl ? 'rtl' : 'ltr'}
+                    style={{
+                      fontSize: '11px',
+                      color: trimmedInvNotes ? '#444444' : '#888888',
+                      fontFamily: DOC_FONT,
+                      lineHeight: 1.55,
+                      textAlign: invNotesIsRtl ? 'right' : 'left',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {trimmedInvNotes || 'No invoice notes'}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    backgroundColor: '#fdf9f0',
+                    border: '1px solid #ead5a8',
+                    padding: '10px 12px',
+                  }}
+                >
+                  <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#7a4b0b', marginBottom: '5px' }}>
+                    Admin Payment Notes (Internal Only)
+                  </div>
+                  {adminPaymentNotes.length === 0 ? (
+                    <div style={{ fontSize: '11px', color: '#9a7b4f' }}>No admin payment notes recorded</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {adminPaymentNotes.map((p, idx) => (
+                        <div
+                          key={p.id || idx}
+                          style={{
+                            backgroundColor: '#ffffff',
+                            border: '1px solid #ead5a8',
+                            padding: '5px 8px',
+                          }}
+                        >
+                          <div style={{ fontSize: '9.5px', fontWeight: 700, color: '#7a4b0b', display: 'flex', justifyContent: 'space-between', gap: '6px' }}>
+                            <span>
+                              {p.paymentType === 'full' ? 'Full Payment' : `Payment #${idx + 1}`} — {fmtUsd(p.amountUsd)}
+                            </span>
+                            <span>{fmtDateDDMMYYYY(p.paidAt)}</span>
+                          </div>
+                          <div dir="auto" style={{ fontSize: '10.5px', color: '#4a2c04', fontFamily: DOC_FONT, marginTop: '2px', whiteSpace: 'pre-wrap' }}>
+                            {p.adminNote}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        },
+      });
+    }
+
+    return list;
+  }, [
+    invoice,
+    baseRate,
+    invoiceNetUsd,
+    invoiceNetIqd,
+    invoiceSubtotalUsd,
+    invoiceSubtotalIqd,
+    invoiceDiscountUsd,
+    invoiceDiscountIqd,
+    orderFinancials,
+    totalPaidUsd,
+    totalPaidIqd,
+    remainingUsd,
+    remainingIqd,
+    isPaid,
+    collectedPercent,
+    hasCostBasis,
+    netProfitUsd,
+    netProfitIqd,
+    profitMarginPct,
+    payments,
+    adminPaymentNotes,
+    linkedOrders,
+    manualPricingLines,
+    resolvedCustomerId,
+    resolvedEmail,
+    invoiceYear,
+  ]);
+
+  const pages = useMemo(() => paginateReportBlocks(blocks), [blocks]);
 
   return (
-    <div className="space-y-6">
-      {/* Top Action Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+    <div className="space-y-5">
+      {/* Top Action Toolbar (Admin Controls — Hidden When Printing) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-sm print:hidden">
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+            <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
               <FileBarChart2 className="w-5 h-5 text-[#711612]" />
               <span>Full Invoice &amp; Order Report</span>
             </h2>
-            <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-[#711612] border border-[#D4AF37]/50 text-xs font-mono font-extrabold">
+            <span className="px-2.5 py-0.5 rounded-lg bg-amber-50 text-[#711612] border border-[#D4AF37]/50 text-xs font-mono font-extrabold">
               #{invoice.invoiceId}
             </span>
             <span
@@ -388,33 +2079,53 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
             >
               {isPaid ? 'Paid in Full' : totalPaidUsd > 0 ? 'Partially Paid' : 'Unpaid'}
             </span>
+            <span className="text-[11px] font-mono text-slate-400">
+              A4 · {pages.length} {pages.length === 1 ? 'page' : 'pages'}
+            </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Complete internal admin report — all products, cost vs. sell pricing, USD exchange rates, payments, and all notes.
+            Internal A4 report matching the invoice template — costs, selling prices, exchange rates, profit, payments, and notes.
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <Link
+            to={`/admin/customers?${invoice.customerId ? `customerId=${encodeURIComponent(invoice.customerId)}&` : ''}search=${encodeURIComponent(invoice.customerName)}&phone=${encodeURIComponent(invoice.customerPhone || '')}`}
+            className="px-3 py-2 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition"
+          >
+            <span>Customer Profile</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
           <button
             type="button"
             onClick={() => onOpenPayments(invoice)}
-            className="px-3.5 py-2 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1.5 transition"
           >
             <Wallet className="w-4 h-4" />
             <span>Manage Payments</span>
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
-            className="px-3.5 py-2 rounded-md bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+            onClick={handleDownloadPdf}
+            disabled={exportingPdf}
+            className="px-3.5 py-2 rounded-md bg-slate-800 hover:bg-slate-900 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
           >
-            <Printer className="w-4 h-4" />
-            <span>Print Report</span>
+            {exportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+            <span>{exportingPdf ? 'Exporting...' : 'Download PDF'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handlePrintReport}
+            disabled={printingReport}
+            className="px-3.5 py-2 rounded-md bg-[#711612] hover:bg-[#57100d] disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+          >
+            {printingReport ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+            <span>{printingReport ? 'Preparing...' : 'Print Report'}</span>
           </button>
           <button
             type="button"
             onClick={onBack}
-            className="px-3.5 py-2 rounded-md bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-md bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 transition"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back to Invoices</span>
@@ -422,656 +2133,484 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
         </div>
       </div>
 
-      {/* 1. TOP FINANCIAL SUMMARY CARDS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <DollarSign className="w-3.5 h-3.5 text-[#711612]" />
-            <span>Invoice Net Sell Total</span>
-          </div>
-          <div className="mt-1.5 text-xl font-extrabold font-mono text-slate-900">{fmtUsd(invoiceNetUsd)}</div>
-          <div className="text-xs font-mono text-slate-500 mt-0.5">{fmtIqd(invoiceNetIqd)}</div>
-          <div className="mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500 font-mono">
-            1 USD = <strong className="text-slate-800">{baseRate.toLocaleString('en-US')} IQD</strong>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <Package className="w-3.5 h-3.5 text-amber-600" />
-            <span>Total Cost (Orders)</span>
-          </div>
-          <div className="mt-1.5 text-xl font-extrabold font-mono text-amber-800">
-            {fmtUsd(orderFinancials.totalCostUsd)}
-          </div>
-          <div className="text-xs font-mono text-slate-500 mt-0.5">{fmtIqd(orderFinancials.totalCostIqd)}</div>
-          <div className="mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-            Prod: {fmtUsd(orderFinancials.productCostUsd)} · Ship: {fmtUsd(orderFinancials.shippingCostUsd)}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-emerald-200 p-4 shadow-sm">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 flex items-center gap-1.5">
-            <Wallet className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Paid vs. Remaining</span>
-          </div>
-          <div className="mt-1.5 text-xl font-extrabold font-mono text-emerald-700">{fmtUsd(totalPaidUsd)}</div>
-          <div className="text-xs font-mono text-emerald-600/80 mt-0.5">{fmtIqd(totalPaidIqd)}</div>
-          <div className="mt-2 pt-2 border-t border-emerald-100 text-[11px] font-bold">
-            {remainingUsd > 0 ? (
-              <span className="text-[#711612]">Left: {fmtUsd(remainingUsd)} ({fmtIqd(remainingIqd)})</span>
-            ) : (
-              <span className="text-emerald-700 flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Fully Collected
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-xl border border-indigo-200 p-4 shadow-sm">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
-            <TrendingUp className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Net Profit (Admin)</span>
-          </div>
-          <div
-            className={`mt-1.5 text-xl font-extrabold font-mono ${
-              netProfitUsd >= 0 ? 'text-indigo-800' : 'text-red-600'
-            }`}
-          >
-            {linkedOrders.length > 0 ? fmtUsd(netProfitUsd) : 'N/A'}
-          </div>
-          <div className="text-xs font-mono text-slate-500 mt-0.5">
-            {linkedOrders.length > 0 ? fmtIqd(netProfitIqd) : 'No linked order costs'}
-          </div>
-          <div className="mt-2 pt-2 border-t border-indigo-100 text-[11px] text-slate-600">
-            {profitMarginPct !== null ? (
-              <>
-                Margin: <strong className="text-indigo-800">{profitMarginPct}%</strong> · {linkedOrders.length}{' '}
-                linked {linkedOrders.length === 1 ? 'order' : 'orders'}
-              </>
-            ) : (
-              'Link an order to calculate profit'
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 2. INVOICE & CUSTOMER DETAILS */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Invoice Metadata */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-[#711612] flex items-center gap-1.5">
-              <FileText className="w-4 h-4" />
-              <span>Invoice Overview</span>
-            </span>
-            <span className="text-xs font-mono font-bold text-slate-600">#{invoice.invoiceId}</span>
-          </div>
-          <div className="p-5 grid grid-cols-2 gap-y-3 gap-x-4 text-xs">
-            <div>
-              <div className="text-slate-400 font-semibold">Invoice ID</div>
-              <div className="font-mono font-bold text-slate-900 mt-0.5">#{invoice.invoiceId}</div>
-            </div>
-            <div>
-              <div className="text-slate-400 font-semibold">Invoice Date</div>
-              <div className="font-mono font-bold text-slate-900 mt-0.5">{invoice.invoiceDate || '—'}</div>
-            </div>
-            <div>
-              <div className="text-slate-400 font-semibold">Dollar Value ($ Rate)</div>
-              <div className="font-mono font-bold text-[#711612] mt-0.5">
-                1 USD = {baseRate.toLocaleString('en-US')} IQD
-              </div>
-            </div>
-            <div>
-              <div className="text-slate-400 font-semibold">Payment Type</div>
-              <div className="font-bold text-slate-900 mt-0.5 capitalize">
-                {invoice.paymentMode === 'full' ? 'Full Payment (One-Time)' : 'Partial Payment (Installments)'}
-              </div>
-            </div>
-            <div>
-              <div className="text-slate-400 font-semibold">Created At</div>
-              <div className="font-mono text-slate-700 mt-0.5">{fmtDateTime(invoice.createdAt)}</div>
-            </div>
-            <div>
-              <div className="text-slate-400 font-semibold">Last Updated</div>
-              <div className="font-mono text-slate-700 mt-0.5">{fmtDateTime(invoice.updatedAt)}</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Customer Metadata */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <span className="text-xs font-extrabold uppercase tracking-wider text-[#711612] flex items-center gap-1.5">
-              <User className="w-4 h-4" />
-              <span>Customer Information</span>
-            </span>
-            <Link
-              to={`/admin/customers?${invoice.customerId ? `customerId=${encodeURIComponent(invoice.customerId)}&` : ''}search=${encodeURIComponent(invoice.customerName)}&phone=${encodeURIComponent(invoice.customerPhone || '')}`}
-              className="text-[11px] font-bold text-[#711612] hover:underline inline-flex items-center gap-1 print:hidden"
-            >
-              <span>Open Customer Profile</span>
-              <ExternalLink className="w-3 h-3" />
-            </Link>
-          </div>
-          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-y-3 gap-x-4 text-xs">
-            <div>
-              <div className="text-slate-400 font-semibold">Customer Name</div>
-              <div dir="auto" className="font-bold text-slate-900 mt-0.5">
-                {invoice.customerName || '—'}
-              </div>
-            </div>
-            <div>
-              <div className="text-slate-400 font-semibold">Customer ID</div>
-              <div className="font-mono font-bold text-slate-800 mt-0.5">
-                {invoice.customerId || matchedCustomer?.customerId || '—'}
-              </div>
-            </div>
-            <div>
-              <div className="text-slate-400 font-semibold flex items-center gap-1">
-                <Phone className="w-3 h-3" /> Phone
-              </div>
-              <div className="font-mono font-bold text-slate-800 mt-0.5">
-                {invoice.customerPhone || matchedCustomer?.phone || '—'}
-                {matchedCustomer?.secondaryPhone ? ` / ${matchedCustomer.secondaryPhone}` : ''}
-              </div>
-            </div>
-            <div>
-              <div className="text-slate-400 font-semibold flex items-center gap-1">
-                <Mail className="w-3 h-3" /> Email
-              </div>
-              <div className="font-mono text-slate-700 mt-0.5 truncate">
-                {matchedCustomer?.email || '—'}
-              </div>
-            </div>
-            <div className="sm:col-span-2">
-              <div className="text-slate-400 font-semibold flex items-center gap-1">
-                <MapPin className="w-3 h-3" /> Address
-              </div>
-              <div dir="auto" className="text-slate-800 font-medium mt-0.5">
-                {invoice.customerAddress || matchedCustomer?.address || '—'}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. INVOICE PRODUCTS & BILLING BREAKDOWN */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-          <span className="text-xs font-extrabold uppercase tracking-wider text-[#711612]">
-            Invoice Line Items ({(invoice.items || []).length})
-          </span>
-          <span className="text-[11px] font-mono text-slate-500">
-            Rate: 1 USD = {baseRate.toLocaleString('en-US')} IQD
-          </span>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-100/80 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
-                <th className="py-2.5 px-4">#</th>
-                <th className="py-2.5 px-4">Product Name</th>
-                <th className="py-2.5 px-4">Linked Order</th>
-                <th className="py-2.5 px-4 text-center">Qty</th>
-                <th className="py-2.5 px-4 text-right">Unit Price ($)</th>
-                <th className="py-2.5 px-4 text-right">Unit Price (IQD)</th>
-                <th className="py-2.5 px-4 text-right">Total ($)</th>
-                <th className="py-2.5 px-4 text-right">Total (IQD)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {(invoice.items || []).map((item, idx) => (
-                <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                  <td className="py-2.5 px-4 font-mono text-slate-500">{idx + 1}</td>
-                  <td dir="auto" className="py-2.5 px-4 font-semibold text-slate-900">
-                    {item.productName}
-                  </td>
-                  <td className="py-2.5 px-4 font-mono text-slate-600">
-                    {item.sourceOrderId ? (
-                      <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[11px]">
-                        {item.sourceOrderId}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">Manual</span>
-                    )}
-                  </td>
-                  <td className="py-2.5 px-4 text-center font-mono font-bold">{item.quantity}</td>
-                  <td className="py-2.5 px-4 text-right font-mono">{fmtUsd(item.unitPriceUsd)}</td>
-                  <td className="py-2.5 px-4 text-right font-mono text-slate-600">
-                    {fmtIqd(item.unitPriceIqd || Math.round(item.unitPriceUsd * baseRate))}
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">
-                    {fmtUsd(item.totalUsd)}
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-700">
-                    {fmtIqd(item.totalIqd || Math.round(item.totalUsd * baseRate))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-mono text-xs">
-              <tr>
-                <td colSpan={6} className="py-2 px-4 text-right font-bold text-slate-600">
-                  Subtotal:
-                </td>
-                <td className="py-2 px-4 text-right font-bold text-slate-900">{fmtUsd(invoiceSubtotalUsd)}</td>
-                <td className="py-2 px-4 text-right font-semibold text-slate-700">{fmtIqd(invoiceSubtotalIqd)}</td>
-              </tr>
-              <tr>
-                <td colSpan={6} className="py-2 px-4 text-right font-bold text-slate-600">
-                  Discount:
-                </td>
-                <td className="py-2 px-4 text-right font-bold text-amber-700">-{fmtUsd(invoiceDiscountUsd)}</td>
-                <td className="py-2 px-4 text-right font-semibold text-amber-700">-{fmtIqd(invoiceDiscountIqd)}</td>
-              </tr>
-              <tr>
-                <td colSpan={6} className="py-2 px-4 text-right font-extrabold text-slate-800">
-                  Net Payable:
-                </td>
-                <td className="py-2 px-4 text-right font-extrabold text-slate-900">{fmtUsd(invoiceNetUsd)}</td>
-                <td className="py-2 px-4 text-right font-bold text-slate-800">{fmtIqd(invoiceNetIqd)}</td>
-              </tr>
-              <tr>
-                <td colSpan={6} className="py-2 px-4 text-right font-bold text-emerald-700">
-                  Total Paid:
-                </td>
-                <td className="py-2 px-4 text-right font-extrabold text-emerald-700">{fmtUsd(totalPaidUsd)}</td>
-                <td className="py-2 px-4 text-right font-bold text-emerald-700">{fmtIqd(totalPaidIqd)}</td>
-              </tr>
-              <tr className="bg-amber-50/70">
-                <td colSpan={6} className="py-2.5 px-4 text-right font-extrabold text-[#711612]">
-                  Remaining Balance:
-                </td>
-                <td className="py-2.5 px-4 text-right font-extrabold text-[#711612]">{fmtUsd(remainingUsd)}</td>
-                <td className="py-2.5 px-4 text-right font-bold text-[#711612]">{fmtIqd(remainingIqd)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
-
-      {/* 4. PAYMENT RECORDS & ADMIN PAYMENT NOTES */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
-          <span className="text-xs font-extrabold uppercase tracking-wider text-[#711612] flex items-center gap-1.5">
-            <Wallet className="w-4 h-4" />
-            <span>Payment Records &amp; Admin Notes ({payments.length})</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => onOpenPayments(invoice)}
-            className="text-[11px] font-bold text-[#711612] hover:underline print:hidden"
-          >
-            + Add / Edit Payments
-          </button>
-        </div>
-
-        {payments.length === 0 ? (
-          <div className="p-5 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              {totalPaidUsd > 0 ? (
-                <>
-                  Legacy advance payment recorded: <strong className="font-mono text-slate-800">{fmtUsd(totalPaidUsd)}</strong>{' '}
-                  (<span className="font-mono">{fmtIqd(totalPaidIqd)}</span>). Open Manage Payments to add timestamped installments or admin notes.
-                </>
-              ) : (
-                'No payments recorded yet for this invoice.'
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-100/80 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
-                  <th className="py-2.5 px-4">#</th>
-                  <th className="py-2.5 px-4">Type</th>
-                  <th className="py-2.5 px-4">Date &amp; Time</th>
-                  <th className="py-2.5 px-4 text-right">Amount ($)</th>
-                  <th className="py-2.5 px-4 text-right">$ Value (Rate)</th>
-                  <th className="py-2.5 px-4 text-right">Amount (IQD)</th>
-                  <th className="py-2.5 px-4">Admin Note (Internal Only)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {payments.map((p, idx) => (
-                  <tr key={p.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                    <td className="py-2.5 px-4 font-mono font-bold text-slate-600">{idx + 1}</td>
-                    <td className="py-2.5 px-4">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          p.paymentType === 'full'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {p.paymentType === 'full' ? 'Full' : 'Partial'}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-slate-400" />
-                        {fmtDateTime(p.paidAt)}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-bold text-emerald-700">
-                      {fmtUsd(p.amountUsd)}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono text-slate-600">
-                      1$ = {(p.exchangeRate || baseRate).toLocaleString('en-US')}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-800">
-                      {fmtIqd(p.amountIqd)}
-                    </td>
-                    <td dir="auto" className="py-2.5 px-4 text-slate-700 max-w-xs">
-                      {p.adminNote ? (
-                        <span className="inline-flex items-start gap-1 text-amber-950 bg-amber-50 px-2 py-1 rounded border border-amber-200/80">
-                          <Lock className="w-3 h-3 text-amber-700 mt-0.5 flex-shrink-0" />
-                          <span className="whitespace-pre-wrap">{p.adminNote}</span>
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 italic">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* 5. LINKED ORDERS — FULL DETAILS (COST, SELL, SHIPPING, WEIGHT, EXCHANGE RATES, PROFIT & NOTES) */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-extrabold uppercase tracking-wider text-[#711612] flex items-center gap-2">
-            <Package className="w-4 h-4" />
-            <span>Linked Order Details ({linkedOrders.length})</span>
-          </h3>
-          {orderFinancials.totalWeightKg > 0 && (
-            <span className="text-xs font-mono font-bold text-slate-600 inline-flex items-center gap-1">
-              <Scale className="w-3.5 h-3.5 text-slate-400" />
-              Total Weight: {orderFinancials.totalWeightKg} kg
-            </span>
-          )}
-        </div>
-
-        {linkedOrders.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-6 text-xs text-slate-500 text-center">
-            This invoice does not have linked orders from the Orders table (items were entered manually).
-          </div>
-        ) : (
-          linkedOrders.map((ord) => {
-            const lines = normalizeOrderLines(ord, baseRate);
-            const ordCostUsd = round2(lines.reduce((s, l) => s + l.totalCostUsd, 0));
-            const ordCostIqd = Math.round(lines.reduce((s, l) => s + l.totalCostIqd, 0));
-            const ordSellUsd = round2(lines.reduce((s, l) => s + l.totalSellUsd, 0));
-            const ordSellIqd = Math.round(lines.reduce((s, l) => s + l.totalSellIqd, 0));
-            const ordProfitUsd = round2(ordSellUsd - ordCostUsd);
-            const ordProfitIqd = Math.round(ordSellIqd - ordCostIqd);
+      {/* Exact A4 Report Sheets (Same Design, Size A4 794x1123px, and Elements as InvoiceDocument) */}
+      <div className="w-full overflow-x-auto pb-6">
+        <div
+          ref={reportDocRef}
+          data-invoice-document="true"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '24px',
+            minWidth: '794px',
+          }}
+        >
+          {pages.map((page, pageIdx) => {
+            const isFirstPage = pageIdx === 0;
+            const isLastPage = pageIdx === pages.length - 1;
 
             return (
               <div
-                key={ord._id || ord.orderId}
-                className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden divide-y divide-slate-200"
+                key={pageIdx}
+                data-invoice-sheet="true"
+                data-invoice-page="true"
+                dir="rtl"
+                lang="ckb"
+                style={{
+                  width: '794px', // Exact A4 width at 96dpi (210mm)
+                  height: '1123px', // Exact A4 height at 96dpi (297mm)
+                  minHeight: '1123px',
+                  maxHeight: '1123px',
+                  backgroundColor: '#ffffff',
+                  color: '#2b2b2b',
+                  fontFamily: DOC_FONT,
+                  position: 'relative',
+                  overflow: 'hidden',
+                  boxSizing: 'border-box',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  boxShadow: '0 20px 45px rgba(15, 23, 42, 0.25)',
+                  border: '1px solid #cbd5e1',
+                  WebkitPrintColorAdjust: 'exact',
+                  printColorAdjust: 'exact',
+                }}
               >
-                {/* Order Header */}
-                <div className="px-5 py-4 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="px-2.5 py-1 rounded bg-[#711612] text-white font-mono text-xs font-extrabold">
-                      {ord.orderId}
-                    </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold">
-                      {ord.status}
-                    </span>
-                    {ord.shippingMethod && (
-                      <span className="text-xs text-slate-600 inline-flex items-center gap-1">
-                        <Truck className="w-3.5 h-3.5 text-slate-400" />
-                        {ord.shippingMethod}
-                      </span>
-                    )}
-                    {(ord.originCountry || ord.destinationCountry) && (
-                      <span className="text-xs font-semibold text-slate-700">
-                        {ord.originCountry || '—'} → {ord.destinationCountry || '—'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500 flex items-center gap-3 flex-wrap">
-                    {ord.trackingNumber && <span>Tracking: <strong>{ord.trackingNumber}</strong></span>}
-                    {ord.estimatedDelivery && <span>Est. Delivery: <strong>{ord.estimatedDelivery}</strong></span>}
-                    {ord.approximateDeliveryDate && <span>Close Date: <strong>{ord.approximateDeliveryDate}</strong></span>}
-                    <span>Created: {fmtDateTime(ord.createdAt)}</span>
-                  </div>
-                </div>
+                {/* FULL-PAGE WAVE BACKGROUND IMAGE (identical to InvoiceDocument — on every page) */}
+                <img
+                  data-invoice-bg="true"
+                  src="/invoice-bg.png"
+                  alt=""
+                  aria-hidden="true"
+                  crossOrigin="anonymous"
+                  style={{
+                    position: 'absolute',
+                    top: '-1px',
+                    left: '-1px',
+                    width: 'calc(100% + 2px)',
+                    height: 'calc(100% + 2px)',
+                    maxWidth: 'none',
+                    maxHeight: 'none',
+                    objectFit: 'fill',
+                    pointerEvents: 'none',
+                    zIndex: 0,
+                  }}
+                />
 
-                {/* Products Table inside Order (Cost vs Sell + Shipping + Exchange Rates) */}
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs min-w-[820px]">
-                    <thead>
-                      <tr className="bg-slate-100/70 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
-                        <th className="py-2.5 px-3">Product</th>
-                        <th className="py-2.5 px-2 text-center">Qty / Kg</th>
-                        <th className="py-2.5 px-3 text-right">Cost Price ($ / IQD / Rate)</th>
-                        <th className="py-2.5 px-3 text-right">Sell Price ($ / IQD / Rate)</th>
-                        <th className="py-2.5 px-3 text-right">Cost Ship ($ / IQD)</th>
-                        <th className="py-2.5 px-3 text-right">Sell Ship ($ / IQD)</th>
-                        <th className="py-2.5 px-3 text-right">Discount</th>
-                        <th className="py-2.5 px-3 text-right">Profit</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {lines.map((line, lIdx) => (
-                        <tr key={lIdx} className={lIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'}>
-                          <td className="py-3 px-3">
-                            <div className="flex items-center gap-2.5">
-                              {line.productImage && (
-                                <img
-                                  src={line.productImage}
-                                  alt={line.productName}
-                                  className="w-10 h-10 rounded-md object-cover border border-slate-200 flex-shrink-0"
-                                />
-                              )}
-                              <div className="min-w-0">
-                                <div dir="auto" className="font-bold text-slate-900">
-                                  {line.productName}
-                                </div>
-                                {line.productUrl && (
-                                  <a
-                                    href={line.productUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-[11px] text-[#711612] hover:underline inline-flex items-center gap-1 mt-0.5 max-w-[200px] truncate"
-                                  >
-                                    <span className="truncate">{line.productUrl}</span>
-                                    <ExternalLink className="w-3 h-3 flex-shrink-0" />
-                                  </a>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-3 px-2 text-center font-mono">
-                            <div className="font-bold text-slate-900">×{line.quantity}</div>
-                            {line.shippingWeightKg > 0 && (
-                              <div className="text-[10px] text-slate-500">{line.shippingWeightKg} kg</div>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono">
-                            <div className="font-bold text-amber-800">{fmtUsd(line.costPriceUsd)}</div>
-                            <div className="text-[10px] text-slate-500">{fmtIqd(line.costPriceIqd)}</div>
-                            <div className="text-[10px] text-slate-400">
-                              1$ = {line.costExchangeRate.toLocaleString('en-US')}
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono">
-                            <div className="font-bold text-slate-900">{fmtUsd(line.sellingPriceUsd)}</div>
-                            <div className="text-[10px] text-slate-500">{fmtIqd(line.sellingPriceIqd)}</div>
-                            <div className="text-[10px] text-slate-400">
-                              1$ = {line.sellingExchangeRate.toLocaleString('en-US')}
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono">
-                            <div className="font-semibold text-amber-800">{fmtUsd(line.costShippingFeeUsd)}</div>
-                            <div className="text-[10px] text-slate-500">{fmtIqd(line.costShippingFeeIqd)}</div>
-                            {line.costShippingFeeUsd > 0 && (
-                              <div className="text-[10px] text-slate-400">
-                                1$ = {line.costShippingExchangeRate.toLocaleString('en-US')}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono">
-                            <div className="font-semibold text-slate-800">{fmtUsd(line.sellShippingFeeUsd)}</div>
-                            <div className="text-[10px] text-slate-500">{fmtIqd(line.sellShippingFeeIqd)}</div>
-                            {line.sellShippingFeeUsd > 0 && (
-                              <div className="text-[10px] text-slate-400">
-                                1$ = {line.sellShippingExchangeRate.toLocaleString('en-US')}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono">
-                            <div className="font-semibold text-rose-700">{fmtUsd(line.discountUsd)}</div>
-                            <div className="text-[10px] text-slate-500">{fmtIqd(line.discountIqd)}</div>
-                            {line.discountUsd > 0 && (
-                              <div className="text-[10px] text-slate-400">
-                                1$ = {line.discountExchangeRate.toLocaleString('en-US')}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono">
-                            <div
-                              className={`font-extrabold ${
-                                line.profitUsd >= 0 ? 'text-emerald-700' : 'text-red-600'
-                              }`}
-                            >
-                              {fmtUsd(line.profitUsd)}
-                            </div>
-                            <div className="text-[10px] text-slate-500">{fmtIqd(line.profitIqd)}</div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Order Subtotal + Notes + Status History */}
-                <div className="p-4 sm:p-5 bg-slate-50/60 space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
-                    <div className="bg-white border border-slate-200 rounded-lg p-3">
-                      <div className="text-[10px] uppercase font-sans font-bold text-slate-400">Order Total Cost</div>
-                      <div className="font-extrabold text-amber-800 mt-0.5">{fmtUsd(ordCostUsd)}</div>
-                      <div className="text-[11px] text-slate-500">{fmtIqd(ordCostIqd)}</div>
-                    </div>
-                    <div className="bg-white border border-slate-200 rounded-lg p-3">
-                      <div className="text-[10px] uppercase font-sans font-bold text-slate-400">Order Total Sell</div>
-                      <div className="font-extrabold text-slate-900 mt-0.5">{fmtUsd(ordSellUsd)}</div>
-                      <div className="text-[11px] text-slate-500">{fmtIqd(ordSellIqd)}</div>
-                    </div>
-                    <div className="bg-white border border-emerald-200 rounded-lg p-3">
-                      <div className="text-[10px] uppercase font-sans font-bold text-emerald-700">Order Net Profit</div>
+                {/* MAIN CONTENT AREA */}
+                <div
+                  style={{
+                    position: 'relative',
+                    zIndex: 1,
+                    padding: isLastPage ? '36px 44px 10px 44px' : '36px 44px 32px 44px',
+                    flex: 1,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    minHeight: 0,
+                  }}
+                >
+                  {/* A. HEADER ON EVERY PAGE (exact match with InvoiceDocument) */}
+                  <div
+                    dir="ltr"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      justifyContent: 'space-between',
+                      gap: '20px',
+                      paddingLeft: '24px',
+                      paddingRight: '10px',
+                    }}
+                  >
+                    <div style={{ width: '337px' }}>
                       <div
-                        className={`font-extrabold mt-0.5 ${
-                          ordProfitUsd >= 0 ? 'text-emerald-700' : 'text-red-600'
-                        }`}
+                        style={{
+                          fontSize: '31px',
+                          fontWeight: 700,
+                          color: '#2d2d2d',
+                          lineHeight: 1.12,
+                          letterSpacing: '-0.2px',
+                          fontFamily: INTER_FONT,
+                          whiteSpace: 'nowrap',
+                        }}
                       >
-                        {fmtUsd(ordProfitUsd)}
+                        {biz.companyNameEn}
                       </div>
-                      <div className="text-[11px] text-slate-500">{fmtIqd(ordProfitIqd)}</div>
+                      <div
+                        dir="rtl"
+                        style={{
+                          fontSize: '14.8px',
+                          fontWeight: 500,
+                          color: '#444444',
+                          marginTop: '8px',
+                          textAlign: 'left',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {biz.descriptionKu}
+                      </div>
                     </div>
+
+                    {isFirstPage ? (
+                      <div
+                        style={{
+                          paddingTop: '14px',
+                          fontSize: '13.5px',
+                          fontWeight: 700,
+                          color: '#222222',
+                          fontFamily: INTER_FONT,
+                          whiteSpace: 'nowrap',
+                          letterSpacing: '0.2px',
+                        }}
+                      >
+                        {phonesLine}
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          paddingTop: '14px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          color: '#555555',
+                          fontFamily: INTER_FONT,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        Report#{invoice.invoiceId} · Page {pageIdx + 1} / {pages.length}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Order Notes */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    <div className="bg-white border border-slate-200 rounded-lg p-3.5">
-                      <div className="text-[11px] font-bold text-slate-600 uppercase mb-1 flex items-center gap-1.5">
-                        <StickyNote className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Order Customer Note</span>
-                      </div>
-                      <div dir="auto" className="text-slate-800 whitespace-pre-wrap">
-                        {(ord.customerNote || '').trim() || <span className="text-slate-400 italic">No customer note</span>}
-                      </div>
-                    </div>
-                    <div className="bg-amber-50/60 border border-amber-200 rounded-lg p-3.5">
-                      <div className="text-[11px] font-bold text-amber-900 uppercase mb-1 flex items-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5 text-amber-700" />
-                        <span>Order Internal Admin Note</span>
-                      </div>
-                      <div dir="auto" className="text-amber-950 whitespace-pre-wrap">
-                        {(ord.internalNote || ord.notes || '').trim() || (
-                          <span className="text-amber-700/60 italic">No internal note</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Order Status History */}
-                  {Array.isArray(ord.statusHistory) && ord.statusHistory.length > 0 && (
-                    <div className="bg-white border border-slate-200 rounded-lg p-3.5">
-                      <div className="text-[11px] font-bold text-slate-600 uppercase mb-2">
-                        Order Status Timeline ({ord.statusHistory.length})
-                      </div>
-                      <div className="space-y-1.5">
-                        {ord.statusHistory.map((st, sIdx) => (
-                          <div key={sIdx} className="flex flex-wrap items-center justify-between gap-2 text-xs border-b border-slate-100 last:border-0 pb-1.5 last:pb-0">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-[#711612]">{st.status}</span>
-                              {st.note && <span className="text-slate-600">— {st.note}</span>}
-                            </div>
-                            <span className="font-mono text-[11px] text-slate-400">{fmtDateTime(st.date)}</span>
+                  {/* B. CUSTOMER INFO & REPORT ID — ONLY ON PAGE 1 (exact match with InvoiceDocument) */}
+                  {isFirstPage && (
+                    <div
+                      dir="ltr"
+                      style={{
+                        marginTop: '20px',
+                        display: 'flex',
+                        alignItems: 'flex-end',
+                        justifyContent: 'space-between',
+                        gap: '20px',
+                        paddingLeft: '36px',
+                        paddingRight: '26px',
+                      }}
+                    >
+                      {/* 4 Clean Label + Light-Grey Box Rows */}
+                      <div
+                        style={{
+                          width: '325px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '7px',
+                        }}
+                      >
+                        {/* Name */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span
+                            style={{
+                              width: '78px',
+                              flexShrink: 0,
+                              fontSize: '14px',
+                              fontWeight: 700,
+                              color: '#2b2b2b',
+                              fontFamily: INTER_FONT,
+                            }}
+                          >
+                            Name:
+                          </span>
+                          <div
+                            dir="auto"
+                            style={{
+                              flex: 1,
+                              backgroundColor: '#f2f2f2',
+                              minHeight: '30px',
+                              padding: '5px 10px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '13px',
+                              fontWeight: 500,
+                              lineHeight: '1.35',
+                              color: '#333333',
+                              textAlign: 'center',
+                            }}
+                          >
+                            {invoice.customerName || '—'}
                           </div>
-                        ))}
+                        </div>
+
+                        {/* Date */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span
+                            style={{
+                              width: '78px',
+                              flexShrink: 0,
+                              fontSize: '14px',
+                              fontWeight: 700,
+                              lineHeight: '1.3',
+                              color: '#2b2b2b',
+                              fontFamily: INTER_FONT,
+                            }}
+                          >
+                            Date:
+                          </span>
+                          <div
+                            style={{
+                              flex: 1,
+                              backgroundColor: '#f2f2f2',
+                              minHeight: '30px',
+                              padding: '5px 10px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '13px',
+                              fontWeight: 500,
+                              lineHeight: '1.35',
+                              color: '#333333',
+                              fontFamily: INTER_FONT,
+                            }}
+                          >
+                            {displayDate}
+                          </div>
+                        </div>
+
+                        {/* Phone */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span
+                            style={{
+                              width: '78px',
+                              flexShrink: 0,
+                              fontSize: '14px',
+                              fontWeight: 700,
+                              lineHeight: '1.3',
+                              color: '#2b2b2b',
+                              fontFamily: INTER_FONT,
+                            }}
+                          >
+                            Phone:
+                          </span>
+                          <div
+                            style={{
+                              flex: 1,
+                              backgroundColor: '#f2f2f2',
+                              minHeight: '30px',
+                              padding: '5px 10px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '12.5px',
+                              fontWeight: 700,
+                              lineHeight: '1.35',
+                              color: '#222222',
+                              fontFamily: INTER_FONT,
+                            }}
+                          >
+                            {resolvedPhone}
+                          </div>
+                        </div>
+
+                        {/* Address */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span
+                            style={{
+                              width: '78px',
+                              flexShrink: 0,
+                              fontSize: '14px',
+                              fontWeight: 700,
+                              lineHeight: '1.3',
+                              color: '#2b2b2b',
+                              fontFamily: INTER_FONT,
+                            }}
+                          >
+                            Address:
+                          </span>
+                          <div
+                            dir="auto"
+                            style={{
+                              flex: 1,
+                              backgroundColor: '#f2f2f2',
+                              minHeight: '30px',
+                              padding: '5px 10px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '13px',
+                              fontWeight: 500,
+                              lineHeight: '1.35',
+                              color: '#333333',
+                              textAlign: 'center',
+                            }}
+                          >
+                            {resolvedAddress}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Right: Report Badge & ID aligned with Address row */}
+                      <div
+                        style={{
+                          paddingBottom: '5px',
+                          textAlign: 'right',
+                          fontFamily: INTER_FONT,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'flex-end',
+                          gap: '6px',
+                        }}
+                      >
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: '4px 10px',
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            letterSpacing: '0.5px',
+                            textTransform: 'uppercase',
+                            border: isPaid ? '1px solid #86efac' : '1px solid #d4b072',
+                            backgroundColor: isPaid ? '#f0fdf4' : '#fdf9f0',
+                            color: isPaid ? '#166534' : '#9a6b24',
+                            borderRadius: '3px',
+                          }}
+                        >
+                          {isPaid ? 'PAID IN FULL' : totalPaidUsd > 0 ? 'PARTIALLY PAID' : 'UNPAID'}
+                        </span>
+                        <div
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            color: '#666666',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Internal Admin Report
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '13.5px',
+                            fontWeight: 700,
+                            color: '#222222',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Report#{invoice.invoiceId}
+                        </div>
                       </div>
                     </div>
                   )}
+
+                  {/* Horizontal Divider (exact match with InvoiceDocument) */}
+                  <div
+                    style={{
+                      marginTop: '14px',
+                      height: '2px',
+                      backgroundColor: '#222222',
+                      width: '100%',
+                    }}
+                  />
+
+                  {/* Body Content Wrapper: top-aligned on every page */}
+                  <div
+                    style={{
+                      flex: 1,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'flex-start',
+                    }}
+                  >
+                    {page.blocks.map((block) => (
+                      <React.Fragment key={block.id}>{block.render()}</React.Fragment>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            );
-          })
-        )}
-      </div>
 
-      {/* 6. CONSOLIDATED NOTES SECTION */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200">
-          <span className="text-xs font-extrabold uppercase tracking-wider text-[#711612] flex items-center gap-1.5">
-            <StickyNote className="w-4 h-4" />
-            <span>Invoice &amp; Payment Notes Summary</span>
-          </span>
-        </div>
-        <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          <div className="rounded-lg border border-slate-200 p-4 bg-slate-50/50">
-            <div className="text-[11px] font-bold text-slate-600 uppercase mb-1.5">
-              Invoice Notes (Shown on Invoice)
-            </div>
-            <div dir="auto" className="text-slate-800 whitespace-pre-wrap leading-relaxed">
-              {(invoice.notes || '').trim() || <span className="text-slate-400 italic">No invoice notes</span>}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-amber-200 p-4 bg-amber-50/50">
-            <div className="text-[11px] font-bold text-amber-900 uppercase mb-1.5 flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5 text-amber-700" />
-              <span>Admin Payment Notes (Internal Only)</span>
-            </div>
-            {adminPaymentNotes.length === 0 ? (
-              <div className="text-amber-700/60 italic">No admin payment notes recorded</div>
-            ) : (
-              <div className="space-y-2">
-                {adminPaymentNotes.map((p, idx) => (
-                  <div key={p.id || idx} className="bg-white/80 rounded border border-amber-200/80 p-2.5">
-                    <div className="flex items-center justify-between text-[10px] font-mono text-amber-800 mb-1">
-                      <span className="font-bold">
-                        {p.paymentType === 'full' ? 'Full Payment' : `Payment #${idx + 1}`} — {fmtUsd(p.amountUsd)}
-                      </span>
-                      <span>{fmtDateTime(p.paidAt)}</span>
+                {/* FOOTER (Signature, Name, Address & Logo) — ONLY ON THE LAST PAGE; bottom wave stays on all pages */}
+                {isLastPage && (
+                  <div
+                    style={{
+                      position: 'relative',
+                      zIndex: 1,
+                      height: '156px',
+                      flexShrink: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'flex-end',
+                    }}
+                  >
+                    {/* Bottom-Left Signature Line + Name */}
+                    <div
+                      dir="ltr"
+                      style={{
+                        paddingLeft: '78px',
+                        paddingBottom: '16px',
+                      }}
+                    >
+                      <div style={{ width: '150px', textAlign: 'center' }}>
+                        <div style={{ height: '32px' }} />
+                        <div
+                          style={{
+                            width: '100%',
+                            height: '1px',
+                            backgroundColor: '#777777',
+                          }}
+                        />
+                        <div
+                          dir="rtl"
+                          style={{
+                            marginTop: '8px',
+                            fontSize: '15px',
+                            fontWeight: 700,
+                            color: '#2b2b2b',
+                            lineHeight: 1.4,
+                          }}
+                        >
+                          واژام یاسین قادر
+                        </div>
+                      </div>
                     </div>
-                    <div dir="auto" className="text-amber-950 whitespace-pre-wrap">
-                      {p.adminNote}
+
+                    {/* Bottom-Right Address & Circular Maroon Order Center Logo */}
+                    <div
+                      dir="rtl"
+                      style={{
+                        position: 'relative',
+                        zIndex: 1,
+                        padding: '0 28px 20px 28px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'flex-start',
+                        gap: '14px',
+                      }}
+                    >
+                      <img
+                        src={biz.logoUrl}
+                        alt={biz.companyNameKu}
+                        crossOrigin="anonymous"
+                        style={{
+                          width: '56px',
+                          height: '56px',
+                          borderRadius: '50%',
+                          objectFit: 'contain',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <div
+                        style={{
+                          fontSize: '11.5px',
+                          fontWeight: 500,
+                          color: '#444444',
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        ناونیشان/ {cleanAddress}
+                      </div>
                     </div>
                   </div>
-                ))}
+                )}
               </div>
-            )}
-          </div>
+            );
+          })}
         </div>
       </div>
     </div>

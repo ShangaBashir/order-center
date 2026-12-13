@@ -40,6 +40,10 @@ build/
 
 # Runtime member/chat JSON data & backend build
 backend/dist/
+backend/whatsapp-auth/
+backend/data/whatsapp-auth/
+backend/uploads/
+backend/data/*.json
 backend/data/memberAccounts.json
 backend/data/memberOrders.json
 backend/data/memberRewards.json

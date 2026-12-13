@@ -50,7 +50,14 @@ export const AdminOrders: React.FC = () => {
     if (!silent) setLoading(true);
     try {
       const data = await orderApi.getOrders();
-      setOrders(data);
+      const seen = new Set<string>();
+      const uniqueOrders = data.filter(ord => {
+        const key = (ord.orderId || ord._id || '').trim().toLowerCase();
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      setOrders(uniqueOrders);
       setLoadError(null);
     } catch (err: any) {
       // Keep the orders already on screen and say the list is not up to date (never "0 orders")
@@ -157,12 +164,11 @@ export const AdminOrders: React.FC = () => {
   };
 
   const handleStatusUpdate = async (orderId: string, status: OrderStatus, note?: string) => {
-    broadcastLocalOrderEvent({ type: 'ORDER_STATUS_UPDATED', orderId, status });
-    await orderApi.updateOrderStatus(orderId, status, note);
+    const updated = await orderApi.updateOrderStatus(orderId, status, note);
+    broadcastLocalOrderEvent({ type: 'ORDER_STATUS_UPDATED', orderId: updated?.orderId || orderId, status: updated?.status || status });
     await loadOrders(true);
     if (selectedOrder && selectedOrder.orderId === orderId) {
-      const updated = await orderApi.getOrder(orderId);
-      setSelectedOrder(updated);
+      setSelectedOrder(updated || await orderApi.getOrder(orderId));
     }
   };
 

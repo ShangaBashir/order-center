@@ -122,6 +122,8 @@ export function buildInvoiceWhatsAppCaption(customerName: string, invoiceId: str
     '',
     'Please find your invoice attached as a PDF document.',
     '',
+    '🌐 Visit our website: https://ordercenteriq.com/',
+    '',
     'Thank you for choosing us!',
   ].join('\n');
 }

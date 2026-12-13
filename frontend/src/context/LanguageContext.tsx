@@ -109,7 +109,7 @@ const translations: Record<Language, Record<string, string>> = {
 
     // Tracking
     'tracking.title': 'Track Your Order',
-    'tracking.placeholder': 'Enter your order or tracking number',
+    'tracking.placeholder': 'Enter Order ID, Tracking Number, or Invoice ID',
     'tracking.btn': 'Track Order',
     'tracking.order': 'Order Number',
     'tracking.status': 'Current Status',
@@ -163,6 +163,7 @@ const translations: Record<Language, Record<string, string>> = {
     "access.SIGN_IN_REQUIRED": "Please sign in to track your order. Order tracking is only available to registered customers.",
     "access.NOT_CUSTOMER": "Your account is not connected to a Customer ID yet. Open My Account and connect the Customer ID you received from Order Center to view your orders.",
     "access.ORDER_NOT_LINKED": "We could not find this order in your account. If it is your order, open My Account and add it with \"Add order by Order ID\" (it must be an order placed with this account's phone number or email), or contact Order Center to attach it to your Customer ID.",
+    "access.INVOICE_NO_SHIPMENTS": "This invoice does not have any linked shipments to track yet.",
     "access.CLAIM_NOT_FOUND": "No order with this ID was found for your account. Please check the Order ID, and make sure your account uses the same phone number or email address as the order.",
     "access.CLAIM_EMPTY": "Please enter your Order ID.",
     "access.openAccount": "Open My Account",
@@ -263,7 +264,7 @@ const translations: Record<Language, Record<string, string>> = {
     'contact.phoneCall': 'پەیوەندی تەلەفۆنی و ئیمەیڵ',
 
     'tracking.title': 'داواکاریەکەت شوێن بکەوە',
-    'tracking.placeholder': 'ژمارەی داواکاری یان شوێنکەوتنەکەت بنووسە',
+    'tracking.placeholder': 'ژمارەی داواکاری، شوێنکەوتن یان ژمارەی پسوولە بنووسە',
     'tracking.btn': 'شوێن بکەوە',
     'tracking.order': 'ژمارەی داواکاری',
     'tracking.status': 'دۆخی ئێستا',
@@ -314,6 +315,7 @@ const translations: Record<Language, Record<string, string>> = {
     "access.SIGN_IN_REQUIRED": "تکایە بچۆ ژوورەوە بۆ بەدواداچوونی داواکارییەکەت. بەدواداچوونی داواکاری تەنها بۆ کڕیارە تۆمارکراوەکانە.",
     "access.NOT_CUSTOMER": "هەژمارەکەت هێشتا بە ناسنامەی کڕیار (Customer ID) نەبەستراوەتەوە. بچۆ بۆ «هەژماری من» و ئەو ناسنامەی کڕیارەی لە ئۆردەر سەنتەرەوە وەرتگرتووە بیبەستەوە بۆ بینینی داواکارییەکانت.",
     "access.ORDER_NOT_LINKED": "ئەم داواکارییە لە هەژمارەکەتدا نەدۆزرایەوە. ئەگەر داواکاریی خۆتە، بچۆ بۆ «هەژماری من» و بە «زیادکردنی داواکاری بە ژمارەی داواکاری» زیادی بکە (دەبێت بە هەمان ژمارەی مۆبایل یان ئیمەیڵی ئەم هەژمارە تۆمارکرابێت)، یان پەیوەندی بە ئۆردەر سەنتەرەوە بکە بۆ ئەوەی بیبەستێتەوە بە ناسنامەی کڕیارەکەتەوە.",
+    "access.INVOICE_NO_SHIPMENTS": "ئەم پسوولەیە هێشتا هیچ بارێکی پەیوەندیداری تێدا نییە بۆ بەدواداچوون.",
     "access.CLAIM_NOT_FOUND": "هیچ داواکارییەک بەم ژمارەیە بۆ هەژمارەکەت نەدۆزرایەوە. تکایە ژمارەی داواکارییەکە بپشکنە و دڵنیابە کە هەژمارەکەت هەمان ژمارەی مۆبایل یان ئیمەیڵی داواکارییەکەی هەیە.",
     "access.CLAIM_EMPTY": "تکایە ژمارەی داواکارییەکەت بنووسە.",
     "access.openAccount": "کردنەوەی هەژماری من",
@@ -414,7 +416,7 @@ const translations: Record<Language, Record<string, string>> = {
     'contact.phoneCall': 'الاتصال الهاتفي والبريد الإلكتروني',
 
     'tracking.title': 'تتبع طلبك',
-    'tracking.placeholder': 'أدخل رقم الطلب أو رقم التتبع',
+    'tracking.placeholder': 'أدخل رقم الطلب أو رقم التتبع أو رقم الفاتورة',
     'tracking.btn': 'تتبع الطلب',
     'tracking.order': 'رقم الطلب',
     'tracking.status': 'الحالة الحالية',
@@ -465,6 +467,7 @@ const translations: Record<Language, Record<string, string>> = {
     "access.SIGN_IN_REQUIRED": "يرجى تسجيل الدخول لتتبع طلبك. تتبع الطلبات متاح للعملاء المسجلين فقط.",
     "access.NOT_CUSTOMER": "حسابك غير مرتبط برقم عميل (Customer ID) بعد. افتح «حسابي» واربط رقم العميل الذي حصلت عليه من Order Center لعرض طلباتك.",
     "access.ORDER_NOT_LINKED": "لم نتمكن من العثور على هذا الطلب في حسابك. إذا كان طلبك، افتح «حسابي» وأضفه عبر «إضافة طلب برقم الطلب» (يجب أن يكون الطلب مسجلاً برقم الهاتف أو البريد الإلكتروني نفسه لهذا الحساب)، أو تواصل مع Order Center لربطه برقم العميل الخاص بك.",
+    "access.INVOICE_NO_SHIPMENTS": "لا تحتوي هذه الفاتورة على أي شحنات مرتبطة للتتبع حتى الآن.",
     "access.CLAIM_NOT_FOUND": "لم يتم العثور على طلب بهذا الرقم لحسابك. يرجى التحقق من رقم الطلب، والتأكد من أن حسابك يستخدم رقم الهاتف أو البريد الإلكتروني نفسه المسجل في الطلب.",
     "access.CLAIM_EMPTY": "يرجى إدخال رقم الطلب.",
     "access.openAccount": "فتح حسابي",

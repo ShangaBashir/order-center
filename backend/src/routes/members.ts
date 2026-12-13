@@ -119,10 +119,9 @@ router.get('/users', requireDashboardRoles('admin', 'staff'), async (req: AuthRe
   }
 });
 
-// POST /api/members/users - Create Member, Staff, or Admin in dedicated MemberAccount store
-router.post('/users', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+// POST /api/members/users - Create Member, Staff, or Admin (Admin ONLY)
+router.post('/users', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
   try {
-    const actorRole = getEffectiveRole(req.user);
     const { name, email, password, phone, role } = req.body;
 
     if (!name || !String(name).trim() || !email || !String(email).trim() || !password) {
@@ -135,10 +134,6 @@ router.post('/users', requireDashboardRoles('admin', 'staff'), async (req: AuthR
     const targetRole = String(role || 'member').trim().toLowerCase();
     if (!['member', 'staff', 'admin'].includes(targetRole)) {
       return res.status(400).json({ message: 'Invalid role. Must be member, staff, or admin.' });
-    }
-
-    if (actorRole === 'staff' && targetRole !== 'member') {
-      return res.status(403).json({ message: 'Staff can only create Member accounts and cannot create Admin or Staff accounts.' });
     }
 
     const cleanEmail = String(email).trim().toLowerCase();
@@ -206,8 +201,8 @@ router.post('/users', requireDashboardRoles('admin', 'staff'), async (req: AuthR
   }
 });
 
-// PATCH /api/members/users/:id - Update account
-router.patch('/users/:id', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+// PATCH /api/members/users/:id - Update account or change role (Admin ONLY; preserves ID, orders & financial records)
+router.patch('/users/:id', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
   try {
     const actorId = String(req.user?.id || '');
     const actorRole = getEffectiveRole(req.user);
@@ -220,18 +215,6 @@ router.patch('/users/:id', requireDashboardRoles('admin', 'staff'), async (req: 
     const targetAccount = await findDashboardAccountById(targetId);
     if (!targetAccount) {
       return res.status(404).json({ message: 'Account not found.' });
-    }
-
-    if (actorRole === 'staff') {
-      if (targetAccount.id === actorId) {
-        return res.status(403).json({ message: 'Staff cannot modify or change their own role.' });
-      }
-      if (targetAccount.role !== 'member') {
-        return res.status(403).json({ message: 'Staff cannot manage Admin or Staff accounts.' });
-      }
-      if (req.body.role && String(req.body.role).toLowerCase() !== 'member') {
-        return res.status(403).json({ message: 'Staff cannot change account roles to Staff or Admin.' });
-      }
     }
 
     if (targetAccount.id === actorId && req.body.role && String(req.body.role).toLowerCase() !== actorRole) {

@@ -19,14 +19,19 @@ import {
   refusal,
   findOrderByAnyId
 } from '../utils/orderAccess';
+import {
+  notifyCustomerOnOrderStatusChange,
+  normalizeOrderNotificationStatus,
+} from '../services/orderStatusNotificationService';
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
 
-// Match an order by its Order ID, or by its database _id when the value is a valid ObjectId
+// Match an order by its Order ID (case-insensitive), or by its database _id when valid ObjectId
 // (passing a non-ObjectId string as _id makes MongoDB reject the whole query).
 const orderIdFilter = (rawId: string) => {
-  const clauses: any[] = [{ orderId: rawId }];
+  const exact = new RegExp(`^${escapeRegex(rawId)}$`, 'i');
+  const clauses: any[] = [{ orderId: exact }];
   if (mongoose.Types.ObjectId.isValid(rawId)) clauses.push({ _id: rawId });
   return { $or: clauses };
 };
@@ -403,6 +408,17 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
 
     const hasItemsArray = Array.isArray(rawItems) && rawItems.length > 0;
     const effectiveSellingUsdRaw = sellingPriceUsd !== undefined ? sellingPriceUsd : productPrice;
+
+    // POST /api/orders is strictly for inserting a new order; never allow editing an existing order via POST
+    if (req.body?._id || req.body?.orderId) {
+      const existingCheck = await findOrderByAnyId(String(req.body.orderId || req.body._id).trim());
+      if (existingCheck) {
+        return res.status(409).json({
+          message: `Order ${existingCheck.orderId} already exists. Use update instead of creating a duplicate order.`,
+          order: existingCheck,
+        });
+      }
+    }
 
     if (!customerName?.trim() || !phone?.trim() || !address?.trim()) {
       return res.status(400).json({
@@ -812,8 +828,15 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
 
     // Fields the server owns: never overwritten from the edit form (writing _id or statusHistory
     // together with the $push below made MongoDB reject the whole update)
-    for (const key of ['_id', 'id', '__v', 'orderId', 'createdAt', 'updatedAt', 'statusHistory']) {
+    for (const key of ['_id', 'id', '__v', 'orderId', 'createdAt', 'updatedAt', 'statusHistory', 'clientRequestId', 'statusEventId']) {
       delete updates[key];
+    }
+
+    if (updates.status !== undefined) {
+      const VALID_STATUSES = ['Purchased', 'Received in Warehouse', 'In Office', 'Dispatched from Warehouse', 'Arrived', 'Done', 'Canceled'];
+      if (!VALID_STATUSES.includes(updates.status)) {
+        return res.status(400).json({ message: `Unknown order status "${updates.status}".` });
+      }
     }
 
     // A changed phone must be a full number, the same rule as the customer form. An order that
@@ -1041,26 +1064,34 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
       }
     }
 
+    let previousStatus = '';
+    const statusUpdateTimestamp = new Date();
     let finalUpdated: any = null;
     if (isDbConnected()) {
       try {
-        const updateDoc: any = { $set: updates };
-        if (updates.status) {
-          const existingOrder = await Order.findOne(orderIdFilter(rawId)).select('status').lean();
-          if (existingOrder && (existingOrder as any).status !== updates.status) {
-            updateDoc.$push = {
-              statusHistory: {
-                status: updates.status,
-                date: new Date(),
-                note: `Status updated to ${updates.status}`
-              }
-            };
-          }
+        const existingOrder: any = await Order.findOne(orderIdFilter(rawId)).select('_id orderId status').lean();
+        if (!existingOrder) {
+          return res.status(404).json({ message: 'Order not found.' });
         }
+        previousStatus = String(existingOrder.status || '');
+        const updateDoc: any = { $set: updates };
+        if (
+          updates.status &&
+          normalizeOrderNotificationStatus(previousStatus) !== normalizeOrderNotificationStatus(updates.status)
+        ) {
+          updateDoc.$push = {
+            statusHistory: {
+              status: updates.status,
+              date: statusUpdateTimestamp,
+              note: `Status updated to ${updates.status}`
+            }
+          };
+        }
+        // Always update strictly by the original record's _id with upsert: false so no duplicate can ever be created
         finalUpdated = await Order.findOneAndUpdate(
-          orderIdFilter(rawId),
+          { _id: existingOrder._id },
           updateDoc,
-          { new: true, runValidators: true }
+          { new: true, runValidators: true, upsert: false }
         ).lean();
       } catch (e: any) {
         // A database error must not be reported as "Order not found" (or silently ignored)
@@ -1072,7 +1103,12 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
       }
     } else {
       // Local development without MongoDB only. With Mongo connected the JSON file is not touched.
-      finalUpdated = memoryStore.updateOrder(rawId, updates);
+      const existingMem = memoryStore.findOrder(rawId);
+      if (!existingMem) {
+        return res.status(404).json({ message: 'Order not found.' });
+      }
+      previousStatus = String(existingMem.status || '');
+      finalUpdated = memoryStore.updateOrder(existingMem._id || existingMem.orderId, updates);
     }
 
     if (!finalUpdated) {
@@ -1087,9 +1123,29 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
       order: finalUpdated
     });
 
+    let whatsappNotification: any = undefined;
+    if (
+      updates.status &&
+      previousStatus &&
+      normalizeOrderNotificationStatus(previousStatus) !== normalizeOrderNotificationStatus(finalUpdated.status)
+    ) {
+      const explicitEventId = String(
+        req.body?.statusEventId || req.headers['x-idempotency-key'] || ''
+      ).trim();
+      whatsappNotification = await notifyCustomerOnOrderStatusChange({
+        order: finalUpdated,
+        previousStatus,
+        newStatus: finalUpdated.status,
+        updatedAt: finalUpdated.updatedAt || statusUpdateTimestamp,
+        triggeredBy: req.user?.email || req.user?.id || 'admin',
+        explicitEventId: explicitEventId || undefined,
+      });
+    }
+
     return res.json({
       message: 'Order updated successfully.',
-      order: finalUpdated
+      order: finalUpdated,
+      ...(whatsappNotification ? { whatsappNotification } : {}),
     });
   } catch (err: any) {
     return res.status(500).json({ message: 'Server error updating order.' });
@@ -1114,23 +1170,39 @@ router.put('/:orderId/status', adminOnly, async (req: AuthRequest, res: Response
     const now = new Date();
     const historyItem = { status, date: now, note: note || `Status updated to ${status}` };
 
+    let previousStatus = '';
     let finalStatusOrder: any = null;
     if (isDbConnected()) {
       try {
+        const existingBefore: any = await Order.findOne(orderIdFilter(rawId)).select('_id orderId status').lean();
+        if (!existingBefore) {
+          return res.status(404).json({ message: 'Order not found.' });
+        }
+        previousStatus = String(existingBefore.status || '');
+        const statusChanged =
+          normalizeOrderNotificationStatus(previousStatus) !== normalizeOrderNotificationStatus(status);
+        const hasCustomNote = typeof note === 'string' && note.trim().length > 0;
+        const updatePayload: any = { $set: { status } };
+        if (statusChanged || hasCustomNote) {
+          updatePayload.$push = { statusHistory: historyItem };
+        }
+        // Always update strictly by the original record's _id with upsert: false
         finalStatusOrder = await Order.findOneAndUpdate(
-          orderIdFilter(rawId),
-          {
-            $set: { status },
-            $push: { statusHistory: historyItem }
-          },
-          { new: true, runValidators: true }
+          { _id: existingBefore._id },
+          updatePayload,
+          { new: true, runValidators: true, upsert: false }
         ).lean();
       } catch (e: any) {
         console.error('Order status update failed:', e?.message || e);
         return res.status(500).json({ message: 'The status could not be saved. Please try again.' });
       }
     } else {
-      finalStatusOrder = memoryStore.updateOrderStatus(rawId, status, note);
+      const existingMem = memoryStore.findOrder(rawId);
+      if (!existingMem) {
+        return res.status(404).json({ message: 'Order not found.' });
+      }
+      previousStatus = String(existingMem.status || '');
+      finalStatusOrder = memoryStore.updateOrderStatus(existingMem._id || existingMem.orderId, status, note);
     }
 
     if (!finalStatusOrder) {
@@ -1145,9 +1217,28 @@ router.put('/:orderId/status', adminOnly, async (req: AuthRequest, res: Response
       order: finalStatusOrder
     });
 
+    let whatsappNotification: any = undefined;
+    if (
+      previousStatus &&
+      normalizeOrderNotificationStatus(previousStatus) !== normalizeOrderNotificationStatus(finalStatusOrder.status)
+    ) {
+      const explicitEventId = String(
+        req.body?.statusEventId || req.headers['x-idempotency-key'] || ''
+      ).trim();
+      whatsappNotification = await notifyCustomerOnOrderStatusChange({
+        order: finalStatusOrder,
+        previousStatus,
+        newStatus: finalStatusOrder.status,
+        updatedAt: now,
+        triggeredBy: req.user?.email || req.user?.id || 'admin',
+        explicitEventId: explicitEventId || undefined,
+      });
+    }
+
     return res.json({
       message: `Order status updated to ${status}`,
-      order: finalStatusOrder
+      order: finalStatusOrder,
+      ...(whatsappNotification ? { whatsappNotification } : {}),
     });
   } catch (err: any) {
     return res.status(500).json({ message: 'Server error updating status.' });

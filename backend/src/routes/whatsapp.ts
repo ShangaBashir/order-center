@@ -6,21 +6,71 @@ import {
   recordWebhookDeliveryStatus,
   verifyMetaWebhookSignature,
 } from '../services/whatsappCloudService';
+import {
+  disconnectLinkedWhatsApp,
+  getLinkedWhatsAppStatus,
+  startLinkedWhatsAppConnection,
+} from '../services/whatsappWebService';
 import { WhatsAppDeliveryStatus } from '../models/WhatsAppLog';
 
 const router = Router();
 
-// GET /api/whatsapp/status - Non-secret configuration health check for the Admin Panel
+// GET /api/whatsapp/status - Non-secret configuration & linked device status for the Admin Panel
 router.get('/status', adminOnly, (_req: AuthRequest, res: Response) => {
   const cfg = getWhatsAppCloudConfig();
+  const linkedDevice = getLinkedWhatsAppStatus();
+  const cloudConfigured = isWhatsAppCloudConfigured();
   res.json({
-    configured: isWhatsAppCloudConfigured(),
+    configured: linkedDevice.connected || cloudConfigured,
+    cloudConfigured,
     apiVersion: cfg.apiVersion,
     templateConfigured: Boolean(cfg.templateName),
     templateName: cfg.templateName || null,
     webhookConfigured: Boolean(cfg.webhookVerifyToken),
     defaultCountryCode: cfg.defaultCountryCode,
+    linkedDevice,
   });
+});
+
+// POST /api/whatsapp/connect - Link your WhatsApp phone number (+964 751 194 6651) via QR code or Pairing Code
+router.post('/connect', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const mode = req.body?.mode === 'pairing' ? 'pairing' : 'qr';
+    const phoneNumber = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber : undefined;
+    const forceNew = Boolean(req.body?.forceNew);
+
+    const linkedDevice = await startLinkedWhatsAppConnection({ mode, phoneNumber, forceNew });
+    return res.json({
+      ok: true,
+      linkedDevice,
+    });
+  } catch (err: any) {
+    console.error('Error starting WhatsApp link session:', err);
+    return res.status(500).json({
+      ok: false,
+      message: err?.message || 'Could not start WhatsApp connection.',
+      linkedDevice: getLinkedWhatsAppStatus(),
+    });
+  }
+});
+
+// POST /api/whatsapp/disconnect - Disconnect and clear linked WhatsApp session
+router.post('/disconnect', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const clearAuth = req.body?.clearAuth !== false;
+    const linkedDevice = await disconnectLinkedWhatsApp(clearAuth);
+    return res.json({
+      ok: true,
+      linkedDevice,
+    });
+  } catch (err: any) {
+    console.error('Error disconnecting WhatsApp session:', err);
+    return res.status(500).json({
+      ok: false,
+      message: err?.message || 'Could not disconnect WhatsApp session.',
+      linkedDevice: getLinkedWhatsAppStatus(),
+    });
+  }
 });
 
 // GET /api/whatsapp/webhook - Official Meta WhatsApp Cloud API webhook verification handshake

@@ -86,6 +86,7 @@ export interface CustomerData {
   email: string;
   address: string;
   notes?: string;
+  accountPassword?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -95,6 +96,7 @@ export interface UserData {
   name: string;
   email: string;
   password?: string;
+  savedPasswordEnc?: string;
   phone?: string;
   role: 'user' | 'admin' | 'customer' | 'staff' | 'member';
   isActive?: boolean;
@@ -432,7 +434,14 @@ class MemoryStore {
   }
 
   public getAllOrders(): OrderData[] {
-    return [...this.orders].sort((a, b) => {
+    const seen = new Set<string>();
+    const uniqueOrders = this.orders.filter(o => {
+      const key = (o.orderId || o._id || '').trim().toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return uniqueOrders.sort((a, b) => {
       const timeA = Math.max(new Date(a.updatedAt || a.createdAt || 0).getTime(), new Date(a.createdAt || 0).getTime());
       const timeB = Math.max(new Date(b.updatedAt || b.createdAt || 0).getTime(), new Date(b.createdAt || 0).getTime());
       return timeB - timeA;
@@ -440,15 +449,24 @@ class MemoryStore {
   }
 
   public findOrder(query: string): OrderData | undefined {
-    const q = query.trim().toLowerCase();
-    return this.orders.find(o => 
-      (o.orderId && o.orderId.toLowerCase() === q) || 
-      (o.trackingNumber && o.trackingNumber.toLowerCase() === q) ||
-      o._id === q
+    const raw = query.trim();
+    const q = raw.toLowerCase();
+    return (
+      this.orders.find(o => o._id === raw || (o._id && o._id.toLowerCase() === q)) ||
+      this.orders.find(o => o.orderId && o.orderId.toLowerCase() === q) ||
+      this.orders.find(o => o.trackingNumber && o.trackingNumber.toLowerCase() === q)
     );
   }
 
   public addOrder(data: Partial<OrderData>): OrderData {
+    // Never insert a duplicate if an order with the same _id or orderId already exists
+    if (data._id || data.orderId) {
+      const existingKey = String(data._id || data.orderId).trim();
+      const existing = this.findOrder(existingKey);
+      if (existing) {
+        return this.updateOrder(existing._id || existing.orderId, data) || existing;
+      }
+    }
     const newOrderId = data.orderId ? data.orderId.trim() : this.getNextOrderId();
     const now = new Date().toISOString();
     const newOrder: OrderData = {
@@ -524,39 +542,55 @@ class MemoryStore {
     return newOrder;
   }
 
+  private findOrderIndexByIdOrOrderId(orderId: string): number {
+    const raw = orderId.trim();
+    const q = raw.toLowerCase();
+    let index = this.orders.findIndex(o => o._id === raw || (o._id && o._id.toLowerCase() === q));
+    if (index !== -1) return index;
+    index = this.orders.findIndex(o => o.orderId && o.orderId.toLowerCase() === q);
+    return index;
+  }
+
   public updateOrder(orderId: string, updates: Partial<OrderData>): OrderData | null {
-    const q = orderId.trim().toLowerCase();
-    const index = this.orders.findIndex(o => 
-      (o.orderId && o.orderId.toLowerCase() === q) || 
-      (o.trackingNumber && o.trackingNumber.toLowerCase() === q) || 
-      o._id === orderId ||
-      (o._id && o._id.toLowerCase() === q)
-    );
+    const index = this.findOrderIndexByIdOrOrderId(orderId);
     if (index === -1) return null;
 
     const ord = this.orders[index];
     const now = new Date().toISOString();
 
-    if (updates.status && updates.status !== ord.status) {
-      const normalizedStatus = normalizeOrderStatus(updates.status);
-      ord.statusHistory = ord.statusHistory || [];
-      ord.statusHistory.push({
-        status: normalizedStatus,
-        date: now,
-        note: updates.statusHistory?.[updates.statusHistory.length - 1]?.note || `Status updated to ${normalizedStatus}`
-      });
-      ord.status = normalizedStatus;
+    const sanitizedUpdates: Record<string, any> = { ...(updates || {}) };
+    for (const immutableKey of ['_id', 'id', '__v', 'orderId', 'createdAt', 'updatedAt', 'statusHistory', 'clientRequestId', 'statusEventId']) {
+      delete sanitizedUpdates[immutableKey];
+    }
+
+    let nextStatus = ord.status;
+    if (sanitizedUpdates.status) {
+      const normalizedNext = normalizeOrderStatus(sanitizedUpdates.status);
+      const normalizedPrev = normalizeOrderStatus(ord.status);
+      nextStatus = normalizedNext;
+      sanitizedUpdates.status = normalizedNext;
+      if (normalizedNext !== normalizedPrev) {
+        ord.statusHistory = ord.statusHistory || [];
+        ord.statusHistory.push({
+          status: normalizedNext,
+          date: now,
+          note: `Status updated to ${normalizedNext}`
+        });
+      }
     }
 
     const preservedId = ord.orderId;
     const preservedDocId = ord._id;
     const preservedCreated = ord.createdAt || now;
+    const preservedHistory = ord.statusHistory || [];
 
-    Object.assign(ord, updates, { 
-      orderId: preservedId,
+    Object.assign(ord, sanitizedUpdates, {
       _id: preservedDocId,
+      orderId: preservedId,
+      status: nextStatus,
+      statusHistory: preservedHistory,
       createdAt: preservedCreated,
-      updatedAt: now 
+      updatedAt: now
     });
 
     this.orders[index] = ord;
@@ -565,25 +599,24 @@ class MemoryStore {
   }
 
   public updateOrderStatus(orderId: string, status: string, note?: string): OrderData | null {
-    const q = orderId.trim().toLowerCase();
-    const index = this.orders.findIndex(o => 
-      (o.orderId && o.orderId.toLowerCase() === q) || 
-      (o.trackingNumber && o.trackingNumber.toLowerCase() === q) || 
-      o._id === orderId ||
-      (o._id && o._id.toLowerCase() === q)
-    );
+    const index = this.findOrderIndexByIdOrOrderId(orderId);
     if (index === -1) return null;
 
     const ord = this.orders[index];
     const now = new Date().toISOString();
-    const normalized = normalizeOrderStatus(status);
-    ord.status = normalized;
+    const normalizedNext = normalizeOrderStatus(status);
+    const normalizedPrev = normalizeOrderStatus(ord.status);
+    const hasCustomNote = typeof note === 'string' && note.trim().length > 0;
+
+    ord.status = normalizedNext;
     ord.statusHistory = ord.statusHistory || [];
-    ord.statusHistory.push({
-      status: normalized,
-      date: now,
-      note: note || `Status updated to ${normalized}`
-    });
+    if (normalizedNext !== normalizedPrev || hasCustomNote) {
+      ord.statusHistory.push({
+        status: normalizedNext,
+        date: now,
+        note: hasCustomNote ? note!.trim() : `Status updated to ${normalizedNext}`
+      });
+    }
     ord.updatedAt = now;
     this.orders[index] = ord;
     this.saveOrdersToFile();
@@ -591,14 +624,14 @@ class MemoryStore {
   }
 
   public deleteOrder(orderId: string): boolean {
-    const q = orderId.trim().toLowerCase();
+    const raw = orderId.trim();
+    const q = raw.toLowerCase();
     const initialLen = this.orders.length;
-    this.orders = this.orders.filter(o => 
-      (o.orderId && o.orderId.toLowerCase() !== q) && 
-      (o.trackingNumber && o.trackingNumber.toLowerCase() !== q) && 
-      o._id !== orderId &&
-      (o._id && o._id.toLowerCase() !== q)
-    );
+    this.orders = this.orders.filter(o => {
+      const matchId = o._id === raw || (Boolean(o._id) && o._id.toLowerCase() === q);
+      const matchOrderId = Boolean(o.orderId) && o.orderId.toLowerCase() === q;
+      return !matchId && !matchOrderId;
+    });
     if (this.orders.length < initialLen) {
       this.saveOrdersToFile();
       return true;
@@ -654,6 +687,7 @@ class MemoryStore {
       email: data.email || '',
       address: data.address,
       notes: data.notes || '',
+      accountPassword: data.accountPassword || '',
       createdAt: now,
       updatedAt: now,
     };
@@ -806,6 +840,24 @@ class MemoryStore {
     this.users[index] = { ...this.users[index], ...update };
     this.saveUsersToFile();
     return this.users[index];
+  }
+
+  public findUserByCustomerId(customerId: string): UserData | null {
+    const clean = String(customerId || '').trim().toLowerCase();
+    if (!clean) return null;
+    const found = this.users.find(u => String(u.customerId || '').trim().toLowerCase() === clean);
+    if (found) return found;
+    try {
+      if (fs.existsSync(this.usersFilePath)) {
+        const raw = fs.readFileSync(this.usersFilePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          this.users = parsed;
+          return this.users.find(u => String(u.customerId || '').trim().toLowerCase() === clean) || null;
+        }
+      }
+    } catch (e) {}
+    return null;
   }
 
   public findUserByEmail(email: string): UserData | null {

@@ -10,9 +10,11 @@ export interface MemberRealtimeEvent {
     | 'MEMBER_ORDER_COMPLETED'
     | 'MEMBER_ORDER_CANCELLED'
     | 'MEMBER_ORDER_UPDATED'
-    | 'MEMBER_SETTINGS_UPDATED';
+    | 'MEMBER_SETTINGS_UPDATED'
+    | 'MEMBER_FINANCE_UPDATED';
   conversationId?: string;
   orderId?: string;
+  memberId?: string;
   message?: any;
   order?: any;
   timestamp: number;

@@ -12,7 +12,7 @@ export interface InvoiceBusinessInfo {
 }
 
 export const DEFAULT_INVOICE_BUSINESS_INFO: InvoiceBusinessInfo = {
-  companyNameEn: 'Order Center',
+  companyNameEn: 'Order Center Company',
   companyNameKu: 'ئۆردەر سەنتەر',
   descriptionKu: 'کڕین و هێنانەوەی کاڵاکانتان لە چین و وێبسایتە جیهانییەکان',
   phones: ['0770-156-6233', '0751-194-6651'],
@@ -37,6 +37,11 @@ interface InvoicePageSlice {
   usedHeight: number;
 }
 
+const fmtUsdFixed = (n: number): string => {
+  const num = Math.round((Number(n) || 0) * 100) / 100;
+  return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+
 const fmtUsdClean = (n: number): string => {
   const num = Number(n) || 0;
   const rounded = Math.round(num * 1000) / 1000;
@@ -60,6 +65,8 @@ const formatDateDDMMYYYY = (raw?: string): string => {
 
 const formatPhoneWithDashes = (phone: string): string =>
   (phone || '').trim().replace(/\s+/g, '-');
+
+const hasRtlChars = (text: string): boolean => /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text || '');
 
 // Wrap long paragraphs into clean visual lines so notes paginate smoothly without clipping
 const wrapNoteLines = (rawNotes: string, maxCharsPerLine = 82): string[] => {
@@ -113,6 +120,7 @@ const estimateItemRowHeight = (item: InvoiceItem): number => {
 const paginateInvoice = (
   items: InvoiceItem[],
   paymentEntryCount: number,
+  refundEntryCount: number,
   rawNotes: string
 ): InvoicePageSlice[] => {
   const PAGE_1_WITH_FOOTER = 555;
@@ -123,7 +131,12 @@ const paginateInvoice = (
   const TABLE_TOP_MARGIN = 22;
   const TABLE_HEADER_H = 46;
   const SUMMARY_H = 138;
-  const PAYMENT_TRAIL_H = paymentEntryCount > 0 ? 92 + paymentEntryCount * 62 : 88;
+  const totalTrailEntries = paymentEntryCount + refundEntryCount;
+  const refundSummaryH = refundEntryCount > 0 ? 64 : 0;
+  const PAYMENT_TRAIL_H =
+    totalTrailEntries > 0
+      ? 92 + paymentEntryCount * 62 + refundEntryCount * 78 + refundSummaryH
+      : 88;
   const NOTES_OVERHEAD_H = 54;
   const NOTE_LINE_H = 20;
 
@@ -236,25 +249,21 @@ const paginateInvoice = (
     return pages;
   };
 
-  // Pass 1: check if everything fits cleanly on 1 single page WITH the footer (safe for both A4 and Letter)
+  // Pass 1: check if everything fits cleanly on 1 single page WITH the footer
   const singlePass = runLayout(PAGE_1_WITH_FOOTER, PAGE_NEXT_WITH_FOOTER);
   if (singlePass.length === 1) {
     return singlePass;
   }
 
-  // Pass 2: multi-page invoice — non-last pages omit the footer so they fill cleanly;
-  // ensure the final page ALWAYS leaves room for the footer so content never overlaps it.
+  // Pass 2: multi-page invoice — bottom wave design stays on every page, while signature/address/logo
+  // render ONLY on the last page; ensure the final page leaves room for the footer.
   const multiPages = runLayout(PAGE_1_NO_FOOTER, PAGE_NEXT_NO_FOOTER);
-
-  // If Pass 1 needed 2+ pages (too tall for Page 1 + footer), NEVER collapse back to 1 page!
-  // Return singlePass so overflowing trailing blocks move cleanly to Page 2 with the footer.
   if (multiPages.length === 1) {
     return singlePass;
   }
 
   const lastPage = multiPages[multiPages.length - 1];
   if (lastPage.usedHeight > PAGE_NEXT_WITH_FOOTER) {
-    // Re-run with footer space reserved on continuation pages so the final page never collides with footer
     const safePages = runLayout(PAGE_1_NO_FOOTER, PAGE_NEXT_WITH_FOOTER);
     return safePages.length === 1 ? singlePass : safePages;
   }
@@ -289,10 +298,51 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
     const recordedPayments = Array.isArray(invoice.payments)
       ? invoice.payments.filter((p) => (Number(p.amountUsd) || 0) > 0)
       : [];
-    const displayPaymentEntries =
+    const recordedRefunds = Array.isArray(invoice.refunds)
+      ? invoice.refunds.filter((r) => (Number(r.amountUsd) || 0) > 0)
+      : [];
+
+    const totalPaymentsReceivedUsd =
+      recordedPayments.length > 0
+        ? Math.round(recordedPayments.reduce((s, p) => s + (Number(p.amountUsd) || 0), 0) * 100) / 100
+        : advanceUsd;
+    const totalCustomerRefundsUsd =
+      Math.round(recordedRefunds.reduce((s, r) => s + (Number(r.amountUsd) || 0), 0) * 100) / 100;
+    const netPaymentsRetainedUsd = Math.max(
+      0,
+      Math.round((totalPaymentsReceivedUsd - totalCustomerRefundsUsd) * 100) / 100
+    );
+
+    type TrailEntry =
+      | {
+          kind: 'payment';
+          key: string;
+          payNum: number;
+          sortTs: number;
+          orderIdx: number;
+          dateLabel: string;
+          amountUsd: number;
+          isFullType: boolean;
+        }
+      | {
+          kind: 'refund';
+          key: string;
+          sortTs: number;
+          orderIdx: number;
+          dateLabel: string;
+          amountUsd: number;
+          reason: string;
+          refundRef: string;
+        };
+
+    const paymentTrailEntries: TrailEntry[] =
       recordedPayments.length > 0
         ? recordedPayments.map((p, idx) => ({
-            num: idx + 1,
+            kind: 'payment' as const,
+            key: `pay_${p.id || idx}`,
+            payNum: idx + 1,
+            sortTs: new Date(p.paidAt || invoice.invoiceDate || 0).getTime() || 0,
+            orderIdx: idx,
             dateLabel: formatDateDDMMYYYY(p.paidAt || invoice.invoiceDate),
             amountUsd: Number(p.amountUsd) || 0,
             isFullType: p.paymentType === 'full',
@@ -300,7 +350,11 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
         : advanceUsd > 0 || advanceIqd > 0
           ? [
               {
-                num: 1,
+                kind: 'payment' as const,
+                key: 'pay_legacy_1',
+                payNum: 1,
+                sortTs: new Date(invoice.invoiceDate || 0).getTime() || 0,
+                orderIdx: 0,
                 dateLabel: displayDate,
                 amountUsd: advanceUsd,
                 isFullType: remainingUsd <= 0,
@@ -308,12 +362,28 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
             ]
           : [];
 
+    const refundTrailEntries: TrailEntry[] = recordedRefunds.map((r, idx) => ({
+      kind: 'refund' as const,
+      key: `ref_${r.id || r.refundRef || idx}`,
+      sortTs: new Date(r.refundedAt || invoice.invoiceDate || 0).getTime() || 0,
+      orderIdx: 10000 + idx,
+      dateLabel: formatDateDDMMYYYY(r.refundedAt || invoice.invoiceDate),
+      amountUsd: Number(r.amountUsd) || 0,
+      reason: String(r.reason || '').trim() || 'Customer Refund',
+      refundRef: String(r.refundRef || `REF-${invoiceYear}-${String(idx + 1).padStart(4, '0')}`),
+    }));
+
+    const displayTrailEntries: TrailEntry[] = [...paymentTrailEntries, ...refundTrailEntries].sort((a, b) =>
+      a.sortTs !== b.sortTs ? a.sortTs - b.sortTs : a.orderIdx - b.orderIdx
+    );
+
     const netTotalUsd = Math.max(0, subtotalUsd - discountUsd);
-    const hasPayment = displayPaymentEntries.length > 0;
-    const isPaid = remainingUsd <= 0 && (netTotalUsd > 0 || advanceUsd > 0);
+    const hasTrailEntries = displayTrailEntries.length > 0;
+    const hasRefunds = refundTrailEntries.length > 0;
+    const isPaid = remainingUsd <= 0 && (netTotalUsd > 0 || totalPaymentsReceivedUsd > 0);
     const collectedPercent =
       netTotalUsd > 0
-        ? Math.min(100, Math.round((advanceUsd / netTotalUsd) * 100))
+        ? Math.min(100, Math.round((totalPaymentsReceivedUsd / netTotalUsd) * 100))
         : isPaid
           ? 100
           : 0;
@@ -322,7 +392,12 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
       .replace(/^ناونیشان\s*[/:\-]\s*/u, '')
       .trim();
 
-    const pageSlices = paginateInvoice(items, displayPaymentEntries.length, invoice.notes || '');
+    const pageSlices = paginateInvoice(
+      items,
+      paymentTrailEntries.length,
+      refundTrailEntries.length,
+      invoice.notes || ''
+    );
 
     return (
       <div
@@ -386,29 +461,12 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 }}
               />
 
-              {/* On non-last pages of multi-page invoices, keep bottom clean (footer & bottom waves only on last page) */}
-              {!isLastPage && (
-                <div
-                  aria-hidden="true"
-                  style={{
-                    position: 'absolute',
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: '200px',
-                    backgroundColor: '#ffffff',
-                    pointerEvents: 'none',
-                    zIndex: 0,
-                  }}
-                />
-              )}
-
               {/* MAIN CONTENT AREA */}
               <div
                 style={{
                   position: 'relative',
                   zIndex: 1,
-                  padding: isLastPage ? '36px 44px 10px 44px' : '36px 44px 28px 44px',
+                  padding: isLastPage ? '36px 44px 10px 44px' : '36px 44px 32px 44px',
                   flex: 1,
                   display: 'flex',
                   flexDirection: 'column',
@@ -427,15 +485,16 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     paddingRight: '10px',
                   }}
                 >
-                  <div>
+                  <div style={{ width: '337px' }}>
                     <div
                       style={{
-                        fontSize: '43px',
+                        fontSize: '31px',
                         fontWeight: 700,
                         color: '#2d2d2d',
-                        lineHeight: 1.08,
-                        letterSpacing: '-0.6px',
+                        lineHeight: 1.12,
+                        letterSpacing: '-0.2px',
                         fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       {biz.companyNameEn}
@@ -443,11 +502,12 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     <div
                       dir="rtl"
                       style={{
-                        fontSize: '12.5px',
+                        fontSize: '14.8px',
                         fontWeight: 500,
                         color: '#444444',
-                        marginTop: '9px',
+                        marginTop: '8px',
                         textAlign: 'left',
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       {biz.descriptionKu}
@@ -457,7 +517,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                   {isFirstPage && (
                     <div
                       style={{
-                        paddingTop: '24px',
+                        paddingTop: '14px',
                         fontSize: '13.5px',
                         fontWeight: 700,
                         color: '#222222',
@@ -513,13 +573,14 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           style={{
                             flex: 1,
                             backgroundColor: '#f2f2f2',
-                            minHeight: '29px',
-                            padding: '4px 10px',
+                            minHeight: '30px',
+                            padding: '5px 10px',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             fontSize: '13px',
                             fontWeight: 500,
+                            lineHeight: '1.35',
                             color: '#333333',
                             textAlign: 'center',
                           }}
@@ -536,6 +597,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             flexShrink: 0,
                             fontSize: '14px',
                             fontWeight: 700,
+                            lineHeight: '1.3',
                             color: '#2b2b2b',
                             fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                           }}
@@ -546,13 +608,14 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           style={{
                             flex: 1,
                             backgroundColor: '#f2f2f2',
-                            minHeight: '29px',
-                            padding: '4px 10px',
+                            minHeight: '30px',
+                            padding: '5px 10px',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             fontSize: '13px',
                             fontWeight: 500,
+                            lineHeight: '1.35',
                             color: '#333333',
                             fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                           }}
@@ -569,6 +632,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             flexShrink: 0,
                             fontSize: '14px',
                             fontWeight: 700,
+                            lineHeight: '1.3',
                             color: '#2b2b2b',
                             fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                           }}
@@ -579,13 +643,14 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           style={{
                             flex: 1,
                             backgroundColor: '#f2f2f2',
-                            minHeight: '29px',
-                            padding: '4px 10px',
+                            minHeight: '30px',
+                            padding: '5px 10px',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            fontSize: '12px',
+                            fontSize: '12.5px',
                             fontWeight: 700,
+                            lineHeight: '1.35',
                             color: '#222222',
                             fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                           }}
@@ -602,6 +667,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             flexShrink: 0,
                             fontSize: '14px',
                             fontWeight: 700,
+                            lineHeight: '1.3',
                             color: '#2b2b2b',
                             fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                           }}
@@ -613,13 +679,14 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           style={{
                             flex: 1,
                             backgroundColor: '#f2f2f2',
-                            minHeight: '29px',
-                            padding: '4px 10px',
+                            minHeight: '30px',
+                            padding: '5px 10px',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             fontSize: '13px',
                             fontWeight: 500,
+                            lineHeight: '1.35',
                             color: '#333333',
                             textAlign: 'center',
                           }}
@@ -655,13 +722,13 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                   }}
                 />
 
-                {/* Body content wrapper: top-aligned on Page 1, vertically centered in the middle on Page 2+ */}
+                {/* Body content wrapper: top-aligned on every page */}
                 <div
                   style={{
                     flex: 1,
                     display: 'flex',
                     flexDirection: 'column',
-                    justifyContent: isFirstPage ? 'flex-start' : 'center',
+                    justifyContent: 'flex-start',
                   }}
                 >
 
@@ -682,8 +749,10 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           <th
                             style={{
                               width: '48%',
-                              padding: '12px 10px',
+                              padding: '11px 10px',
                               textAlign: 'center',
+                              verticalAlign: 'middle',
+                              lineHeight: '1.4',
                               fontWeight: 600,
                               borderLeft: '1px solid #cccccc',
                             }}
@@ -693,8 +762,10 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           <th
                             style={{
                               width: '12%',
-                              padding: '12px 6px',
+                              padding: '11px 6px',
                               textAlign: 'center',
+                              verticalAlign: 'middle',
+                              lineHeight: '1.4',
                               fontWeight: 600,
                               borderLeft: '1px solid #cccccc',
                             }}
@@ -704,8 +775,10 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           <th
                             style={{
                               width: '20%',
-                              padding: '12px 6px',
+                              padding: '11px 6px',
                               textAlign: 'center',
+                              verticalAlign: 'middle',
+                              lineHeight: '1.4',
                               fontWeight: 600,
                               borderLeft: '1px solid #cccccc',
                             }}
@@ -715,8 +788,10 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           <th
                             style={{
                               width: '20%',
-                              padding: '12px 6px',
+                              padding: '11px 6px',
                               textAlign: 'center',
+                              verticalAlign: 'middle',
+                              lineHeight: '1.4',
                               fontWeight: 600,
                             }}
                           >
@@ -755,8 +830,9 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                   style={{
                                     padding: '10px 10px',
                                     textAlign: 'center',
+                                    verticalAlign: 'middle',
                                     fontWeight: 500,
-                                    lineHeight: '20px',
+                                    lineHeight: '1.45',
                                     wordBreak: 'break-word',
                                     borderLeft: '1px solid #dedede',
                                   }}
@@ -767,6 +843,8 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                   style={{
                                     padding: '10px 6px',
                                     textAlign: 'center',
+                                    verticalAlign: 'middle',
+                                    lineHeight: '1.4',
                                     fontWeight: 500,
                                     fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                                     borderLeft: '1px solid #dedede',
@@ -778,6 +856,8 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                   style={{
                                     padding: '10px 6px',
                                     textAlign: 'center',
+                                    verticalAlign: 'middle',
+                                    lineHeight: '1.4',
                                     fontWeight: 500,
                                     fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                                     borderLeft: '1px solid #dedede',
@@ -790,6 +870,8 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                   style={{
                                     padding: '10px 6px',
                                     textAlign: 'center',
+                                    verticalAlign: 'middle',
+                                    lineHeight: '1.4',
                                     fontWeight: 500,
                                     fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
                                     whiteSpace: 'nowrap',
@@ -832,12 +914,14 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                       <div
                         style={{
                           backgroundColor: '#f2f2f2',
+                          minHeight: '38px',
                           padding: '8px 14px',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: '8px',
                           fontSize: '13px',
+                          lineHeight: '1.35',
                           color: '#2c2c2c',
                         }}
                       >
@@ -857,12 +941,14 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                       <div
                         style={{
                           backgroundColor: '#f2f2f2',
+                          minHeight: '38px',
                           padding: '8px 14px',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: '8px',
                           fontSize: '13px',
+                          lineHeight: '1.35',
                           color: '#2c2c2c',
                         }}
                       >
@@ -882,12 +968,14 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                       <div
                         style={{
                           backgroundColor: '#f2f2f2',
+                          minHeight: '38px',
                           padding: '8px 14px',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: '8px',
                           fontSize: '13px',
+                          lineHeight: '1.35',
                           color: '#2c2c2c',
                         }}
                       >
@@ -907,12 +995,14 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                       <div
                         style={{
                           backgroundColor: '#f2f2f2',
+                          minHeight: '38px',
                           padding: '8px 14px',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: '8px',
                           fontSize: '13px',
+                          lineHeight: '1.35',
                           color: '#2c2c2c',
                         }}
                       >
@@ -966,15 +1056,16 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             justifyContent: 'center',
                             fontSize: '12.5px',
                             fontWeight: 700,
+                            lineHeight: '1',
                             flexShrink: 0,
                           }}
                         >
-                          {displayPaymentEntries.length}
+                          {displayTrailEntries.length}
                         </div>
                         <div>
                           <div style={{ fontSize: '13px', fontWeight: 700, color: '#222222', lineHeight: 1.3 }}>
-                            Payment trail · {displayPaymentEntries.length}{' '}
-                            {displayPaymentEntries.length === 1 ? 'entry' : 'entries'}
+                            Payment trail · {displayTrailEntries.length}{' '}
+                            {displayTrailEntries.length === 1 ? 'entry' : 'entries'}
                           </div>
                           <div style={{ fontSize: '11.5px', color: '#777777', marginTop: '2px' }}>
                             {remainingUsd > 0
@@ -1018,25 +1109,165 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                       </div>
                     </div>
 
-                    {/* Payment Entry Rows (Admin-only notes are intentionally NEVER displayed here) */}
-                    {hasPayment && (
+                    {/* Payment Trail Summary Strip (shown when customer refunds exist — USD ONLY) */}
+                    {hasRefunds && (
+                      <div
+                        style={{
+                          marginTop: '12px',
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(4, 1fr)',
+                          gap: '8px',
+                          backgroundColor: '#fafafa',
+                          border: '1px solid #ececec',
+                          padding: '8px 10px',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: '9.5px', fontWeight: 600, color: '#777777', textTransform: 'uppercase' }}>
+                            Total Payments Received
+                          </div>
+                          <div style={{ fontSize: '12px', fontWeight: 700, color: '#166534', marginTop: '2px' }}>
+                            ${fmtUsdFixed(totalPaymentsReceivedUsd)}
+                          </div>
+                        </div>
+                        <div style={{ borderLeft: '1px solid #e5e5e5', paddingLeft: '8px' }}>
+                          <div style={{ fontSize: '9.5px', fontWeight: 600, color: '#777777', textTransform: 'uppercase' }}>
+                            Total Customer Refunds
+                          </div>
+                          <div style={{ fontSize: '12px', fontWeight: 700, color: '#b91c1c', marginTop: '2px' }}>
+                            −${fmtUsdFixed(totalCustomerRefundsUsd)}
+                          </div>
+                        </div>
+                        <div style={{ borderLeft: '1px solid #e5e5e5', paddingLeft: '8px' }}>
+                          <div style={{ fontSize: '9.5px', fontWeight: 600, color: '#777777', textTransform: 'uppercase' }}>
+                            Net Payments Retained
+                          </div>
+                          <div style={{ fontSize: '12px', fontWeight: 700, color: '#222222', marginTop: '2px' }}>
+                            ${fmtUsdFixed(netPaymentsRetainedUsd)}
+                          </div>
+                        </div>
+                        <div style={{ borderLeft: '1px solid #e5e5e5', paddingLeft: '8px' }}>
+                          <div style={{ fontSize: '9.5px', fontWeight: 600, color: '#777777', textTransform: 'uppercase' }}>
+                            Remaining Amount Due
+                          </div>
+                          <div
+                            style={{
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              color: remainingUsd > 0 ? '#7a1c24' : '#166534',
+                              marginTop: '2px',
+                            }}
+                          >
+                            ${fmtUsdFixed(remainingUsd)}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Chronological Payment & Refund Entries (USD ONLY; Admin notes & IQD exchange rates NEVER shown) */}
+                    {hasTrailEntries && (
                       <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                        {displayPaymentEntries.map((entry, eIdx) => {
+                        {displayTrailEntries.map((entry, eIdx) => {
+                          if (entry.kind === 'refund') {
+                            return (
+                              <div
+                                key={entry.key}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '16px',
+                                  paddingTop: eIdx > 0 ? '10px' : 0,
+                                  borderTop: eIdx > 0 ? '1px solid #f0f0f0' : 'none',
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                                  <div
+                                    style={{
+                                      width: '24px',
+                                      height: '24px',
+                                      borderRadius: '50%',
+                                      border: '1px solid #fca5a5',
+                                      backgroundColor: '#fef2f2',
+                                      color: '#b91c1c',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      lineHeight: '1',
+                                      marginLeft: '3px',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {eIdx + 1}
+                                  </div>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
+                                      {entry.dateLabel}
+                                    </div>
+                                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#b91c1c', lineHeight: 1.4 }}>
+                                      −${fmtUsdFixed(entry.amountUsd)}
+                                    </div>
+                                    <div
+                                      dir="auto"
+                                      style={{
+                                        fontSize: '11px',
+                                        color: '#666666',
+                                        lineHeight: 1.35,
+                                        marginTop: '2px',
+                                        wordBreak: 'break-word',
+                                      }}
+                                    >
+                                      Reason: {entry.reason}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                                  <span
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      padding: '4px 10px',
+                                      fontSize: '10.5px',
+                                      fontWeight: 700,
+                                      lineHeight: '1',
+                                      letterSpacing: '0.5px',
+                                      textTransform: 'uppercase',
+                                      border: '1px solid #fca5a5',
+                                      backgroundColor: '#fef2f2',
+                                      color: '#b91c1c',
+                                      borderRadius: '3px',
+                                    }}
+                                  >
+                                    REFUND
+                                  </span>
+                                  <div style={{ fontSize: '11px', color: '#888888', marginTop: '5px', lineHeight: 1.3 }}>
+                                    {entry.refundRef}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          }
+
                           const entryIsFinalPaid =
-                            isPaid && (eIdx === displayPaymentEntries.length - 1 || entry.isFullType);
+                            isPaid && (entry.payNum === paymentTrailEntries.length || entry.isFullType);
                           return (
                             <div
-                              key={entry.num}
+                              key={entry.key}
                               style={{
                                 display: 'flex',
-                                alignItems: 'flex-start',
+                                alignItems: 'center',
                                 justifyContent: 'space-between',
                                 gap: '16px',
                                 paddingTop: eIdx > 0 ? '10px' : 0,
                                 borderTop: eIdx > 0 ? '1px solid #f0f0f0' : 'none',
                               }}
                             >
-                              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                                 <div
                                   style={{
                                     width: '24px',
@@ -1050,12 +1281,12 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                     justifyContent: 'center',
                                     fontSize: '11px',
                                     fontWeight: 600,
-                                    marginTop: '2px',
+                                    lineHeight: '1',
                                     marginLeft: '3px',
                                     flexShrink: 0,
                                   }}
                                 >
-                                  {entry.num}
+                                  {eIdx + 1}
                                 </div>
                                 <div>
                                   <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#222222', lineHeight: 1.4 }}>
@@ -1067,26 +1298,29 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                 </div>
                               </div>
 
-                              <div style={{ textAlign: 'right' }}>
+                              <div style={{ textAlign: 'right', flexShrink: 0 }}>
                                 <span
                                   style={{
-                                    display: 'inline-block',
-                                    padding: '2px 10px',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    padding: '4px 10px',
                                     fontSize: '10.5px',
                                     fontWeight: 700,
+                                    lineHeight: '1',
                                     letterSpacing: '0.5px',
                                     textTransform: 'uppercase',
                                     border: entryIsFinalPaid ? '1px solid #86efac' : '1px solid #d4b072',
                                     backgroundColor: entryIsFinalPaid ? '#f0fdf4' : '#fdf9f0',
                                     color: entryIsFinalPaid ? '#166534' : '#9a6b24',
-                                    borderRadius: '2px',
+                                    borderRadius: '3px',
                                   }}
                                 >
                                   {entryIsFinalPaid ? 'PAID' : 'PARTIAL'}
                                 </span>
-                                <div style={{ fontSize: '11px', color: '#888888', marginTop: '6px' }}>
+                                <div style={{ fontSize: '11px', color: '#888888', marginTop: '5px', lineHeight: 1.3 }}>
                                   Cash · PAY-{invoiceYear}-{invoice.invoiceId}
-                                  {displayPaymentEntries.length > 1 ? `-${entry.num}` : ''}
+                                  {paymentTrailEntries.length > 1 ? `-${entry.payNum}` : ''}
                                 </div>
                               </div>
                             </div>
@@ -1098,43 +1332,51 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 )}
 
                 {/* F. NOTES SECTION (Cleanly paginated across pages) */}
-                {slice.noteLines.length > 0 && (
-                  <div
-                    dir="rtl"
-                    style={{
-                      marginTop: '14px',
-                      backgroundColor: '#f7f7f7',
-                      border: '1px solid #e5e5e5',
-                      padding: '10px 14px',
-                    }}
-                  >
+                {slice.noteLines.length > 0 && (() => {
+                  const notesText = slice.noteLines.join('\n');
+                  const notesIsRtl = hasRtlChars(notesText);
+                  return (
                     <div
+                      dir="rtl"
                       style={{
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        color: '#333333',
-                        marginBottom: '4px',
+                        marginTop: '14px',
+                        backgroundColor: '#f7f7f7',
+                        border: '1px solid #e5e5e5',
+                        padding: '12px 16px',
                       }}
                     >
-                      {slice.isContinuedNotes ? 'تێبینی (بەردەوامی):' : 'تێبینی:'}
+                      <div
+                        style={{
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          lineHeight: '1.4',
+                          color: '#333333',
+                          marginBottom: '6px',
+                          textAlign: 'right',
+                        }}
+                      >
+                        {slice.isContinuedNotes ? 'تێبینی (بەردەوامی):' : 'تێبینی:'}
+                      </div>
+                      <div
+                        dir={notesIsRtl ? 'rtl' : 'ltr'}
+                        style={{
+                          fontSize: '12px',
+                          color: '#4b5563',
+                          lineHeight: '1.65',
+                          textAlign: notesIsRtl ? 'right' : 'left',
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {notesText}
+                      </div>
                     </div>
-                    <div
-                      style={{
-                        fontSize: '12px',
-                        color: '#4b5563',
-                        lineHeight: '20px',
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {slice.noteLines.join('\n')}
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
                 </div>
               </div>
 
-              {/* G. FOOTER — ONLY ON THE LAST PAGE */}
+              {/* G. FOOTER (Signature, Name, Address & Logo) — ONLY ON THE LAST PAGE; bottom wave design stays on all pages */}
               {isLastPage && (
                 <div
                   style={{

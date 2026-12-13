@@ -15,6 +15,37 @@ import mongoose from 'mongoose';
 import { phoneKey } from '../utils/orderAccess';
 import { createLinkRequest, linkApprovalEnabled } from './linkRequests';
 import { isFeatureOn, sendFeatureDisabled, FLAGS, FEATURE_FLAG_DEFAULTS } from '../utils/featureFlags';
+import { decryptCustomerPassword, encryptCustomerPassword } from '../utils/passwordVault';
+
+// Keeps any matching Customer record's accountPassword in sync with the customer's own login password
+async function syncPasswordToMatchingCustomers(opts: { email?: string; customerId?: string; plainPassword: string }) {
+  const plain = String(opts.plainPassword || '').trim();
+  if (!plain) return;
+  const cleanEmail = String(opts.email || '').trim().toLowerCase();
+  const cleanCid = String(opts.customerId || '').trim().toLowerCase();
+  if (!cleanEmail && !cleanCid) return;
+
+  try {
+    if (mongoose.connection.readyState === 1) {
+      const clauses: any[] = [];
+      if (cleanCid) clauses.push({ customerId: new RegExp(`^${cleanCid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+      if (cleanEmail) clauses.push({ email: new RegExp(`^${cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+      if (clauses.length > 0) {
+        await Customer.updateMany({ $or: clauses }, { $set: { accountPassword: plain } });
+      }
+    }
+    const allCusts = memoryStore.getAllCustomers();
+    for (const c of allCusts) {
+      const cEmail = String(c.email || '').trim().toLowerCase();
+      const cCid = String(c.customerId || '').trim().toLowerCase();
+      if ((cleanCid && cCid === cleanCid) || (cleanEmail && cEmail === cleanEmail)) {
+        memoryStore.updateCustomer(c.customerId || c._id, { accountPassword: plain });
+      }
+    }
+  } catch (err) {
+    console.error('Failed to sync password to matching customer records:', err);
+  }
+}
 
 const router = Router();
 // Read at use time (index.ts refuses to start in production without a real JWT_SECRET)
@@ -204,10 +235,36 @@ router.post('/login', async (req: Request, res: Response) => {
       return res.status(403).json({ message: 'Your account has been deactivated. Please contact an administrator.' });
     }
 
-    const isMatch = await bcrypt.compare(password, user.password);
+    let isMatch = await bcrypt.compare(password, user.password);
+    let matchedPlain = password;
+    if (!isMatch && typeof password === 'string' && password.trim() !== password) {
+      isMatch = await bcrypt.compare(password.trim(), user.password);
+      if (isMatch) matchedPlain = password.trim();
+    }
     if (!isMatch) {
       recordLoginFailure(ip, cleanEmail);
       return res.status(400).json({ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' });
+    }
+
+    // For customer/user accounts: preserve their own password in encrypted vault & sync to matching Customer
+    // so WhatsApp account detail templates always show their real password.
+    const userRoleLower = String(user.role || 'user').toLowerCase();
+    if (!['admin', 'staff', 'member'].includes(userRoleLower) && !user.savedPasswordEnc) {
+      const enc = encryptCustomerPassword(matchedPlain);
+      if (enc) {
+        if (dbConnected) {
+          try {
+            await User.findByIdAndUpdate(user._id, { $set: { savedPasswordEnc: enc } });
+          } catch {}
+        } else {
+          memoryStore.updateUser(user._id || cleanEmail, { savedPasswordEnc: enc });
+        }
+      }
+      await syncPasswordToMatchingCustomers({
+        email: cleanEmail,
+        customerId: user.customerId || '',
+        plainPassword: matchedPlain,
+      });
     }
 
     loginFailuresByIp.clear(ip, cleanEmail);
@@ -300,9 +357,10 @@ router.post('/register', async (req: Request, res: Response) => {
       return res.status(400).json({ code: 'EMAIL_TAKEN', message: 'An account with this email address already exists' });
     }
 
-    // Hash password
+    // Hash password + store encrypted copy for customer welcome WhatsApp templates
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
+    const savedPasswordEnc = encryptCustomerPassword(password);
 
     // Public sign-up never creates admin accounts
     const userRole = isCustomer ? 'customer' : 'user';
@@ -315,6 +373,7 @@ router.post('/register', async (req: Request, res: Response) => {
           name,
           email: cleanEmail,
           password: hashedPassword,
+          savedPasswordEnc,
           phone: phone || '',
           role: userRole,
           isCustomer: !!isCustomer,
@@ -334,12 +393,20 @@ router.post('/register', async (req: Request, res: Response) => {
         name,
         email: cleanEmail,
         password: hashedPassword,
+        savedPasswordEnc,
         phone: phone || '',
         role: userRole as any,
         isCustomer: !!isCustomer,
         customerId: cleanCustomerId
       });
     }
+
+    // If a Customer record with this email already exists, keep its WhatsApp password synced to the customer's own password
+    await syncPasswordToMatchingCustomers({
+      email: cleanEmail,
+      customerId: cleanCustomerId,
+      plainPassword: password,
+    });
 
     const userId = createdUser._id || createdUser.id;
     const token = jwt.sign(
@@ -741,6 +808,16 @@ router.post('/link-customer', async (req: Request, res: Response) => {
 
     if (!updatedUser) updatedUser = memUser;
 
+    // Sync the account's own password (if saved) onto the newly linked Customer record
+    const linkedOwnPassword = decryptCustomerPassword(updatedUser?.savedPasswordEnc || account?.savedPasswordEnc);
+    if (linkedOwnPassword && decoded.role !== 'admin') {
+      await syncPasswordToMatchingCustomers({
+        email: updatedUser?.email || decoded.email,
+        customerId: customer.customerId,
+        plainPassword: linkedOwnPassword,
+      });
+    }
+
     const finalUserId = updatedUser?._id || updatedUser?.id || decoded.id;
     const finalName = updatedUser?.name || decoded.name;
     const finalEmail = updatedUser?.email || decoded.email;
@@ -1016,9 +1093,10 @@ router.post('/reset-password', async (req: Request, res: Response) => {
       return res.status(400).json({ code: 'CODE_EXPIRED', message: 'Verification code has expired. Please request a new one.' });
     }
 
-    // Hash new password
+    // Hash new password + update encrypted vault copy
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(newPassword, salt);
+    const savedPasswordEnc = encryptCustomerPassword(newPassword);
 
     // Update in MongoDB
     try {
@@ -1026,6 +1104,7 @@ router.post('/reset-password', async (req: Request, res: Response) => {
         { email: cleanEmail },
         {
           password: hashedPassword,
+          savedPasswordEnc,
           resetPasswordCode: '',
           resetPasswordExpires: null
         }
@@ -1035,8 +1114,15 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     // Update in memoryStore
     memoryStore.updateUser(cleanEmail, {
       password: hashedPassword,
+      savedPasswordEnc,
       resetPasswordCode: '',
       resetPasswordExpires: undefined
+    });
+
+    await syncPasswordToMatchingCustomers({
+      email: cleanEmail,
+      customerId: user.customerId || '',
+      plainPassword: newPassword,
     });
 
     return res.json({

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ShoppingBag, Warehouse, PlaneTakeoff, PackageCheck, CheckCircle2, XCircle, Plane, Clock, Calendar, Check
 } from 'lucide-react';
@@ -31,6 +31,60 @@ export const formatDateTime = (dateStr?: string | Date): string => {
   } catch (e) {
     return String(dateStr);
   }
+};
+
+export const parseTrackingDate = (dateStr?: string | Date): number | null => {
+  if (!dateStr) return null;
+  if (dateStr instanceof Date) {
+    const ms = dateStr.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  const trimmed = String(dateStr).trim();
+  if (!trimmed) return null;
+
+  // Parse YYYY-MM-DD date-only strings in local time to avoid UTC offset shifts
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    const d = new Date(year, month - 1, day, 0, 0, 0, 0);
+    if (d.getFullYear() === year && d.getMonth() === month - 1 && d.getDate() === day) {
+      return d.getTime();
+    }
+    return null;
+  }
+
+  const parsed = new Date(trimmed).getTime();
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+export const calculateDeliveryProgress = (
+  createdDate?: string | Date,
+  estimatedDeliveryDate?: string | Date,
+  nowMs: number = Date.now()
+): number => {
+  const createdAt = parseTrackingDate(createdDate);
+  const estimatedDeliveryAt = parseTrackingDate(estimatedDeliveryDate);
+
+  if (createdAt === null || estimatedDeliveryAt === null) {
+    return 0;
+  }
+
+  const totalDuration = estimatedDeliveryAt - createdAt;
+  if (totalDuration <= 0) {
+    return nowMs >= estimatedDeliveryAt ? 100 : 0;
+  }
+
+  const progress = Math.min(
+    100,
+    Math.max(
+      0,
+      ((nowMs - createdAt) / totalDuration) * 100
+    )
+  );
+
+  return Number.isFinite(progress) ? progress : 0;
 };
 
 export const normalizeStatus = (st: string): string => {
@@ -100,13 +154,23 @@ export const StatusTimeline: React.FC<StatusTimelineProps> = ({
     },
   ];
 
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [createdAt, estimatedDelivery]);
+
   const currentIndex = STEPS.findIndex((s) => s.status === currentStatus);
-  const activePercent = currentIndex !== -1 ? STEPS[currentIndex].percent : 18;
 
   const firstEntry = statusHistory[0];
   const lastEntry = statusHistory[statusHistory.length - 1];
   const startDate = firstEntry?.date || createdAt || '';
   const currentEntry = historyMap.get(currentStatus) || lastEntry;
+  const activePercent = calculateDeliveryProgress(createdAt || firstEntry?.date, estimatedDelivery, nowMs);
 
   return (
     <div className="w-full space-y-6">
@@ -136,30 +200,35 @@ export const StatusTimeline: React.FC<StatusTimelineProps> = ({
           <div className="h-9 sm:h-10 bg-slate-100 rounded-full border border-slate-200/90 relative p-1 flex items-center shadow-inner overflow-visible">
             {/* The Gradient Progress Fill in Order Center Colors */}
             <div
-              className={`h-full rounded-full transition-all duration-700 ease-out flex items-center justify-between shadow-md relative ${
+              className={`h-full rounded-full transition-all duration-700 ease-out flex items-center justify-between relative ${
+                activePercent > 0 ? 'shadow-md' : ''
+              } ${
                 isCanceled
                   ? 'bg-gradient-to-r from-red-900 via-red-700 to-rose-600 shadow-red-900/30'
                   : 'bg-gradient-to-r from-[#711612] via-[#94201C] to-[#D4AF37] shadow-[#711612]/30'
               }`}
-              style={{ width: `${Math.max(activePercent, 12)}%` }}
-            >
-              {/* Start Dot Pin */}
-              <div className="w-3.5 h-3.5 ml-1.5 rounded-full bg-white flex items-center justify-center shadow-xs flex-shrink-0">
-                <div className={`w-1.5 h-1.5 rounded-full ${isCanceled ? 'bg-red-700' : 'bg-[#711612]'}`} />
-              </div>
+              style={{ width: `${activePercent}%` }}
+            />
 
-              {/* Airplane Gliding Icon at Progress Head */}
-              <div className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-3 sm:translate-x-4 flex items-center justify-center z-20">
-                <div
-                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform duration-300 transform -rotate-12 hover:rotate-0 ${
-                    isCanceled
-                      ? 'bg-red-800 border-white text-white shadow-red-900/40'
-                      : 'bg-[#711612] border-[#D4AF37] text-[#D4AF37] shadow-[#711612]/40 ring-2 ring-[#D4AF37]/40 animate-pulse'
-                  }`}
-                  title={`Current Status: ${currentStatus}`}
-                >
-                  <Plane className="w-4 h-4 sm:w-5 sm:h-5 transform rotate-45" />
-                </div>
+            {/* Start Dot Pin */}
+            <div className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white flex items-center justify-center shadow-xs pointer-events-none z-10">
+              <div className={`w-1.5 h-1.5 rounded-full ${isCanceled ? 'bg-red-700' : 'bg-[#711612]'}`} />
+            </div>
+
+            {/* Airplane Gliding Icon at Progress Head */}
+            <div
+              className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center z-20 transition-all duration-700 ease-out"
+              style={{ left: `calc(18px + (100% - 36px) * ${activePercent / 100})` }}
+            >
+              <div
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform duration-300 transform -rotate-12 hover:rotate-0 ${
+                  isCanceled
+                    ? 'bg-red-800 border-white text-white shadow-red-900/40'
+                    : 'bg-[#711612] border-[#D4AF37] text-[#D4AF37] shadow-[#711612]/40 ring-2 ring-[#D4AF37]/40 animate-pulse'
+                }`}
+                title={`Current Status: ${currentStatus}`}
+              >
+                <Plane className="w-4 h-4 sm:w-5 sm:h-5 transform rotate-45" />
               </div>
             </div>
 

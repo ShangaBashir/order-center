@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, AlertTriangle, UserCheck, ArrowLeft, Package, ExternalLink, Wallet, FileBarChart2
+  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, AlertTriangle, UserCheck, ArrowLeft, Package, ExternalLink, Wallet, FileBarChart2, RotateCcw
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -12,8 +12,17 @@ import {
 } from '../components/InvoiceDocument';
 import { InvoicePaymentsView } from '../components/InvoicePaymentsView';
 import { InvoiceReportView } from '../components/InvoiceReportView';
-import { downloadInvoicePdf, printInvoiceElement } from '../utils/invoiceExport';
-import { invoiceApi, customerApi, orderApi, websiteContentApi } from '../api';
+import {
+  DualCurrencyPriceInput,
+  MonetarySectionState,
+  createMonetaryState,
+  parseMonetaryNumber,
+  parseValidRate,
+  roundUsd,
+  validateMonetarySection,
+} from '../components/DualCurrencyPriceInput';
+import { downloadInvoicePdf, generateInvoicePdfBlob, printInvoiceElement, WHATSAPP_PDF_OPTIONS } from '../utils/invoiceExport';
+import { invoiceApi, customerApi, orderApi, websiteContentApi, whatsappApi, LinkedWhatsAppStatus } from '../api';
 import { AdminInvoice, AdminOrder, Customer, InvoiceItem } from '../types';
 import { useSettings } from '../context/SettingsContext';
 import { useNavigationGuard, useUnsavedChangesCheck } from '../context/NavigationGuardContext';
@@ -30,6 +39,13 @@ interface EditableProductRow {
   unitPriceUsd: string;
   unitPriceIqd: string;
   sourceCurrency: 'USD' | 'IQD';
+  // Manual product row pricing fields (reusing Add Order pricing mechanism)
+  shippingWeightKg?: string;
+  costSection?: MonetarySectionState;
+  sellingSection?: MonetarySectionState;
+  costShippingSection?: MonetarySectionState;
+  sellShippingSection?: MonetarySectionState;
+  discountSection?: MonetarySectionState;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -146,14 +162,118 @@ const rowMatchesOrder = (row: EditableProductRow, ord: AdminOrder): boolean => {
 const isOrderInRows = (ord: AdminOrder, currentRows: EditableProductRow[]): boolean =>
   currentRows.some((r) => rowMatchesOrder(r, ord));
 
-const makeEmptyRow = (): EditableProductRow => ({
+const makeEmptyRow = (defaultRate = 1500): EditableProductRow => ({
   id: `row-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
   productName: '',
   quantity: '1',
   unitPriceUsd: '',
   unitPriceIqd: '',
   sourceCurrency: 'USD',
+  shippingWeightKg: '',
+  costSection: createMonetaryState(0, 0, defaultRate, 'USD'),
+  sellingSection: createMonetaryState(0, 0, defaultRate, 'USD'),
+  costShippingSection: createMonetaryState(0, 0, defaultRate, 'USD'),
+  sellShippingSection: createMonetaryState(0, 0, defaultRate, 'USD'),
+  discountSection: createMonetaryState(0, 0, defaultRate, 'USD'),
 });
+
+const itemHasManualPricing = (it: InvoiceItem): boolean =>
+  !it.sourceOrderId &&
+  (it.costPriceUsd !== undefined ||
+    it.sellingPriceUsd !== undefined ||
+    it.costShippingFeeUsd !== undefined ||
+    it.sellShippingFeeUsd !== undefined ||
+    it.discountUsd !== undefined ||
+    it.shippingWeightKg !== undefined);
+
+const isEmptyManualRow = (row: EditableProductRow): boolean =>
+  !row.sourceOrderId &&
+  !row.productName.trim() &&
+  !row.unitPriceUsd &&
+  !row.unitPriceIqd &&
+  !(row.shippingWeightKg || '').trim() &&
+  !(row.costSection?.usd || '').trim() &&
+  !(row.costSection?.iqd || '').trim() &&
+  !(row.sellingSection?.usd || '').trim() &&
+  !(row.sellingSection?.iqd || '').trim() &&
+  !(row.costShippingSection?.usd || '').trim() &&
+  !(row.costShippingSection?.iqd || '').trim() &&
+  !(row.sellShippingSection?.usd || '').trim() &&
+  !(row.sellShippingSection?.iqd || '').trim() &&
+  !(row.discountSection?.usd || '').trim() &&
+  !(row.discountSection?.iqd || '').trim();
+
+const computeManualRowTotals = (row: EditableProductRow, fallbackRate: number) => {
+  const qty = parsePos(row.quantity);
+  const weightKg = parseMonetaryNumber(row.shippingWeightKg || '');
+  const weightMult = weightKg > 0 ? weightKg : 1;
+
+  const costSec = row.costSection || createMonetaryState(0, 0, fallbackRate, 'USD');
+  const sellSec = row.sellingSection || createMonetaryState(parsePos(row.unitPriceUsd), parsePos(row.unitPriceIqd), fallbackRate, 'USD');
+  const costShipSec = row.costShippingSection || createMonetaryState(0, 0, fallbackRate, 'USD');
+  const sellShipSec = row.sellShippingSection || createMonetaryState(0, 0, fallbackRate, 'USD');
+  const discSec = row.discountSection || createMonetaryState(0, 0, fallbackRate, 'USD');
+
+  const costUnitUsd = roundUsd(parseMonetaryNumber(costSec.usd));
+  const costUnitIqd = Math.round(parseMonetaryNumber(costSec.iqd));
+  const sellingUnitUsd = roundUsd(parseMonetaryNumber(sellSec.usd));
+  const sellingUnitIqd = Math.round(parseMonetaryNumber(sellSec.iqd));
+
+  const costShippingUnitUsd = roundUsd(parseMonetaryNumber(costShipSec.usd));
+  const costShippingUnitIqd = Math.round(parseMonetaryNumber(costShipSec.iqd));
+  const sellShippingUnitUsd = roundUsd(parseMonetaryNumber(sellShipSec.usd));
+  const sellShippingUnitIqd = Math.round(parseMonetaryNumber(sellShipSec.iqd));
+
+  const costShippingTotalUsd = roundUsd(weightMult * costShippingUnitUsd);
+  const costShippingTotalIqd = Math.round(weightMult * costShippingUnitIqd);
+  const shippingTotalUsd = roundUsd(weightMult * sellShippingUnitUsd);
+  const shippingTotalIqd = Math.round(weightMult * sellShippingUnitIqd);
+
+  const discountUsd = roundUsd(parseMonetaryNumber(discSec.usd));
+  const discountIqd = Math.round(parseMonetaryNumber(discSec.iqd));
+
+  const costTotalUsd = roundUsd(qty * costUnitUsd);
+  const costTotalIqd = Math.round(qty * costUnitIqd);
+  const sellingTotalUsd = roundUsd(qty * sellingUnitUsd);
+  const sellingTotalIqd = Math.round(qty * sellingUnitIqd);
+
+  const grossTotalUsd = roundUsd(sellingTotalUsd + shippingTotalUsd);
+  const grossTotalIqd = Math.round(sellingTotalIqd + shippingTotalIqd);
+  const totalPriceUsd = Math.max(0, roundUsd(grossTotalUsd - discountUsd));
+  const totalPriceIqd = Math.max(0, Math.round(grossTotalIqd - discountIqd));
+
+  const profitUsd = roundUsd(sellingTotalUsd + shippingTotalUsd - costTotalUsd - costShippingTotalUsd - discountUsd);
+  const profitIqd = Math.round(sellingTotalIqd + shippingTotalIqd - costTotalIqd - costShippingTotalIqd - discountIqd);
+
+  return {
+    qty,
+    weightKg,
+    costUnitUsd,
+    costUnitIqd,
+    sellingUnitUsd,
+    sellingUnitIqd,
+    costShippingUnitUsd,
+    costShippingUnitIqd,
+    sellShippingUnitUsd,
+    sellShippingUnitIqd,
+    costShippingTotalUsd,
+    costShippingTotalIqd,
+    shippingTotalUsd,
+    shippingTotalIqd,
+    discountUsd,
+    discountIqd,
+    costTotalUsd,
+    costTotalIqd,
+    sellingTotalUsd,
+    sellingTotalIqd,
+    grossTotalUsd,
+    grossTotalIqd,
+    totalPriceUsd,
+    totalPriceIqd,
+    profitUsd,
+    profitIqd,
+  };
+};
 
 const sanitizeDecimal = (raw: string): string | null => {
   const trimmed = raw.trim();
@@ -204,6 +324,12 @@ const serializeInvoiceForm = (s: InvoiceFormSnapshotState): string =>
       productName: r.productName,
       quantity: r.quantity,
       unitPriceUsd: r.unitPriceUsd,
+      shippingWeightKg: r.shippingWeightKg || '',
+      costSection: r.costSection,
+      sellingSection: r.sellingSection,
+      costShippingSection: r.costShippingSection,
+      sellShippingSection: r.sellShippingSection,
+      discountSection: r.discountSection,
     })),
   });
 
@@ -250,8 +376,18 @@ export const AdminInvoices: React.FC = () => {
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Preview modal & delete modal
+  // Preview modal, refund modal & delete modal
   const [previewInvoice, setPreviewInvoice] = useState<AdminInvoice | null>(null);
+  const [refundTarget, setRefundTarget] = useState<AdminInvoice | null>(null);
+  const [refundAmountUsd, setRefundAmountUsd] = useState('');
+  const [refundAmountIqd, setRefundAmountIqd] = useState('');
+  const [refundRateInput, setRefundRateInput] = useState('');
+  const [refundSourceCurrency, setRefundSourceCurrency] = useState<'USD' | 'IQD'>('USD');
+  const [refundReason, setRefundReason] = useState('');
+  const [refundAdminNote, setRefundAdminNote] = useState('');
+  const [refundError, setRefundError] = useState<string | null>(null);
+  const [refundSubmitting, setRefundSubmitting] = useState(false);
+  const [refundRequestId, setRefundRequestId] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<AdminInvoice | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -339,6 +475,140 @@ export const AdminInvoices: React.FC = () => {
   const [directExportInvoice, setDirectExportInvoice] = useState<AdminInvoice | null>(null);
   const previewSheetRef = useRef<HTMLDivElement | null>(null);
   const directExportRef = useRef<HTMLDivElement | null>(null);
+  const whatsappPdfCacheRef = useRef<Map<string, { base64: string; filename: string }>>(new Map());
+  const [lastAddedManualRowId, setLastAddedManualRowId] = useState<string | null>(null);
+  const manualRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const handleAddManualProductRow = () => {
+    const nextRow = makeEmptyRow(effectiveRate);
+    setRows((prev) => [...prev, nextRow]);
+    setLastAddedManualRowId(nextRow.id);
+  };
+
+  // Smoothly scroll down to a newly added manual product row right after it renders (same as Add Order)
+  useEffect(() => {
+    if (!lastAddedManualRowId) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const el = manualRowRefs.current[lastAddedManualRowId];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      setLastAddedManualRowId(null);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [lastAddedManualRowId, rows]);
+
+  // Linked WhatsApp sender (+964 751 194 6651) state & connection modal
+  const [waStatus, setWaStatus] = useState<LinkedWhatsAppStatus | null>(null);
+  const [showWaModal, setShowWaModal] = useState(false);
+  const [waConnectMode, setWaConnectMode] = useState<'qr' | 'pairing'>('qr');
+  const [waSenderPhoneInput, setWaSenderPhoneInput] = useState('+964 751 194 6651');
+  const [waBusy, setWaBusy] = useState(false);
+  const [pendingWhatsAppInvoice, setPendingWhatsAppInvoice] = useState<AdminInvoice | null>(null);
+  const prevWaConnectedRef = useRef(false);
+
+  const refreshWhatsAppStatus = async () => {
+    try {
+      const res = await whatsappApi.getStatus();
+      if (res?.linkedDevice) {
+        setWaStatus(res.linkedDevice);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    refreshWhatsAppStatus();
+  }, []);
+
+  // Poll WhatsApp link status while the connection modal is open (or connecting)
+  useEffect(() => {
+    if (!showWaModal && waStatus?.state !== 'connecting') return;
+    const timer = setInterval(() => {
+      refreshWhatsAppStatus();
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [showWaModal, waStatus?.state]);
+
+  // Auto-close modal & send any queued invoice the moment WhatsApp finishes connecting
+  useEffect(() => {
+    const isNowConnected = Boolean(waStatus?.connected);
+    const wasConnected = prevWaConnectedRef.current;
+    prevWaConnectedRef.current = isNowConnected;
+
+    if (isNowConnected && !wasConnected) {
+      if (showWaModal) {
+        setShowWaModal(false);
+        setBannerSuccess(
+          `WhatsApp connected (${waStatus?.connectedPhone || waStatus?.defaultSenderPhone || '+9647511946651'}). Ready to send PDF invoices directly!`
+        );
+        setTimeout(() => setBannerSuccess(null), 5000);
+      }
+      if (pendingWhatsAppInvoice) {
+        const queued = pendingWhatsAppInvoice;
+        setPendingWhatsAppInvoice(null);
+        void handleSendInvoiceViaWhatsApp(queued, true);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waStatus?.connected]);
+
+  const handleOpenWhatsAppModal = async (autoStartMode?: 'qr' | 'pairing', queuedInvoice?: AdminInvoice | null) => {
+    if (queuedInvoice !== undefined) {
+      setPendingWhatsAppInvoice(queuedInvoice);
+    }
+    const mode = autoStartMode || waConnectMode;
+    setWaConnectMode(mode);
+    setShowWaModal(true);
+    setWaBusy(true);
+    try {
+      const res = await whatsappApi.connect({
+        mode,
+        phoneNumber: waSenderPhoneInput,
+      });
+      if (res?.linkedDevice) {
+        setWaStatus(res.linkedDevice);
+      }
+    } catch (err: any) {
+      setActionError(err?.message || 'Could not start WhatsApp connection.');
+    } finally {
+      setWaBusy(false);
+    }
+  };
+
+  const handleSwitchWhatsAppMode = async (mode: 'qr' | 'pairing', forceNew = false) => {
+    setWaConnectMode(mode);
+    setWaBusy(true);
+    try {
+      const res = await whatsappApi.connect({
+        mode,
+        phoneNumber: waSenderPhoneInput,
+        forceNew: forceNew || mode === 'pairing',
+      });
+      if (res?.linkedDevice) {
+        setWaStatus(res.linkedDevice);
+      }
+    } catch (err: any) {
+      setActionError(err?.message || 'Could not start WhatsApp linking.');
+    } finally {
+      setWaBusy(false);
+    }
+  };
+
+  const handleDisconnectWhatsApp = async () => {
+    setWaBusy(true);
+    try {
+      const res = await whatsappApi.disconnect(true);
+      if (res?.linkedDevice) {
+        setWaStatus(res.linkedDevice);
+      }
+      setBannerSuccess('WhatsApp disconnected. You can link your number again anytime.');
+      setTimeout(() => setBannerSuccess(null), 4000);
+    } catch (err: any) {
+      setActionError(err?.message || 'Could not disconnect WhatsApp.');
+    } finally {
+      setWaBusy(false);
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -358,7 +628,7 @@ export const AdminInvoices: React.FC = () => {
           .map((p) => (p || '').trim())
           .filter(Boolean);
         setBusinessInfo({
-          companyNameEn: g.companyName?.en || DEFAULT_INVOICE_BUSINESS_INFO.companyNameEn,
+          companyNameEn: DEFAULT_INVOICE_BUSINESS_INFO.companyNameEn,
           companyNameKu: g.companyName?.ku || DEFAULT_INVOICE_BUSINESS_INFO.companyNameKu,
           descriptionKu: DEFAULT_INVOICE_BUSINESS_INFO.descriptionKu,
           phones: phones.length >= 2 ? phones : DEFAULT_INVOICE_BUSINESS_INFO.phones,
@@ -420,25 +690,72 @@ export const AdminInvoices: React.FC = () => {
 
   // Compute live invoice object from current form state (used both for saving and live A4 preview)
   const computedDraftInvoice = useMemo<AdminInvoice>(() => {
+    let manualDiscountSumUsd = 0;
+    let manualDiscountSumIqd = 0;
+
     const items: InvoiceItem[] = rows.map((r) => {
-      const qty = parsePos(r.quantity);
-      const uUsd = round2(parsePos(r.unitPriceUsd));
-      const uIqd = Math.round(parsePos(r.unitPriceIqd));
+      if (r.sourceOrderId) {
+        const qty = parsePos(r.quantity);
+        const uUsd = round2(parsePos(r.unitPriceUsd));
+        const uIqd = Math.round(parsePos(r.unitPriceIqd));
+        return {
+          sourceOrderId: r.sourceOrderId,
+          productName: r.productName.trim(),
+          quantity: qty,
+          unitPriceUsd: uUsd,
+          unitPriceIqd: uIqd,
+          totalUsd: round2(qty * uUsd),
+          totalIqd: Math.round(qty * uIqd),
+        };
+      }
+
+      const calc = computeManualRowTotals(r, effectiveRate);
+      const costRate = parseValidRate(r.costSection?.exchangeRate || '') || effectiveRate;
+      const sellingRate = parseValidRate(r.sellingSection?.exchangeRate || '') || effectiveRate;
+      const costShippingRate = parseValidRate(r.costShippingSection?.exchangeRate || '') || effectiveRate;
+      const sellShippingRate = parseValidRate(r.sellShippingSection?.exchangeRate || '') || effectiveRate;
+      const discountRate = parseValidRate(r.discountSection?.exchangeRate || '') || effectiveRate;
+
+      manualDiscountSumUsd = round2(manualDiscountSumUsd + calc.discountUsd);
+      manualDiscountSumIqd = Math.round(manualDiscountSumIqd + calc.discountIqd);
+
       return {
-        ...(r.sourceOrderId ? { sourceOrderId: r.sourceOrderId } : {}),
         productName: r.productName.trim(),
-        quantity: qty,
-        unitPriceUsd: uUsd,
-        unitPriceIqd: uIqd,
-        totalUsd: round2(qty * uUsd),
-        totalIqd: Math.round(qty * uIqd),
+        quantity: calc.qty,
+        unitPriceUsd: calc.sellingUnitUsd,
+        unitPriceIqd: calc.sellingUnitIqd,
+        totalUsd: calc.grossTotalUsd,
+        totalIqd: calc.grossTotalIqd,
+        shippingWeightKg: calc.weightKg,
+        costPriceUsd: calc.costUnitUsd,
+        costPriceIqd: calc.costUnitIqd,
+        costExchangeRate: costRate,
+        costSourceCurrency: r.costSection?.sourceCurrency || 'USD',
+        sellingPriceUsd: calc.sellingUnitUsd,
+        sellingPriceIqd: calc.sellingUnitIqd,
+        sellingExchangeRate: sellingRate,
+        sellingSourceCurrency: r.sellingSection?.sourceCurrency || 'USD',
+        costShippingFeeUsd: calc.costShippingUnitUsd,
+        costShippingFeeIqd: calc.costShippingUnitIqd,
+        costShippingExchangeRate: costShippingRate,
+        costShippingSourceCurrency: r.costShippingSection?.sourceCurrency || 'USD',
+        sellShippingFeeUsd: calc.sellShippingUnitUsd,
+        sellShippingFeeIqd: calc.sellShippingUnitIqd,
+        sellShippingExchangeRate: sellShippingRate,
+        sellShippingSourceCurrency: r.sellShippingSection?.sourceCurrency || 'USD',
+        shippingFee: calc.shippingTotalUsd,
+        shippingFeeIqd: calc.shippingTotalIqd,
+        discountUsd: calc.discountUsd,
+        discountIqd: calc.discountIqd,
+        discountExchangeRate: discountRate,
+        discountSourceCurrency: r.discountSection?.sourceCurrency || 'USD',
       };
     });
 
     const subtotalUsd = round2(items.reduce((s, it) => s + it.totalUsd, 0));
     const subtotalIqd = Math.round(items.reduce((s, it) => s + it.totalIqd, 0));
-    const discU = round2(parsePos(discountUsd));
-    const discI = Math.round(parsePos(discountIqd));
+    const discU = round2(parsePos(discountUsd) + manualDiscountSumUsd);
+    const discI = Math.round(parsePos(discountIqd) + manualDiscountSumIqd);
     const advU = round2(parsePos(advanceUsd));
     const advI = Math.round(parsePos(advanceIqd));
 
@@ -492,7 +809,7 @@ export const AdminInvoices: React.FC = () => {
     setCustomerPhone('');
     setCustomerAddress('');
     setExchangeRateInput(String(usdToIqdRate || 1500));
-    setRows([makeEmptyRow()]);
+    setRows([makeEmptyRow(usdToIqdRate || 1500)]);
     setDiscountUsd('');
     setDiscountIqd('');
     setAdvanceUsd('');
@@ -504,8 +821,9 @@ export const AdminInvoices: React.FC = () => {
 
   const openCreateForm = () => {
     const today = getTodayIso();
-    const rate = String(usdToIqdRate || 1500);
-    const initialRows = [makeEmptyRow()];
+    const numRate = usdToIqdRate || 1500;
+    const rate = String(numRate);
+    const initialRows = [makeEmptyRow(numRate)];
 
     setEditingInvoiceId(null);
     setEditingOriginalInvoiceId(null);
@@ -545,9 +863,18 @@ export const AdminInvoices: React.FC = () => {
     const initialName = inv.customerName || '';
     const initialPhone = inv.customerPhone || '';
     const initialAddress = inv.customerAddress || '';
-    const initialRate = String(inv.exchangeRate || usdToIqdRate || 1500);
-    const initialDiscountU = inv.discountUsd ? String(inv.discountUsd) : '';
-    const initialDiscountI = inv.discountIqd ? String(Math.round(inv.discountIqd)) : '';
+    const initialRateNum = inv.exchangeRate || usdToIqdRate || 1500;
+    const initialRate = String(initialRateNum);
+    const savedManualDiscU = round2(
+      (inv.items || []).reduce((s, it) => s + (!it.sourceOrderId ? Number(it.discountUsd) || 0 : 0), 0)
+    );
+    const savedManualDiscI = Math.round(
+      (inv.items || []).reduce((s, it) => s + (!it.sourceOrderId ? Number(it.discountIqd) || 0 : 0), 0)
+    );
+    const orderOnlyDiscU = Math.max(0, round2((inv.discountUsd || 0) - savedManualDiscU));
+    const orderOnlyDiscI = Math.max(0, Math.round((inv.discountIqd || 0) - savedManualDiscI));
+    const initialDiscountU = orderOnlyDiscU > 0 ? String(orderOnlyDiscU) : '';
+    const initialDiscountI = orderOnlyDiscI > 0 ? String(orderOnlyDiscI) : '';
     const initialAdvanceU = inv.advancePaymentUsd ? String(inv.advancePaymentUsd) : '';
     const initialAdvanceI = inv.advancePaymentIqd ? String(Math.round(inv.advancePaymentIqd)) : '';
     const initialNotes = inv.notes || '';
@@ -576,16 +903,20 @@ export const AdminInvoices: React.FC = () => {
     const mappedRows: EditableProductRow[] =
       inv.items && inv.items.length > 0
         ? inv.items.map((it) => {
+            const isExplicitManual = itemHasManualPricing(it);
             const matchedOrder =
               (it.sourceOrderId
                 ? orders.find((o) => o.orderId.toLowerCase() === it.sourceOrderId!.toLowerCase())
                 : null) ||
-              candidateOrders.find(
-                (o) =>
-                  (o.productName || '').trim().toLowerCase() === (it.productName || '').trim().toLowerCase() &&
-                  (o.quantity || 1) === (it.quantity ?? 1)
-              ) ||
+              (!isExplicitManual
+                ? candidateOrders.find(
+                    (o) =>
+                      (o.productName || '').trim().toLowerCase() === (it.productName || '').trim().toLowerCase() &&
+                      (o.quantity || 1) === (it.quantity ?? 1)
+                  )
+                : null) ||
               null;
+            const resolvedOrderId = it.sourceOrderId || matchedOrder?.orderId;
             const metaParts = matchedOrder
               ? [
                   matchedOrder.orderId,
@@ -597,18 +928,60 @@ export const AdminInvoices: React.FC = () => {
                 ].filter(Boolean)
               : [];
 
+            if (resolvedOrderId) {
+              return {
+                id: `row-${Math.random().toString(36).slice(2, 9)}`,
+                sourceOrderId: resolvedOrderId,
+                orderMeta: metaParts.length > 0 ? metaParts.join(' · ') : undefined,
+                productName: it.productName || '',
+                quantity: String(it.quantity ?? 1),
+                unitPriceUsd: it.unitPriceUsd !== undefined ? String(it.unitPriceUsd) : '',
+                unitPriceIqd: it.unitPriceIqd ? String(Math.round(it.unitPriceIqd)) : '',
+                sourceCurrency: 'USD' as const,
+              };
+            }
+
             return {
               id: `row-${Math.random().toString(36).slice(2, 9)}`,
-              sourceOrderId: it.sourceOrderId || matchedOrder?.orderId,
-              orderMeta: metaParts.length > 0 ? metaParts.join(' · ') : undefined,
               productName: it.productName || '',
               quantity: String(it.quantity ?? 1),
               unitPriceUsd: it.unitPriceUsd !== undefined ? String(it.unitPriceUsd) : '',
               unitPriceIqd: it.unitPriceIqd ? String(Math.round(it.unitPriceIqd)) : '',
-              sourceCurrency: 'USD' as const,
+              sourceCurrency: it.sellingSourceCurrency === 'IQD' ? 'IQD' : 'USD',
+              shippingWeightKg: it.shippingWeightKg && it.shippingWeightKg > 0 ? String(it.shippingWeightKg) : '',
+              costSection: createMonetaryState(
+                it.costPriceUsd ?? 0,
+                it.costPriceIqd,
+                it.costExchangeRate || initialRateNum,
+                it.costSourceCurrency || 'USD'
+              ),
+              sellingSection: createMonetaryState(
+                it.sellingPriceUsd ?? it.unitPriceUsd ?? 0,
+                it.sellingPriceIqd ?? it.unitPriceIqd,
+                it.sellingExchangeRate || initialRateNum,
+                it.sellingSourceCurrency || 'USD'
+              ),
+              costShippingSection: createMonetaryState(
+                it.costShippingFeeUsd ?? 0,
+                it.costShippingFeeIqd,
+                it.costShippingExchangeRate || initialRateNum,
+                it.costShippingSourceCurrency || 'USD'
+              ),
+              sellShippingSection: createMonetaryState(
+                it.sellShippingFeeUsd ?? it.shippingFee ?? 0,
+                it.sellShippingFeeIqd ?? it.shippingFeeIqd,
+                it.sellShippingExchangeRate || initialRateNum,
+                it.sellShippingSourceCurrency || 'USD'
+              ),
+              discountSection: createMonetaryState(
+                it.discountUsd ?? 0,
+                it.discountIqd,
+                it.discountExchangeRate || initialRateNum,
+                it.discountSourceCurrency || 'USD'
+              ),
             };
           })
-        : [makeEmptyRow()];
+        : [makeEmptyRow(initialRateNum)];
 
     setRows(mappedRows);
     setDiscountUsd(initialDiscountU);
@@ -680,8 +1053,7 @@ export const AdminInvoices: React.FC = () => {
   const appendOrderToInvoice = (ord: AdminOrder) => {
     if (isOrderInRows(ord, rows)) return;
 
-    const hasNoDataYet =
-      rows.length === 1 && !rows[0].productName.trim() && !rows[0].unitPriceUsd && !rows[0].unitPriceIqd;
+    const hasNoDataYet = rows.length === 1 && isEmptyManualRow(rows[0]);
     const orderRate = ord.sellingExchangeRate || ord.exchangeRate || effectiveRate;
     if (hasNoDataYet && orderRate >= 1 && orderRate <= 1000000) {
       setExchangeRateInput(String(orderRate));
@@ -721,7 +1093,7 @@ export const AdminInvoices: React.FC = () => {
     const alreadyInRows = isOrderInRows(ord, rows);
     if (alreadyInRows) {
       const filtered = rows.filter((r) => !rowMatchesOrder(r, ord));
-      const nextRows = filtered.length > 0 ? filtered : [makeEmptyRow()];
+      const nextRows = filtered.length > 0 ? filtered : [makeEmptyRow(effectiveRate)];
       setRows(nextRows);
       if (nextRows.every((r) => !r.sourceOrderId)) {
         setDiscountUsd('');
@@ -757,7 +1129,7 @@ export const AdminInvoices: React.FC = () => {
       setExchangeRateInput(String(firstRate));
     }
     const allRows = customerOrders.flatMap((ord) => orderToInvoiceRows(ord, firstRate));
-    setRows(allRows.length > 0 ? allRows : [makeEmptyRow()]);
+    setRows(allRows.length > 0 ? allRows : [makeEmptyRow(firstRate)]);
     setSelectedOrderId('');
     syncDiscountsFromOrderRows(allRows, firstRate);
 
@@ -772,7 +1144,7 @@ export const AdminInvoices: React.FC = () => {
   // Remove a row (or clear all written content if it is the only row so the empty row stays)
   const handleDeleteOrClearRow = (row: EditableProductRow) => {
     const remaining = rows.filter((r) => r.id !== row.id);
-    const nextRows = remaining.length > 0 ? remaining : [makeEmptyRow()];
+    const nextRows = remaining.length > 0 ? remaining : [makeEmptyRow(effectiveRate)];
     setRows(nextRows);
 
     if (row.sourceOrderId) {
@@ -842,6 +1214,34 @@ export const AdminInvoices: React.FC = () => {
       if (parsePos(r.quantity) <= 0) {
         setFormError(`Product #${i + 1}: Quantity must be greater than 0.`);
         return false;
+      }
+
+      if (!r.sourceOrderId) {
+        const prefix = `Product #${i + 1}: `;
+        const costSec = r.costSection || createMonetaryState(0, 0, effectiveRate, 'USD');
+        const sellSec = r.sellingSection || createMonetaryState(parsePos(r.unitPriceUsd), parsePos(r.unitPriceIqd), effectiveRate, 'USD');
+        const discSec = r.discountSection || createMonetaryState(0, 0, effectiveRate, 'USD');
+
+        const costErr = validateMonetarySection(`${prefix}Product Cost Price`, costSec, false);
+        if (costErr) {
+          setFormError(costErr);
+          return false;
+        }
+        const sellErr = validateMonetarySection(`${prefix}Product Selling Price`, sellSec, true);
+        if (sellErr) {
+          setFormError(sellErr);
+          return false;
+        }
+        const discErr = validateMonetarySection(`${prefix}Discount`, discSec, false);
+        if (discErr) {
+          setFormError(discErr);
+          return false;
+        }
+        const calc = computeManualRowTotals(r, effectiveRate);
+        if (calc.discountUsd > calc.grossTotalUsd + 0.01) {
+          setFormError(`${prefix}Discount cannot exceed the product selling subtotal.`);
+          return false;
+        }
       }
     }
 
@@ -964,9 +1364,9 @@ export const AdminInvoices: React.FC = () => {
     }
   };
 
-  // One-click official Meta WhatsApp Business Cloud API direct PDF invoice sender.
-  // Generates/retrieves the Kurdish A4 PDF on the backend, uploads to Meta Media API,
-  // and sends directly to the customer's registered WhatsApp number (no download, no WhatsApp Web redirect).
+  // One-click WhatsApp direct PDF invoice sender.
+  // Renders the exact Kurdish A4 InvoiceDocument PDF (preserving perfect Kurdish HarfBuzz/BiDi text shaping)
+  // and sends it directly to the customer's registered WhatsApp number via the backend.
   const handleSendInvoiceViaWhatsApp = async (inv: AdminInvoice, forceRetry = false) => {
     const rowKey = inv._id || inv.invoiceId;
     if (!rowKey || sendingWhatsAppIds[rowKey]) return;
@@ -976,8 +1376,71 @@ export const AdminInvoices: React.FC = () => {
     setBannerSuccess(null);
     setSendingWhatsAppIds((prev) => ({ ...prev, [rowKey]: true }));
 
+    let mountedOffscreen = false;
     try {
-      const result = await invoiceApi.sendInvoiceWhatsApp(rowKey, { forceRetry });
+      // Generate (or reuse cached) compact A4 PDF with native browser Kurdish shaping & BiDi rendering
+      let pdfBase64: string | undefined;
+      let filename: string | undefined;
+      try {
+        const safeCustomer = (inv.customerName || 'customer')
+          .replace(/[^\w\u0600-\u06FF-]+/g, '_')
+          .slice(0, 32);
+        const targetFilename = `Invoice_${inv.invoiceId}_${safeCustomer}.pdf`;
+        const cacheKey = [
+          inv._id || inv.invoiceId,
+          inv.updatedAt || '',
+          inv.subtotalUsd,
+          inv.discountUsd,
+          inv.advancePaymentUsd,
+          inv.remainingBalanceUsd,
+          inv.totalRefundedUsd || 0,
+          inv.items?.length || 0,
+          inv.payments?.length || 0,
+          inv.refunds?.length || 0,
+          inv.customerName,
+          inv.customerPhone,
+        ].join('|');
+
+        const cachedPdf = whatsappPdfCacheRef.current.get(cacheKey);
+        if (cachedPdf) {
+          pdfBase64 = cachedPdf.base64;
+          filename = cachedPdf.filename;
+        } else {
+          let sourceEl: HTMLElement | null = null;
+          if (previewInvoice && (previewInvoice._id === inv._id || previewInvoice.invoiceId === inv.invoiceId) && previewSheetRef.current) {
+            sourceEl = previewSheetRef.current;
+          } else {
+            setDirectExportInvoice(inv);
+            mountedOffscreen = true;
+            // Wait only until React commits the offscreen InvoiceDocument (typically 1–2 frames ~16–32ms)
+            for (let attempt = 0; attempt < 10 && !directExportRef.current; attempt++) {
+              await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+            }
+            sourceEl = directExportRef.current;
+          }
+
+          if (sourceEl) {
+            const generated = await generateInvoicePdfBlob(sourceEl, targetFilename, WHATSAPP_PDF_OPTIONS);
+            pdfBase64 = generated.base64;
+            filename = generated.filename;
+            if (pdfBase64) {
+              if (whatsappPdfCacheRef.current.size >= 25) {
+                const oldestKey = whatsappPdfCacheRef.current.keys().next().value;
+                if (oldestKey) whatsappPdfCacheRef.current.delete(oldestKey);
+              }
+              whatsappPdfCacheRef.current.set(cacheKey, { base64: pdfBase64, filename });
+            }
+          }
+        }
+      } catch (renderErr) {
+        console.warn('Could not pre-render client A4 PDF; falling back to backend PDF:', renderErr);
+      } finally {
+        if (mountedOffscreen) {
+          setDirectExportInvoice(null);
+        }
+      }
+
+      const result = await invoiceApi.sendInvoiceWhatsApp(rowKey, { forceRetry, pdfBase64, filename });
 
       setInvoices((prev) =>
         prev.map((item) =>
@@ -994,12 +1457,16 @@ export const AdminInvoices: React.FC = () => {
       );
 
       setBannerSuccess(
-        `Invoice PDF sent successfully via WhatsApp. (${inv.customerName} · +${result.recipientPhone}${
-          result.whatsappMessageId ? ` · ID: ${result.whatsappMessageId.slice(0, 18)}…` : ''
+        `Invoice PDF sent via WhatsApp${result.senderPhone ? ` from ${result.senderPhone}` : ''}! (${inv.customerName} · +${result.recipientPhone}${
+          result.whatsappMessageId ? ` · ID: ${result.whatsappMessageId.slice(0, 14)}…` : ''
         })`
       );
       setTimeout(() => setBannerSuccess(null), 6500);
     } catch (err: any) {
+      if (err?.needsWhatsAppLink || err?.code === 'WHATSAPP_NOT_CONNECTED' || err?.code === 'WHATSAPP_NOT_CONFIGURED') {
+        void handleOpenWhatsAppModal('qr', inv);
+        return;
+      }
       const errMsg = err?.message || 'Failed to send invoice PDF via WhatsApp.';
       setActionError(errMsg);
       if (err?.retryable !== false) {
@@ -1090,6 +1557,126 @@ export const AdminInvoices: React.FC = () => {
     );
   };
 
+  // ---- Customer Refund Modal Helpers ----
+  const getInvoiceRefundSummary = (inv: AdminInvoice) => {
+    const paidUsd =
+      Array.isArray(inv.payments) && inv.payments.length > 0
+        ? Math.round(inv.payments.reduce((s, p) => s + (Number(p.amountUsd) || 0), 0) * 100) / 100
+        : Math.round((Number(inv.advancePaymentUsd) || 0) * 100) / 100;
+    const refundedUsd =
+      Array.isArray(inv.refunds) && inv.refunds.length > 0
+        ? Math.round(inv.refunds.reduce((s, r) => s + (Number(r.amountUsd) || 0), 0) * 100) / 100
+        : Math.round((Number(inv.totalRefundedUsd) || 0) * 100) / 100;
+    const netRetainedUsd = Math.max(0, Math.round((paidUsd - refundedUsd) * 100) / 100);
+    return { paidUsd, refundedUsd, netRetainedUsd };
+  };
+
+  const openRefundModal = (inv: AdminInvoice) => {
+    const rate = inv.exchangeRate || usdToIqdRate || 1500;
+    setRefundTarget(inv);
+    setRefundAmountUsd('');
+    setRefundAmountIqd('');
+    setRefundRateInput(String(rate));
+    setRefundSourceCurrency('USD');
+    setRefundReason('');
+    setRefundAdminNote('');
+    setRefundError(null);
+    setRefundSubmitting(false);
+    setRefundRequestId(
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `invref_${crypto.randomUUID()}`
+        : `invref_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
+    );
+  };
+
+  const handleRefundUsdChange = (raw: string) => {
+    const clean = sanitizeDecimal(raw);
+    if (clean === null) return;
+    setRefundError(null);
+    setRefundSourceCurrency('USD');
+    setRefundAmountUsd(clean);
+    const rate = Number(refundRateInput) >= 1 ? Number(refundRateInput) : refundTarget?.exchangeRate || 1500;
+    setRefundAmountIqd(clean === '' ? '' : String(Math.round(Number(clean) * rate)));
+  };
+
+  const handleRefundIqdChange = (raw: string) => {
+    const clean = sanitizeDecimal(raw);
+    if (clean === null) return;
+    setRefundError(null);
+    setRefundSourceCurrency('IQD');
+    setRefundAmountIqd(clean);
+    const rate = Number(refundRateInput) >= 1 ? Number(refundRateInput) : refundTarget?.exchangeRate || 1500;
+    setRefundAmountUsd(clean === '' ? '' : String(Math.round((Number(clean) / rate) * 100) / 100));
+  };
+
+  const handleRefundRateChange = (raw: string) => {
+    const clean = sanitizeDecimal(raw);
+    if (clean === null) return;
+    setRefundError(null);
+    setRefundRateInput(clean);
+    const nextRate = Number(clean);
+    if (!Number.isFinite(nextRate) || nextRate < 1) return;
+    if (refundSourceCurrency === 'IQD' && refundAmountIqd !== '') {
+      setRefundAmountUsd(String(Math.round((Number(refundAmountIqd) / nextRate) * 100) / 100));
+    } else if (refundAmountUsd !== '') {
+      setRefundAmountIqd(String(Math.round(Number(refundAmountUsd) * nextRate)));
+    }
+  };
+
+  const handleSubmitRefund = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!refundTarget || refundSubmitting) return;
+    setRefundError(null);
+
+    const { netRetainedUsd } = getInvoiceRefundSummary(refundTarget);
+    const rate = Number(refundRateInput);
+    if (!Number.isFinite(rate) || rate < 1 || rate > 1000000) {
+      setRefundError('Please enter a valid manual USD/IQD exchange rate.');
+      return;
+    }
+    const amtUsd = Math.round((Number(refundAmountUsd) || 0) * 100) / 100;
+    const amtIqd = Math.round(Number(refundAmountIqd) || amtUsd * rate);
+    if (!Number.isFinite(amtUsd) || amtUsd <= 0) {
+      setRefundError('Refund amount must be greater than $0.00.');
+      return;
+    }
+    if (amtUsd > netRetainedUsd + 0.005) {
+      setRefundError(
+        netRetainedUsd <= 0
+          ? 'No net customer payments retained on this invoice. Record a customer payment first.'
+          : `Refund amount ($${amtUsd.toFixed(2)}) cannot exceed Net Payments Retained ($${netRetainedUsd.toFixed(2)}).`
+      );
+      return;
+    }
+    if (!refundReason.trim()) {
+      setRefundError('Please enter a refund reason (shown in the A4 Invoice Payment Trail).');
+      return;
+    }
+
+    setRefundSubmitting(true);
+    try {
+      const res = await invoiceApi.recordInvoiceRefund(refundTarget._id || refundTarget.invoiceId, {
+        amountUsd: amtUsd,
+        amountIqd: amtIqd,
+        exchangeRate: rate,
+        reason: refundReason.trim(),
+        adminNote: refundAdminNote.trim() || undefined,
+        clientRequestId: refundRequestId,
+      });
+      handlePaymentsSaved(res.invoice);
+      if (previewInvoice && (previewInvoice._id === res.invoice._id || previewInvoice.invoiceId === res.invoice.invoiceId)) {
+        setPreviewInvoice(res.invoice);
+      }
+      setRefundTarget(null);
+      setBannerSuccess(res.message);
+      setTimeout(() => setBannerSuccess(null), 6000);
+    } catch (err: any) {
+      setRefundError(err?.message || 'Failed to record customer refund.');
+    } finally {
+      setRefundSubmitting(false);
+    }
+  };
+
   return (
     <AdminLayout title="Invoices">
       <div className="max-w-6xl mx-auto space-y-6">
@@ -1151,15 +1738,44 @@ export const AdminInvoices: React.FC = () => {
                 </p>
               </div>
 
-              <button
-                type="button"
-                data-testid="create-invoice-btn"
-                onClick={openCreateForm}
-                className="px-4 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold uppercase tracking-wider rounded-md shadow flex items-center gap-2 border border-[#D4AF37]/30 transition self-start sm:self-auto"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Create New Invoice</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                {waStatus?.connected ? (
+                  <div className="inline-flex items-center gap-2 px-3 py-2 rounded-md bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold shadow-sm">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <WhatsAppIcon className="w-3.5 h-3.5 text-[#128C7E]" />
+                    <span>{waStatus.connectedPhone || waStatus.defaultSenderPhone}</span>
+                    <button
+                      type="button"
+                      disabled={waBusy}
+                      onClick={handleDisconnectWhatsApp}
+                      className="ml-1 text-[10px] underline text-emerald-700 hover:text-red-700 disabled:opacity-50"
+                      title="Disconnect linked WhatsApp number"
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={waBusy}
+                    onClick={() => handleOpenWhatsAppModal('qr', null)}
+                    className="px-3.5 py-2.5 bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold rounded-md shadow flex items-center gap-2 transition disabled:opacity-60"
+                  >
+                    <WhatsAppIcon className="w-4 h-4" />
+                    <span>Connect WhatsApp (+964 751 194 6651)</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="create-invoice-btn"
+                  onClick={openCreateForm}
+                  className="px-4 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold uppercase tracking-wider rounded-md shadow flex items-center gap-2 border border-[#D4AF37]/30 transition"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create New Invoice</span>
+                </button>
+              </div>
             </div>
 
             {/* Search Toolbar */}
@@ -1283,9 +1899,29 @@ export const AdminInvoices: React.FC = () => {
                                   ${(inv.remainingBalanceUsd || 0).toFixed(2)}
                                 </div>
                               )}
+                              {(() => {
+                                const refUsd = getInvoiceRefundSummary(inv).refundedUsd;
+                                return refUsd > 0 ? (
+                                  <div className="mt-1">
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 text-[10px] font-bold font-mono">
+                                      Refund: −${refUsd.toFixed(2)}
+                                    </span>
+                                  </div>
+                                ) : null;
+                              })()}
                             </td>
                             <td className="py-3.5 px-4 text-right whitespace-nowrap">
                               <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openRefundModal(inv)}
+                                  className="w-9 h-9 flex items-center justify-center rounded bg-rose-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 transition"
+                                  title="Record Customer Refund"
+                                  aria-label="Record Customer Refund"
+                                  data-testid={`invoice-refund-btn-${inv.invoiceId}`}
+                                >
+                                  <RotateCcw className="w-4 h-4" />
+                                </button>
                                 <button
                                   type="button"
                                   disabled={!!sendingWhatsAppIds[rowKey]}
@@ -1417,6 +2053,7 @@ export const AdminInvoices: React.FC = () => {
             orders={orders}
             customers={customers}
             defaultExchangeRate={usdToIqdRate || 1500}
+            businessInfo={businessInfo}
             onBack={() => {
               setViewMode('list');
               setActiveSubPageInvoiceKey(null);
@@ -1663,7 +2300,7 @@ export const AdminInvoices: React.FC = () => {
                   <button
                     type="button"
                     data-testid="add-invoice-row-btn"
-                    onClick={() => setRows((prev) => [...prev, makeEmptyRow()])}
+                    onClick={handleAddManualProductRow}
                     className="px-3.5 py-1.5 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-md shadow-sm flex items-center gap-1.5 transition"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -1671,89 +2308,273 @@ export const AdminInvoices: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                  <table className="w-full text-left border-collapse min-w-[540px]">
-                    <thead>
-                      <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
-                        <th className="py-2.5 px-3 w-[46%]">Product Name *</th>
-                        <th className="py-2.5 px-2 w-[14%]">Qty *</th>
-                        <th className="py-2.5 px-2 w-[18%]">Unit Price ($)</th>
-                        <th className="py-2.5 px-2 w-[16%]">Total ($)</th>
-                        <th className="py-2.5 px-2 w-[6%]"></th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 text-xs">
-                      {rows.map((row, idx) => {
-                        const qty = parsePos(row.quantity);
-                        const rowTotalUsd = round2(qty * parsePos(row.unitPriceUsd));
-                        return (
-                          <tr key={row.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                            <td className="p-2">
-                              <input
-                                type="text"
-                                required
-                                value={row.productName}
-                                onChange={(e) =>
-                                  setRows((prev) =>
-                                    prev.map((r) => (r.id === row.id ? { ...r, productName: e.target.value } : r))
-                                  )
-                                }
-                                placeholder="Product name..."
-                                className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 focus:border-[#711612] bg-white"
-                              />
-                              {row.orderMeta && (
-                                <div className="text-[10px] text-slate-500 mt-1 px-0.5 truncate font-mono" title={row.orderMeta}>
-                                  {row.orderMeta}
-                                </div>
-                              )}
-                            </td>
-                            <td className="p-2">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                required
-                                value={row.quantity}
-                                onChange={(e) => {
-                                  const clean = sanitizeDecimal(e.target.value);
-                                  if (clean === null) return;
-                                  setRows((prev) =>
-                                    prev.map((r) => (r.id === row.id ? { ...r, quantity: clean } : r))
-                                  );
-                                }}
-                                placeholder="1"
-                                className="w-full text-xs border border-slate-300 rounded py-1.5 px-2 font-mono text-center focus:border-[#711612] bg-white"
-                              />
-                            </td>
-                            <td className="p-2">
-                              <input
-                                type="text"
-                                inputMode="decimal"
-                                value={row.unitPriceUsd}
-                                onChange={(e) => handleRowUsdChange(row.id, e.target.value)}
-                                placeholder="0.00"
-                                className="w-full text-xs border border-slate-300 rounded py-1.5 px-2 font-mono focus:border-[#711612] bg-white"
-                              />
-                            </td>
-                            <td className="p-2 font-mono font-bold text-slate-800 whitespace-nowrap">
-                              ${rowTotalUsd.toFixed(2)}
-                            </td>
-                            <td className="p-2 text-center">
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteOrClearRow(row)}
-                                className="p-1.5 rounded text-red-500 hover:bg-red-50 transition"
-                                title={rows.length > 1 ? 'Remove row' : 'Clear row info'}
-                                aria-label={rows.length > 1 ? 'Remove row' : 'Clear row info'}
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                {/* Linked-Order Product Rows (existing table behavior completely preserved) */}
+                {rows.some((r) => Boolean(r.sourceOrderId)) && (
+                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                    <table className="w-full text-left border-collapse min-w-[540px]">
+                      <thead>
+                        <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
+                          <th className="py-2.5 px-3 w-[46%]">Product Name *</th>
+                          <th className="py-2.5 px-2 w-[14%]">Qty *</th>
+                          <th className="py-2.5 px-2 w-[18%]">Unit Price ($)</th>
+                          <th className="py-2.5 px-2 w-[16%]">Total ($)</th>
+                          <th className="py-2.5 px-2 w-[6%]"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-xs">
+                        {rows
+                          .filter((r) => Boolean(r.sourceOrderId))
+                          .map((row, idx) => {
+                            const qty = parsePos(row.quantity);
+                            const rowTotalUsd = round2(qty * parsePos(row.unitPriceUsd));
+                            return (
+                              <tr key={row.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                                <td className="p-2">
+                                  <input
+                                    type="text"
+                                    required
+                                    value={row.productName}
+                                    onChange={(e) =>
+                                      setRows((prev) =>
+                                        prev.map((r) => (r.id === row.id ? { ...r, productName: e.target.value } : r))
+                                      )
+                                    }
+                                    placeholder="Product name..."
+                                    className="w-full text-xs border border-slate-300 rounded py-1.5 px-2.5 focus:border-[#711612] bg-white"
+                                  />
+                                  {row.orderMeta && (
+                                    <div className="text-[10px] text-slate-500 mt-1 px-0.5 truncate font-mono" title={row.orderMeta}>
+                                      {row.orderMeta}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="p-2">
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    required
+                                    value={row.quantity}
+                                    onChange={(e) => {
+                                      const clean = sanitizeDecimal(e.target.value);
+                                      if (clean === null) return;
+                                      setRows((prev) =>
+                                        prev.map((r) => (r.id === row.id ? { ...r, quantity: clean } : r))
+                                      );
+                                    }}
+                                    placeholder="1"
+                                    className="w-full text-xs border border-slate-300 rounded py-1.5 px-2 font-mono text-center focus:border-[#711612] bg-white"
+                                  />
+                                </td>
+                                <td className="p-2">
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={row.unitPriceUsd}
+                                    onChange={(e) => handleRowUsdChange(row.id, e.target.value)}
+                                    placeholder="0.00"
+                                    className="w-full text-xs border border-slate-300 rounded py-1.5 px-2 font-mono focus:border-[#711612] bg-white"
+                                  />
+                                </td>
+                                <td className="p-2 font-mono font-bold text-slate-800 whitespace-nowrap">
+                                  ${rowTotalUsd.toFixed(2)}
+                                </td>
+                                <td className="p-2 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteOrClearRow(row)}
+                                    className="p-1.5 rounded text-red-500 hover:bg-red-50 transition"
+                                    title={rows.length > 1 ? 'Remove row' : 'Clear row info'}
+                                    aria-label={rows.length > 1 ? 'Remove row' : 'Clear row info'}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {/* Manually Added Product Rows (using exact Add Order pricing mechanism) */}
+                {rows
+                  .filter((r) => !r.sourceOrderId)
+                  .map((row, manualIdx) => {
+                    const costSec = row.costSection || createMonetaryState(0, 0, effectiveRate, 'USD');
+                    const sellSec = row.sellingSection || createMonetaryState(parsePos(row.unitPriceUsd), parsePos(row.unitPriceIqd), effectiveRate, 'USD');
+                    const discSec = row.discountSection || createMonetaryState(0, 0, effectiveRate, 'USD');
+                    const calc = computeManualRowTotals(row, effectiveRate);
+
+                    const updateManualRow = (patch: Partial<EditableProductRow>) => {
+                      setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, ...patch } : r)));
+                    };
+
+                    return (
+                      <div
+                        key={row.id}
+                        ref={(el) => {
+                          manualRowRefs.current[row.id] = el;
+                        }}
+                        data-testid={`manual-invoice-product-${manualIdx}`}
+                        className="rounded-lg border border-slate-200 bg-white p-4 space-y-4 shadow-2xs scroll-mt-20"
+                      >
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 flex-wrap">
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="text-xs font-extrabold text-[#711612] uppercase tracking-wider">
+                              Manual Product #{manualIdx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              data-testid={`add-invoice-row-btn-${manualIdx}`}
+                              onClick={handleAddManualProductRow}
+                              className="px-3 py-1 bg-[#711612] hover:bg-[#57100d] text-white text-[11px] font-bold rounded-md shadow-sm flex items-center gap-1 transition"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Add Product Row</span>
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="text-xs font-mono font-bold text-slate-800">
+                              Total: ${calc.totalPriceUsd.toFixed(2)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteOrClearRow(row)}
+                              className="p-1.5 rounded text-red-500 hover:bg-red-50 transition"
+                              title={rows.length > 1 ? 'Remove row' : 'Clear row info'}
+                              aria-label={rows.length > 1 ? 'Remove row' : 'Clear row info'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">Product Name *</label>
+                            <input
+                              type="text"
+                              required
+                              value={row.productName}
+                              onChange={(e) => updateManualRow({ productName: e.target.value })}
+                              placeholder="Product name..."
+                              className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm bg-white"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">Quantity *</label>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              required
+                              value={row.quantity}
+                              onChange={(e) => {
+                                const clean = sanitizeDecimal(e.target.value);
+                                if (clean === null) return;
+                                updateManualRow({ quantity: clean });
+                              }}
+                              placeholder="1"
+                              className="w-full text-sm border border-slate-300 rounded-md py-2 px-3 focus:border-[#711612] shadow-sm font-mono bg-white"
+                            />
+                          </div>
+
+                          {/* Product Cost Price */}
+                          <DualCurrencyPriceInput
+                            idPrefix={`inv-cost-price-${manualIdx}`}
+                            sectionTitle="Product Cost Price"
+                            usdLabel="Product Cost Price ($)"
+                            iqdLabel="Product Cost Price (IQD)"
+                            value={costSec}
+                            onChange={(next) => updateManualRow({ costSection: next })}
+                            accentClass="border-slate-200 bg-slate-50/70"
+                          />
+
+                          {/* Product Selling Price */}
+                          <DualCurrencyPriceInput
+                            idPrefix={`inv-selling-price-${manualIdx}`}
+                            sectionTitle="Product Selling Price"
+                            usdLabel="Selling Price ($)"
+                            iqdLabel="Selling Price (IQD)"
+                            value={sellSec}
+                            onChange={(next) =>
+                              updateManualRow({
+                                sellingSection: next,
+                                unitPriceUsd: next.usd,
+                                unitPriceIqd: next.iqd,
+                                sourceCurrency: next.sourceCurrency,
+                              })
+                            }
+                            required
+                            accentClass="border-[#D4AF37]/50 bg-amber-50/30"
+                          />
+
+                          {/* Discount */}
+                          <DualCurrencyPriceInput
+                            idPrefix={`inv-discount-${manualIdx}`}
+                            sectionTitle="Discount"
+                            usdLabel="Discount ($)"
+                            iqdLabel="Discount (IQD)"
+                            value={discSec}
+                            onChange={(next) => updateManualRow({ discountSection: next })}
+                            accentClass="border-emerald-200/80 bg-emerald-50/30"
+                          />
+
+                          {/* Calculated Price Summary (Internal Admin Preview — matches Add Order) */}
+                          <div className="sm:col-span-2 p-4 bg-[#EBEAE8]/80 border border-[#D4AF37]/50 rounded-md space-y-3 shadow-sm">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-300/60 pb-2">
+                              <div>
+                                <span className="text-xs font-bold text-slate-700 block">
+                                  Calculated Price Summary (Manual Product #{manualIdx + 1})
+                                </span>
+                                <span className="text-[10px] text-slate-500 block">
+                                  Rates — Cost: {parseValidRate(costSec.exchangeRate).toLocaleString()} · Selling: {parseValidRate(sellSec.exchangeRate).toLocaleString()} · Discount: {parseValidRate(discSec.exchangeRate).toLocaleString()} IQD/USD
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-xs">
+                              <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                                <span className="text-slate-500 block text-[11px] font-medium">Cost Subtotal ({calc.qty}x)</span>
+                                <span className="font-bold text-slate-700 text-xs block font-mono">
+                                  ${calc.costTotalUsd.toFixed(2)} ({calc.costTotalIqd.toLocaleString()} IQD)
+                                </span>
+                              </div>
+
+                              <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                                <span className="text-slate-500 block text-[11px] font-medium">Selling Subtotal ({calc.qty}x)</span>
+                                <span className="font-bold text-slate-800 text-xs block font-mono">
+                                  ${calc.sellingTotalUsd.toFixed(2)} ({calc.sellingTotalIqd.toLocaleString()} IQD)
+                                </span>
+                              </div>
+
+                              <div className="bg-white/70 p-2.5 rounded border border-emerald-200">
+                                <span className="text-emerald-700 block text-[11px] font-medium">Discount</span>
+                                <span className="font-bold text-emerald-700 text-xs block font-mono">
+                                  -${calc.discountUsd.toFixed(2)} (-{calc.discountIqd.toLocaleString()} IQD)
+                                </span>
+                              </div>
+
+                              <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                                <span className="text-slate-500 block text-[11px] font-medium">Estimated Profit</span>
+                                <span className={`font-bold text-xs block font-mono ${calc.profitUsd >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                                  {calc.profitUsd >= 0 ? '+' : ''}${calc.profitUsd.toFixed(2)} ({calc.profitIqd >= 0 ? '+' : ''}{calc.profitIqd.toLocaleString()} IQD)
+                                </span>
+                              </div>
+
+                              <div className="bg-white/95 p-2.5 rounded border border-[#D4AF37]">
+                                <span className="text-slate-600 block text-[11px] font-bold">Grand Total</span>
+                                <span className="font-extrabold text-[#711612] text-sm block font-mono">
+                                  ${calc.totalPriceUsd.toFixed(2)} ({calc.totalPriceIqd.toLocaleString()} IQD)
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
 
               {/* 3. NOTES */}
@@ -2005,6 +2826,427 @@ export const AdminInvoices: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* WhatsApp Linked-Device Connection Modal (+964 751 194 6651) */}
+      {showWaModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => {
+            setShowWaModal(false);
+            setPendingWhatsAppInvoice(null);
+          }}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-[#25D366]/15 text-[#128C7E] flex items-center justify-center border border-[#25D366]/30 flex-shrink-0">
+                  <WhatsAppIcon className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 className="text-base font-black text-slate-900">Connect Your WhatsApp</h4>
+                  <p className="text-xs text-slate-500">
+                    Link your number so PDF invoices send directly from your WhatsApp.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowWaModal(false);
+                  setPendingWhatsAppInvoice(null);
+                }}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {pendingWhatsAppInvoice && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold">
+                After linking your phone, Invoice <strong>#{pendingWhatsAppInvoice.invoiceId}</strong> ({pendingWhatsAppInvoice.customerName}) will be sent automatically.
+              </div>
+            )}
+
+            {/* Mode Switch Tabs */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl text-xs font-bold">
+              <button
+                type="button"
+                disabled={waBusy}
+                onClick={() => handleSwitchWhatsAppMode('qr', false)}
+                className={`py-2 px-3 rounded-lg transition ${
+                  waConnectMode === 'qr'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Scan QR Code
+              </button>
+              <button
+                type="button"
+                disabled={waBusy}
+                onClick={() => handleSwitchWhatsAppMode('pairing', true)}
+                className={`py-2 px-3 rounded-lg transition ${
+                  waConnectMode === 'pairing'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Phone Pairing Code
+              </button>
+            </div>
+
+            {waConnectMode === 'qr' ? (
+              <div className="flex flex-col items-center justify-center space-y-3 py-2">
+                {waStatus?.qrDataUrl ? (
+                  <div className="p-3 bg-white rounded-2xl border-2 border-[#25D366]/40 shadow-sm">
+                    <img
+                      src={waStatus.qrDataUrl}
+                      alt="WhatsApp Link QR Code"
+                      className="w-56 h-56 object-contain"
+                    />
+                  </div>
+                ) : (
+                  <div className="w-56 h-56 rounded-2xl bg-slate-50 border border-dashed border-slate-300 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs">
+                    <RefreshCw className="w-6 h-6 animate-spin text-[#128C7E]" />
+                    <span>Generating WhatsApp QR code...</span>
+                  </div>
+                )}
+
+                <ol className="text-xs text-slate-600 space-y-1 bg-slate-50 border border-slate-200 rounded-xl p-3.5 w-full list-decimal list-inside">
+                  <li>Open <strong>WhatsApp</strong> on your phone (<strong>+964 751 194 6651</strong>)</li>
+                  <li>Tap <strong>Menu (⋮)</strong> or <strong>Settings</strong> → <strong>Linked Devices</strong></li>
+                  <li>Tap <strong>Link a Device</strong> and scan the QR code above</li>
+                </ol>
+              </div>
+            ) : (
+              <div className="space-y-3 py-1">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Your WhatsApp Phone Number (with country code)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={waSenderPhoneInput}
+                      onChange={(e) => setWaSenderPhoneInput(e.target.value)}
+                      placeholder="+964 751 194 6651"
+                      className="flex-1 px-3 py-2 text-xs font-mono font-bold border border-slate-300 rounded-lg focus:border-[#128C7E] focus:ring-1 focus:ring-[#128C7E]"
+                    />
+                    <button
+                      type="button"
+                      disabled={waBusy}
+                      onClick={() => handleSwitchWhatsAppMode('pairing', true)}
+                      className="px-3.5 py-2 bg-[#128C7E] hover:bg-[#0e7368] text-white text-xs font-bold rounded-lg transition disabled:opacity-50"
+                    >
+                      {waBusy ? 'Loading...' : 'Get Code'}
+                    </button>
+                  </div>
+                </div>
+
+                {waStatus?.pairingCode ? (
+                  <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-300 text-center space-y-1">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                      Enter this code on your phone
+                    </div>
+                    <div className="text-3xl font-mono font-black tracking-[0.25em] text-emerald-900 select-all">
+                      {waStatus.pairingCode}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-5 rounded-xl bg-slate-50 border border-dashed border-slate-300 flex items-center justify-center gap-2 text-xs text-slate-500">
+                    <RefreshCw className="w-4 h-4 animate-spin text-[#128C7E]" />
+                    <span>Requesting 8-character pairing code from WhatsApp...</span>
+                  </div>
+                )}
+
+                <ol className="text-xs text-slate-600 space-y-1 bg-slate-50 border border-slate-200 rounded-xl p-3.5 list-decimal list-inside">
+                  <li>Open <strong>WhatsApp</strong> on your phone → <strong>Linked Devices</strong></li>
+                  <li>Tap <strong>Link a Device</strong> → <strong>Link with phone number instead</strong></li>
+                  <li>Enter the 8-character code shown above</li>
+                </ol>
+              </div>
+            )}
+
+            {waStatus?.lastError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11px] font-semibold text-red-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                <span>{waStatus.lastError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                disabled={waBusy}
+                onClick={() => handleSwitchWhatsAppMode(waConnectMode, true)}
+                className="text-xs font-bold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${waBusy ? 'animate-spin' : ''}`} />
+                <span>Refresh {waConnectMode === 'qr' ? 'QR Code' : 'Pairing Code'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowWaModal(false);
+                  setPendingWhatsAppInvoice(null);
+                }}
+                className="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 border border-slate-200"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Record Customer Refund Modal */}
+      {refundTarget && (() => {
+        const { paidUsd, refundedUsd, netRetainedUsd } = getInvoiceRefundSummary(refundTarget);
+        const existingRefs = Array.isArray(refundTarget.refunds) ? refundTarget.refunds : [];
+        const previewRefundUsd = Math.round((Number(refundAmountUsd) || 0) * 100) / 100;
+        const previewNetRetained = Math.max(0, Math.round((netRetainedUsd - previewRefundUsd) * 100) / 100);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-sm"
+            onClick={() => { if (!refundSubmitting) setRefundTarget(null); }}
+          >
+            <div
+              className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="sticky top-0 z-10 bg-[#711612] text-white px-5 py-4 flex items-center justify-between border-b border-[#D4AF37]/40">
+                <div className="flex items-center gap-2">
+                  <RotateCcw className="w-5 h-5 text-[#D4AF37]" />
+                  <div>
+                    <h3 className="text-base font-display font-bold">Record Customer Refund</h3>
+                    <p className="text-[11px] text-white/80">
+                      Invoice #{refundTarget.invoiceId} · {refundTarget.customerName}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={refundSubmitting}
+                  onClick={() => setRefundTarget(null)}
+                  className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-50"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitRefund} className="p-5 space-y-4 text-xs">
+                {/* Payment vs Refund Summary Strip */}
+                <div className="grid grid-cols-3 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Total Paid</div>
+                    <div className="text-sm font-extrabold text-emerald-700 font-mono mt-0.5">
+                      ${paidUsd.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="border-l border-slate-200 pl-2.5">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Refunded</div>
+                    <div className="text-sm font-extrabold text-red-700 font-mono mt-0.5">
+                      −${refundedUsd.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="border-l border-slate-200 pl-2.5">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Net Retained</div>
+                    <div className="text-sm font-extrabold text-slate-900 font-mono mt-0.5">
+                      ${netRetainedUsd.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+
+                {refundError && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{refundError}</span>
+                  </div>
+                )}
+
+                {netRetainedUsd <= 0 ? (
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-medium">
+                    No retained customer payments are available to refund on this invoice. Record a payment in{' '}
+                    <strong>Manage Payments</strong> first.
+                  </div>
+                ) : (
+                  <>
+                    {/* Refund Amount in USD + Manual Exchange Rate + IQD (IQD & rate stay Admin-only) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Refund Amount (USD) *</label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          required
+                          placeholder="e.g. 15.00"
+                          value={refundAmountUsd}
+                          onChange={(e) => handleRefundUsdChange(e.target.value)}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold text-red-700 focus:border-[#711612] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Exchange Rate (IQD/$) *</label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          required
+                          placeholder="1500"
+                          value={refundRateInput}
+                          onChange={(e) => handleRefundRateChange(e.target.value)}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold text-slate-800 focus:border-[#711612] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">Internal IQD Amount</label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="Auto IQD"
+                          value={refundAmountIqd}
+                          onChange={(e) => handleRefundIqdChange(e.target.value)}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold text-slate-700 bg-slate-50 focus:border-[#711612] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[10.5px] text-slate-500 -mt-2">
+                      Customer-facing A4 invoices show USD only. Manual exchange rate and IQD amount are kept in internal Admin financial reports.
+                    </p>
+
+                    {/* Customer-Visible Refund Reason */}
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">Refund Reason (Shown on A4 Payment Trail) *</label>
+                      <div className="flex flex-wrap gap-1.5 mb-2">
+                        {['Missing Item', 'Damaged Item', 'Price Adjustment', 'Order Cancelled'].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => {
+                              setRefundReason(preset);
+                              setRefundError(null);
+                            }}
+                            className={`px-2 py-1 rounded-md text-[10.5px] font-bold border transition ${
+                              refundReason === preset
+                                ? 'bg-[#711612] text-white border-[#711612]'
+                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Missing Item"
+                        value={refundReason}
+                        onChange={(e) => {
+                          setRefundReason(e.target.value);
+                          setRefundError(null);
+                        }}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-900 focus:border-[#711612] focus:outline-none"
+                      />
+                    </div>
+
+                    {/* Internal Admin Note */}
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">
+                        Internal Admin Note <span className="text-slate-400 font-normal">(Optional — hidden from customer invoice)</span>
+                      </label>
+                      <textarea
+                        rows={2}
+                        placeholder="Internal accounting note..."
+                        value={refundAdminNote}
+                        onChange={(e) => setRefundAdminNote(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:border-[#711612] focus:outline-none"
+                      />
+                    </div>
+
+                    {previewRefundUsd > 0 && previewRefundUsd <= netRetainedUsd + 0.005 && (
+                      <div className="p-3 rounded-xl bg-red-50 border border-red-200 space-y-1 text-xs">
+                        <div className="flex justify-between text-red-900">
+                          <span>Refund to Record:</span>
+                          <span className="font-mono font-extrabold">−${previewRefundUsd.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between text-slate-700">
+                          <span>Net Payments Retained After Refund:</span>
+                          <span className="font-mono font-bold">${previewNetRetained.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between text-slate-600 pt-1 border-t border-red-200 text-[11px]">
+                          <span>Remaining Amount Due (Unchanged):</span>
+                          <span className="font-mono font-bold">${(refundTarget.remainingBalanceUsd || 0).toFixed(2)}</span>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* Existing Refunds on This Invoice */}
+                {existingRefs.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200 space-y-2">
+                    <div className="text-[11px] font-bold uppercase text-slate-500">
+                      Recorded Refunds ({existingRefs.length})
+                    </div>
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                      {existingRefs.map((r) => (
+                        <div
+                          key={r.id || r.refundRef}
+                          className="p-2.5 rounded-lg bg-red-50/70 border border-red-100 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-red-700 font-mono">
+                              −${Number(r.amountUsd || 0).toFixed(2)}{' '}
+                              <span className="text-[10px] text-slate-500 font-normal">
+                                ({Math.round(Number(r.amountIqd) || 0).toLocaleString()} IQD)
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-700 truncate">Reason: {r.reason}</div>
+                          </div>
+                          <div className="text-right flex-shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-800 border border-red-200 text-[9.5px] font-bold">
+                              REFUND
+                            </span>
+                            <div className="text-[10px] font-mono text-slate-500 mt-0.5">{r.refundRef}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    disabled={refundSubmitting}
+                    onClick={() => setRefundTarget(null)}
+                    className="px-4 py-2 rounded-lg border border-slate-200 font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  {netRetainedUsd > 0 && (
+                    <button
+                      type="submit"
+                      disabled={refundSubmitting}
+                      className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold shadow flex items-center gap-2 disabled:opacity-50"
+                    >
+                      {refundSubmitting ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      )}
+                      <span>{refundSubmitting ? 'Recording...' : 'Record Refund'}</span>
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Delete Confirmation Modal */}
       <ConfirmModal

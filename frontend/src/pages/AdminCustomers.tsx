@@ -4,12 +4,13 @@ import { phoneKey } from '../utils/phoneKey';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Phone, Mail, MapPin, Search, UserPlus, Trash2, Hash, Tag, Eye, Edit3, X, Save,
-  ShoppingBag, CheckCircle, ChevronLeft, ChevronRight, ExternalLink, ArrowRight, Package, AlertTriangle
+  ShoppingBag, CheckCircle, ChevronLeft, ChevronRight, ExternalLink, ArrowRight, Package, AlertTriangle, RefreshCw, Lock
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { customerApi, orderApi } from '../api';
 import { Customer, AdminOrder } from '../types';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { WhatsAppConnectModal, WhatsAppIcon } from '../components/WhatsAppConnectModal';
 import { useSettings } from '../context/SettingsContext';
 import { formatPhoneNumber } from '../utils/formatters';
 import { Skeleton, SkeletonCircle, SkeletonRegion } from '../components/skeleton';
@@ -54,10 +55,58 @@ export const AdminCustomers: React.FC = () => {
     email: '',
     address: '',
     notes: '',
+    accountPassword: '',
   });
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState('');
   const [editError, setEditError] = useState('');
+
+  // WhatsApp customer welcome / account details sending state
+  const [sendingWhatsAppIds, setSendingWhatsAppIds] = useState<Record<string, boolean>>({});
+  const [showWaConnectModal, setShowWaConnectModal] = useState(false);
+  const [pendingWaCustomer, setPendingWaCustomer] = useState<Customer | null>(null);
+
+  const handleSendCustomerWhatsApp = async (cust: Customer) => {
+    const key = cust._id || cust.customerId;
+    if (!key || sendingWhatsAppIds[key]) return;
+
+    setPageError('');
+    setPageNotice('');
+    setSendingWhatsAppIds((prev) => ({ ...prev, [key]: true }));
+
+    try {
+      const res = await customerApi.sendCustomerWhatsApp(cust.customerId || cust._id || '');
+      if (res.accountPassword) {
+        setCustomers((prev) =>
+          prev.map((c) =>
+            (c._id || c.customerId) === key || c.customerId === cust.customerId
+              ? { ...c, accountPassword: res.accountPassword }
+              : c
+          )
+        );
+        if (viewCustomer && (viewCustomer._id === cust._id || viewCustomer.customerId === cust.customerId)) {
+          setViewCustomer({ ...viewCustomer, accountPassword: res.accountPassword });
+        }
+      }
+      setPageNotice(
+        res.message ||
+          `Customer details & password sent via WhatsApp to ${cust.name} (+${res.recipientPhone}).`
+      );
+    } catch (err: any) {
+      if (err?.needsWhatsAppLink || err?.code === 'WHATSAPP_NOT_CONNECTED') {
+        setPendingWaCustomer(cust);
+        setShowWaConnectModal(true);
+        return;
+      }
+      setPageError(err?.message || 'Could not send customer details via WhatsApp.');
+    } finally {
+      setSendingWhatsAppIds((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  };
 
   const loadCustomers = async () => {
     setLoading(true);
@@ -163,6 +212,7 @@ export const AdminCustomers: React.FC = () => {
       email: cust.email || '',
       address: cust.address || '',
       notes: cust.notes || '',
+      accountPassword: cust.accountPassword || '',
     });
     setSaveSuccess('');
     setEditError('');
@@ -204,6 +254,11 @@ export const AdminCustomers: React.FC = () => {
 
     if (isEditDuplicatePhone()) {
       setEditError('Primary and secondary phone numbers cannot be the same.');
+      return;
+    }
+
+    if (editForm.accountPassword.trim() && editForm.accountPassword.trim().length < 6) {
+      setEditError('Account password must be at least 6 characters (or leave blank to keep existing).');
       return;
     }
 
@@ -403,6 +458,24 @@ export const AdminCustomers: React.FC = () => {
                         <ExternalLink className="w-3 h-3 opacity-50" />
                       </button>
                       <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!!sendingWhatsAppIds[cust._id || cust.customerId]}
+                          onClick={() => handleSendCustomerWhatsApp(cust)}
+                          className="w-10 h-10 flex items-center justify-center rounded-lg bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white border border-[#25D366]/40 transition disabled:opacity-50"
+                          title={
+                            sendingWhatsAppIds[cust._id || cust.customerId]
+                              ? 'Sending account details via WhatsApp...'
+                              : `Send Welcome & Account Details via WhatsApp (${formatPhoneNumber(cust.phone)})`
+                          }
+                          aria-label="Send Account Details via WhatsApp"
+                        >
+                          {sendingWhatsAppIds[cust._id || cust.customerId] ? (
+                            <RefreshCw className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <WhatsAppIcon className="w-4 h-4" />
+                          )}
+                        </button>
                         <button onClick={() => setViewCustomer(cust)} className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition" title="View Customer Details" aria-label="View Customer Details">
                           <Eye className="w-4 h-4" />
                         </button>
@@ -518,6 +591,24 @@ export const AdminCustomers: React.FC = () => {
                       </td>
                       <td className="py-4 px-5 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={!!sendingWhatsAppIds[cust._id || cust.customerId]}
+                            onClick={() => handleSendCustomerWhatsApp(cust)}
+                            className="w-10 h-10 flex items-center justify-center rounded-lg bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white border border-[#25D366]/40 transition disabled:opacity-50"
+                            title={
+                              sendingWhatsAppIds[cust._id || cust.customerId]
+                                ? 'Sending account details via WhatsApp...'
+                                : `Send Welcome & Account Details via WhatsApp (${formatPhoneNumber(cust.phone)})`
+                            }
+                            aria-label="Send Account Details via WhatsApp"
+                          >
+                            {sendingWhatsAppIds[cust._id || cust.customerId] ? (
+                              <RefreshCw className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <WhatsAppIcon className="w-4 h-4" />
+                            )}
+                          </button>
                           <button
                             onClick={() => setViewCustomer(cust)}
                             className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
@@ -658,6 +749,20 @@ export const AdminCustomers: React.FC = () => {
                   <div className="flex-1">
                     <div className="text-[11px] text-slate-400 uppercase font-semibold">Email Address</div>
                     <div className="font-medium text-slate-800">{viewCustomer.email || 'N/A'}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 border-t border-slate-200/60 pt-2.5">
+                  <Lock className="w-4 h-4 text-[#711612] flex-shrink-0" />
+                  <div className="flex-1">
+                    <div className="text-[11px] text-slate-400 uppercase font-semibold">Account Password</div>
+                    <div className="font-mono font-bold text-slate-800">
+                      {viewCustomer.accountPassword || (
+                        <span className="font-sans font-normal text-xs text-slate-400">
+                          Auto-generated automatically when you click WhatsApp
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -814,7 +919,20 @@ export const AdminCustomers: React.FC = () => {
             </div>
 
             {/* Modal Footer */}
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3">
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-3">
+              <button
+                type="button"
+                disabled={!!sendingWhatsAppIds[viewCustomer._id || viewCustomer.customerId]}
+                onClick={() => handleSendCustomerWhatsApp(viewCustomer)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#25D366] hover:bg-[#1ebe5d] transition inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {sendingWhatsAppIds[viewCustomer._id || viewCustomer.customerId] ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <WhatsAppIcon className="w-3.5 h-3.5" />
+                )}
+                <span>Send Details via WhatsApp</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -971,6 +1089,34 @@ export const AdminCustomers: React.FC = () => {
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    Account Password <span className="text-xs font-normal text-slate-400 normal-case">(Optional — synced to login & WhatsApp)</span>
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={editForm.accountPassword}
+                      onChange={e => setEditForm({ ...editForm, accountPassword: e.target.value })}
+                      className="flex-1 px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20"
+                      placeholder="Leave blank to keep existing password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+                        let pw = 'OC';
+                        for (let i = 0; i < 6; i++) pw += chars[Math.floor(Math.random() * chars.length)];
+                        setEditForm({ ...editForm, accountPassword: pw });
+                      }}
+                      className="px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 inline-flex items-center gap-1 transition flex-shrink-0"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Generate</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
                     Notes & Tags
                   </label>
                   <input
@@ -1013,6 +1159,28 @@ export const AdminCustomers: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* WhatsApp Connect Modal (if linked device is disconnected) */}
+      <WhatsAppConnectModal
+        isOpen={showWaConnectModal}
+        pendingNote={
+          pendingWaCustomer
+            ? `After linking your phone, welcome & account details for ${pendingWaCustomer.name} (#${pendingWaCustomer.customerId}) will be sent automatically.`
+            : undefined
+        }
+        onClose={() => {
+          setShowWaConnectModal(false);
+          setPendingWaCustomer(null);
+        }}
+        onConnected={() => {
+          setShowWaConnectModal(false);
+          const queued = pendingWaCustomer;
+          setPendingWaCustomer(null);
+          if (queued) {
+            void handleSendCustomerWhatsApp(queued);
+          }
+        }}
+      />
 
       {/* First Step Confirmation Modal for Delete */}
       <ConfirmModal

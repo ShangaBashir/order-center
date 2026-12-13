@@ -433,7 +433,7 @@ export const orderApi = {
   // Get Single Order
   async getOrder(orderId: string): Promise<AdminOrder> {
     try {
-      const res = await api.get(`/orders/${orderId}`);
+      const res = await api.get(`/orders/${encodeURIComponent(orderId)}`);
       return res.data;
     } catch (err) {
       if (!useDemoFallback(err)) throw apiError(err, 'Order not found');
@@ -450,7 +450,18 @@ export const orderApi = {
     try {
       const res = await api.post('/orders', orderData);
       const created = res.data.order;
-      localOrdersStore.unshift(created);
+      if (created) {
+        const existingIdx = localOrdersStore.findIndex(
+          o =>
+            (created._id && o._id === created._id) ||
+            (created.orderId && o.orderId.toLowerCase() === created.orderId.toLowerCase())
+        );
+        if (existingIdx !== -1) {
+          localOrdersStore[existingIdx] = created;
+        } else {
+          localOrdersStore.unshift(created);
+        }
+      }
       return res.data;
     } catch (err) {
       if (!useDemoFallback(err)) throw apiError(err, 'Failed to create order.');
@@ -517,8 +528,20 @@ export const orderApi = {
   // Update Order Details
   async updateOrder(orderId: string, updates: Partial<AdminOrder>): Promise<AdminOrder> {
     try {
-      const res = await api.put(`/orders/${orderId}`, updates);
-      return res.data.order;
+      const res = await api.put(`/orders/${encodeURIComponent(orderId)}`, updates);
+      const updated: AdminOrder = res.data.order;
+      if (updated) {
+        const existingIdx = localOrdersStore.findIndex(
+          o =>
+            (updated._id && o._id === updated._id) ||
+            o.orderId.toLowerCase() === (updated.orderId || orderId).toLowerCase() ||
+            o._id === orderId
+        );
+        if (existingIdx !== -1) {
+          localOrdersStore[existingIdx] = updated;
+        }
+      }
+      return updated;
     } catch (err) {
       if (!useDemoFallback(err)) throw apiError(err, 'Failed to update order.');
       const index = localOrdersStore.findIndex(
@@ -527,7 +550,17 @@ export const orderApi = {
       if (index !== -1) {
         const ord = localOrdersStore[index];
         const now = new Date().toISOString();
-        Object.assign(ord, updates, { updatedAt: now });
+        const sanitized: Record<string, any> = { ...(updates || {}) };
+        delete sanitized._id;
+        delete sanitized.orderId;
+        delete sanitized.createdAt;
+        delete sanitized.statusHistory;
+        Object.assign(ord, sanitized, {
+          _id: ord._id,
+          orderId: ord.orderId,
+          createdAt: ord.createdAt || now,
+          updatedAt: now,
+        });
         localOrdersStore[index] = ord;
         return ord;
       }
@@ -538,8 +571,20 @@ export const orderApi = {
   // Update Status
   async updateOrderStatus(orderId: string, status: OrderStatus, note?: string): Promise<AdminOrder> {
     try {
-      const res = await api.put(`/orders/${orderId}/status`, { status, note });
-      return res.data.order;
+      const res = await api.put(`/orders/${encodeURIComponent(orderId)}/status`, { status, note });
+      const updated: AdminOrder = res.data.order;
+      if (updated) {
+        const existingIdx = localOrdersStore.findIndex(
+          o =>
+            (updated._id && o._id === updated._id) ||
+            o.orderId.toLowerCase() === (updated.orderId || orderId).toLowerCase() ||
+            o._id === orderId
+        );
+        if (existingIdx !== -1) {
+          localOrdersStore[existingIdx] = updated;
+        }
+      }
+      return updated;
     } catch (err) {
       if (!useDemoFallback(err)) throw apiError(err, 'Failed to update status.');
       const index = localOrdersStore.findIndex(
@@ -548,12 +593,15 @@ export const orderApi = {
       if (index !== -1) {
         const ord = localOrdersStore[index];
         const now = new Date().toISOString();
+        const statusChanged = ord.status !== status;
         ord.status = status;
-        ord.statusHistory.push({
-          status,
-          date: now,
-          note: note || `Status updated to ${status}`
-        });
+        if (statusChanged || (note && note.trim())) {
+          ord.statusHistory.push({
+            status,
+            date: now,
+            note: note || `Status updated to ${status}`
+          });
+        }
         ord.updatedAt = now;
         localOrdersStore[index] = ord;
         return ord;
@@ -565,7 +613,7 @@ export const orderApi = {
   // Delete Order
   async deleteOrder(orderId: string): Promise<void> {
     try {
-      await api.delete(`/orders/${orderId}`);
+      await api.delete(`/orders/${encodeURIComponent(orderId)}`);
     } catch (err) {
       if (!useDemoFallback(err)) throw apiError(err, 'Failed to delete order.');
       localOrdersStore = localOrdersStore.filter(
@@ -597,14 +645,15 @@ export const orderApi = {
     }
   },
 
-  // Customer Tracking: strictly scoped to customer's own orders
+  // Customer Tracking: strictly scoped to customer's own orders (supports Order ID, Tracking Number, or Invoice ID)
   async trackOrder(orderId: string): Promise<PublicTrackingData> {
+    const cleanedId = orderId.trim();
     try {
-      const res = await api.get(`/tracking/${orderId}`);
+      const res = await api.get(`/tracking/${encodeURIComponent(cleanedId)}`);
       return res.data;
     } catch (err: any) {
       if (err?.response?.data?.message || !useDemoFallback(err)) {
-        throw apiError(err, 'Order not found. Please check your Order ID or Tracking Number.');
+        throw apiError(err, 'Order not found. Please check your Order ID, Tracking Number, or Invoice ID.');
       }
 
       const storedUser = localStorage.getItem('ordercenter_user_user') || localStorage.getItem('ordercenter_admin_user');
@@ -740,7 +789,7 @@ export const customerApi = {
     return deduplicated;
   },
 
-  async createCustomer(custData: Partial<Customer>): Promise<{ message: string; customer: Customer; customerId: string }> {
+  async createCustomer(custData: Partial<Customer>): Promise<{ message: string; customer: Customer; customerId: string; accountPassword?: string }> {
     const cleanPhone = (custData.phone || '').replace(/\D/g, '');
     if (cleanPhone.length < 10) {
       throw new Error('Phone number must be a full phone number (at least 10-11 digits, e.g. 0770 156 6233).');
@@ -870,6 +919,27 @@ export const customerApi = {
       c => c.customerId !== id && c._id !== id
     );
     return { message };
+  },
+
+  async sendCustomerWhatsApp(id: string): Promise<{
+    ok: boolean;
+    message: string;
+    senderPhone?: string;
+    recipientPhone: string;
+    whatsappMessageId: string;
+    accountPassword?: string;
+    sentMessageText?: string;
+  }> {
+    try {
+      const res = await api.post(`/customers/${encodeURIComponent(id)}/send-whatsapp`);
+      return res.data;
+    } catch (err: any) {
+      const serverData = err?.response?.data;
+      const wrapped: any = apiError(err, 'Failed to send customer account details via WhatsApp.');
+      wrapped.code = serverData?.code || '';
+      wrapped.needsWhatsAppLink = Boolean(serverData?.needsWhatsAppLink);
+      throw wrapped;
+    }
   }
 };
 
@@ -2626,14 +2696,34 @@ export const invoiceApi = {
       throw apiError(err, 'Could not save invoice payments.');
     }
   },
+  async recordInvoiceRefund(
+    id: string,
+    payload: {
+      amountUsd?: number;
+      amountIqd?: number;
+      exchangeRate: number;
+      reason: string;
+      refundedAt?: string;
+      adminNote?: string;
+      clientRequestId?: string;
+    }
+  ): Promise<{ duplicate?: boolean; message: string; refund: any; invoice: AdminInvoice }> {
+    try {
+      const res = await api.post(`/invoices/${encodeURIComponent(id)}/refunds`, payload);
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not record customer refund.');
+    }
+  },
   async sendInvoiceWhatsApp(
     id: string,
-    options?: { forceRetry?: boolean }
+    options?: { forceRetry?: boolean; pdfBase64?: string; filename?: string }
   ): Promise<{
     ok: boolean;
     message: string;
     deliveryStatus: string;
     whatsappMessageId: string;
+    senderPhone?: string;
     recipientPhone: string;
     filename: string;
     log?: any;
@@ -2641,12 +2731,15 @@ export const invoiceApi = {
     try {
       const res = await api.post(`/invoices/${encodeURIComponent(id)}/send-whatsapp`, {
         forceRetry: Boolean(options?.forceRetry),
+        ...(options?.pdfBase64 ? { pdfBase64: options.pdfBase64 } : {}),
+        ...(options?.filename ? { filename: options.filename } : {}),
       });
       return res.data;
     } catch (err: any) {
       const serverData = err?.response?.data;
       const wrapped: any = apiError(err, 'Failed to send invoice PDF via WhatsApp.');
       wrapped.code = serverData?.code || '';
+      wrapped.needsWhatsAppLink = Boolean(serverData?.needsWhatsAppLink);
       wrapped.retryable = serverData?.retryable !== false;
       wrapped.log = serverData?.log;
       throw wrapped;
@@ -2676,6 +2769,56 @@ export const invoiceApi = {
       await api.delete(`/invoices/${encodeURIComponent(id)}`);
     } catch (err) {
       throw apiError(err, 'Could not delete invoice.');
+    }
+  },
+};
+
+export interface LinkedWhatsAppStatus {
+  state: 'disconnected' | 'connecting' | 'qr' | 'pairing' | 'connected';
+  connected: boolean;
+  qrDataUrl: string | null;
+  pairingCode: string | null;
+  connectedPhone: string | null;
+  connectedName: string | null;
+  defaultSenderPhone: string;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+export interface WhatsAppStatusResponse {
+  configured: boolean;
+  cloudConfigured?: boolean;
+  defaultCountryCode?: string;
+  linkedDevice?: LinkedWhatsAppStatus;
+}
+
+export const whatsappApi = {
+  async getStatus(): Promise<WhatsAppStatusResponse> {
+    try {
+      const res = await api.get('/whatsapp/status');
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not check WhatsApp connection status.');
+    }
+  },
+  async connect(options?: {
+    mode?: 'qr' | 'pairing';
+    phoneNumber?: string;
+    forceNew?: boolean;
+  }): Promise<{ ok: boolean; linkedDevice: LinkedWhatsAppStatus }> {
+    try {
+      const res = await api.post('/whatsapp/connect', options || {});
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not start WhatsApp connection.');
+    }
+  },
+  async disconnect(clearAuth = true): Promise<{ ok: boolean; linkedDevice: LinkedWhatsAppStatus }> {
+    try {
+      const res = await api.post('/whatsapp/disconnect', { clearAuth });
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not disconnect WhatsApp.');
     }
   },
 };

@@ -156,6 +156,9 @@ export interface PublicTrackingData {
   status: OrderStatus;
   statusHistory: StatusHistoryItem[];
   updatedAt?: string;
+  matchedBy?: 'order' | 'invoice';
+  invoiceId?: string;
+  shipments?: PublicTrackingData[];
 }
 
 export interface AppUser {
@@ -261,6 +264,24 @@ export interface MemberOrder {
   completedAt?: string;
   cancelledAt?: string;
   cancellationReason: string;
+  adminReleaseNote?: string;
+  adminReleasedFromMemberId?: string;
+  adminReleasedFromMemberName?: string;
+  adminReleasedByName?: string;
+  adminReleasedAt?: string;
+  adminCancelCountsByMember?: Record<string, number>;
+  reclaimedById?: string;
+  reclaimedByName?: string;
+  reclaimedByRole?: string;
+  reclaimedAt?: string;
+  reclaimedFromMemberId?: string;
+  reclaimedFromMemberName?: string;
+  reclaimNote?: string;
+  isSold?: boolean;
+  soldAt?: string;
+  soldById?: string;
+  soldByName?: string;
+  soldRewardAmount?: number;
   rewardAmount: number;
   rewardGranted: boolean;
   rewardMonth: string;
@@ -274,6 +295,34 @@ export interface MonthlyEarningsEntry {
   month: string;
   completedOrders: number;
   earnings: number;
+}
+
+export type MemberFinancialTransactionType = 'Commission' | 'Gift' | 'Cash Payment' | 'Manual Deduction';
+
+export interface MemberFinancialTransaction {
+  transactionId: string;
+  memberId: string;
+  type: MemberFinancialTransactionType;
+  paymentMode?: 'partial' | 'full';
+  amount: number;
+  currency: string;
+  note: string;
+  createdAt: string;
+  adminId: string;
+  adminName: string;
+  orderCode?: string;
+  balanceBefore?: number;
+  balanceAfter?: number;
+}
+
+export interface MemberFinancialSummary {
+  currency: string;
+  totalCommissions: number;
+  totalGifts: number;
+  totalCashPaid: number;
+  totalDeductions: number;
+  availableBalance: number;
+  transactions: MemberFinancialTransaction[];
 }
 
 export interface MemberDashboardResponse {
@@ -292,6 +341,13 @@ export interface MemberDashboardResponse {
   monthlyEarnings: MonthlyEarningsEntry;
   selectedMonthEarnings: MonthlyEarningsEntry;
   totalLifetimeEarnings: number;
+  currency?: string;
+  totalCommissions?: number;
+  totalGifts?: number;
+  totalCashPaid?: number;
+  totalDeductions?: number;
+  availableBalance?: number;
+  transactions?: MemberFinancialTransaction[];
   earningsHistory: MonthlyEarningsEntry[];
   orders: MemberOrder[];
 }
@@ -310,8 +366,28 @@ export interface MemberOverviewRow {
   completedOrders: number;
   cancelledOrders: number;
   monthlyCompletedOrders: number;
-  monthlyEarnings: number;
-  totalEarnings: number;
+  monthlyEarnings?: number;
+  totalEarnings?: number;
+  currency?: string;
+  totalCommissions?: number;
+  totalGifts?: number;
+  totalCashPaid?: number;
+  totalDeductions?: number;
+  availableBalance?: number;
+  earningsHistory?: MonthlyEarningsEntry[];
+}
+
+export interface StaffPersonalFinanceSummary {
+  monthlyEarnings: MonthlyEarningsEntry;
+  selectedMonthEarnings: MonthlyEarningsEntry;
+  totalLifetimeEarnings: number;
+  currency: string;
+  totalCommissions: number;
+  totalGifts: number;
+  totalCashPaid: number;
+  totalDeductions: number;
+  availableBalance: number;
+  transactions: MemberFinancialTransaction[];
   earningsHistory: MonthlyEarningsEntry[];
 }
 
@@ -329,18 +405,31 @@ export interface AdminMembersDashboardResponse {
     submittedOrders: number;
     completedOrders: number;
     cancelledOrders: number;
-    totalRewardsPaid: number;
+    totalRewardsPaid?: number;
+    totalGiftsPaid?: number;
+    totalCashPaid?: number;
+    totalDeductions?: number;
+    totalAvailableBalance?: number;
   };
   membersOverview: MemberOverviewRow[];
+  myFinance?: StaffPersonalFinanceSummary;
 }
 
 export interface MemberDetailResponse {
   member: DashboardAccount;
   currentMonth: string;
   selectedMonth: string;
-  monthlyEarnings: MonthlyEarningsEntry;
-  totalEarnings: number;
-  earningsHistory: MonthlyEarningsEntry[];
+  financialRestricted?: boolean;
+  monthlyEarnings?: MonthlyEarningsEntry;
+  totalEarnings?: number;
+  currency?: string;
+  totalCommissions?: number;
+  totalGifts?: number;
+  totalCashPaid?: number;
+  totalDeductions?: number;
+  availableBalance?: number;
+  transactions?: MemberFinancialTransaction[];
+  earningsHistory?: MonthlyEarningsEntry[];
   orders: MemberOrder[];
   allOrdersCount: number;
 }
@@ -392,6 +481,7 @@ export interface Customer {
   email?: string;
   address: string;
   notes?: string;
+  accountPassword?: string;
   totalOrders?: number;
   totalSpent?: number;
   archived?: boolean;
@@ -408,6 +498,30 @@ export interface InvoiceItem {
   unitPriceIqd: number;
   totalUsd: number;
   totalIqd: number;
+  // Optional internal pricing fields for manually added invoice product rows (same mechanism as Add Order)
+  shippingWeightKg?: number;
+  costPriceUsd?: number;
+  costPriceIqd?: number;
+  costExchangeRate?: number;
+  costSourceCurrency?: 'USD' | 'IQD';
+  sellingPriceUsd?: number;
+  sellingPriceIqd?: number;
+  sellingExchangeRate?: number;
+  sellingSourceCurrency?: 'USD' | 'IQD';
+  costShippingFeeUsd?: number;
+  costShippingFeeIqd?: number;
+  costShippingExchangeRate?: number;
+  costShippingSourceCurrency?: 'USD' | 'IQD';
+  sellShippingFeeUsd?: number;
+  sellShippingFeeIqd?: number;
+  sellShippingExchangeRate?: number;
+  sellShippingSourceCurrency?: 'USD' | 'IQD';
+  shippingFee?: number;
+  shippingFeeIqd?: number;
+  discountUsd?: number;
+  discountIqd?: number;
+  discountExchangeRate?: number;
+  discountSourceCurrency?: 'USD' | 'IQD';
 }
 
 export interface InvoicePaymentEntry {
@@ -418,6 +532,20 @@ export interface InvoicePaymentEntry {
   exchangeRate: number;
   paidAt: string; // Real-time ISO date-time string
   adminNote: string; // Admin-only note (never shown on customer invoice)
+}
+
+export interface InvoiceRefundEntry {
+  id: string;
+  refundRef: string; // Sequential reference e.g. REF-2026-0001
+  amountUsd: number;
+  amountIqd: number;
+  exchangeRate: number; // Manual USD/IQD exchange rate (internal Admin record only)
+  reason: string; // Customer-visible refund reason (e.g. Missing Item)
+  refundedAt: string; // Real-time ISO date-time string
+  adminNote: string; // Admin-only note (never shown on customer invoice)
+  adminId?: string;
+  adminName?: string;
+  clientRequestId?: string;
 }
 
 export type WhatsAppDeliveryStatus =
@@ -473,6 +601,9 @@ export interface AdminInvoice {
   remainingBalanceIqd: number;
   paymentMode?: 'partial' | 'full';
   payments?: InvoicePaymentEntry[];
+  refunds?: InvoiceRefundEntry[];
+  totalRefundedUsd?: number;
+  totalRefundedIqd?: number;
   notes: string;
   lastWhatsAppStatus?: WhatsAppDeliveryStatus;
   lastWhatsAppSentAt?: string;

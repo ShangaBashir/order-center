@@ -89,7 +89,7 @@ const buildBackup = async () => {
     orders = await Order.find().lean();
     customers = await Customer.find().lean();
     websiteContent = await WebsiteContent.findOne({ contentKey: 'main_website_content' }).lean();
-    users = await User.find().select('-password -resetPasswordCode -resetPasswordExpires').lean();
+    users = await User.find().select('-password -savedPasswordEnc -resetPasswordCode -resetPasswordExpires').lean();
     websiteContentHistory = await WebsiteContentHistory.find().sort({ createdAt: -1 }).lean();
     const Settings = (await import('./models/Settings')).default;
     settings = await Settings.findOne({ key: 'main' }).lean();
@@ -102,7 +102,8 @@ const buildBackup = async () => {
     websiteContent = memoryStore.getWebsiteContent();
   }
   // Belt and braces: strip secret fields again whatever the source was
-  users = users.map(({ password, resetPasswordCode, resetPasswordExpires, ...safe }: any) => safe);
+  users = users.map(({ password, savedPasswordEnc, resetPasswordCode, resetPasswordExpires, ...safe }: any) => safe);
+  customers = customers.map(({ accountPassword, ...safe }: any) => safe);
 
   return {
     version: '1.0.0',
@@ -155,10 +156,12 @@ const PORT = process.env.PORT || 5000;
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27017/global-order';
 
 import { migrateAllOrderStatuses } from './migrateStatuses';
+import { resumeLinkedWhatsAppIfSaved } from './services/whatsappWebService';
 
 const startServer = () => {
   app.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`Order Center Backend API running on http://localhost:${PORT}`);
+    resumeLinkedWhatsAppIfSaved();
   });
 };
 

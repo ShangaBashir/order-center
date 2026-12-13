@@ -8,6 +8,30 @@ export interface IInvoiceItem {
   unitPriceIqd: number;
   totalUsd: number;
   totalIqd: number;
+  // Optional internal pricing fields for manually added invoice product rows (same mechanism as Add Order)
+  shippingWeightKg?: number;
+  costPriceUsd?: number;
+  costPriceIqd?: number;
+  costExchangeRate?: number;
+  costSourceCurrency?: 'USD' | 'IQD';
+  sellingPriceUsd?: number;
+  sellingPriceIqd?: number;
+  sellingExchangeRate?: number;
+  sellingSourceCurrency?: 'USD' | 'IQD';
+  costShippingFeeUsd?: number;
+  costShippingFeeIqd?: number;
+  costShippingExchangeRate?: number;
+  costShippingSourceCurrency?: 'USD' | 'IQD';
+  sellShippingFeeUsd?: number;
+  sellShippingFeeIqd?: number;
+  sellShippingExchangeRate?: number;
+  sellShippingSourceCurrency?: 'USD' | 'IQD';
+  shippingFee?: number;
+  shippingFeeIqd?: number;
+  discountUsd?: number;
+  discountIqd?: number;
+  discountExchangeRate?: number;
+  discountSourceCurrency?: 'USD' | 'IQD';
 }
 
 export interface IInvoicePaymentEntry {
@@ -18,6 +42,20 @@ export interface IInvoicePaymentEntry {
   exchangeRate: number;
   paidAt: string; // ISO date-time string
   adminNote: string; // Internal admin-only note (never shown on customer invoice)
+}
+
+export interface IInvoiceRefundEntry {
+  id: string;
+  refundRef: string; // Sequential reference e.g. REF-2026-0001
+  amountUsd: number;
+  amountIqd: number;
+  exchangeRate: number; // Manual USD/IQD exchange rate (internal Admin record only)
+  reason: string; // Customer-visible refund reason (e.g. Missing Item)
+  refundedAt: string; // ISO date-time string
+  adminNote: string; // Internal admin-only note (never shown on customer A4 invoice)
+  adminId?: string;
+  adminName?: string;
+  clientRequestId?: string;
 }
 
 export interface IInvoice {
@@ -40,6 +78,9 @@ export interface IInvoice {
   remainingBalanceIqd: number;
   paymentMode?: 'partial' | 'full';
   payments?: IInvoicePaymentEntry[];
+  refunds?: IInvoiceRefundEntry[];
+  totalRefundedUsd?: number;
+  totalRefundedIqd?: number;
   pdfShareToken?: string;
   notes: string;
   createdAt?: Date | string;
@@ -55,6 +96,29 @@ const invoiceItemSchema = new mongoose.Schema(
     unitPriceIqd: { type: Number, required: true, min: 0, default: 0 },
     totalUsd: { type: Number, required: true, min: 0, default: 0 },
     totalIqd: { type: Number, required: true, min: 0, default: 0 },
+    shippingWeightKg: { type: Number, min: 0 },
+    costPriceUsd: { type: Number, min: 0 },
+    costPriceIqd: { type: Number, min: 0 },
+    costExchangeRate: { type: Number, min: 1 },
+    costSourceCurrency: { type: String, enum: ['USD', 'IQD'] },
+    sellingPriceUsd: { type: Number, min: 0 },
+    sellingPriceIqd: { type: Number, min: 0 },
+    sellingExchangeRate: { type: Number, min: 1 },
+    sellingSourceCurrency: { type: String, enum: ['USD', 'IQD'] },
+    costShippingFeeUsd: { type: Number, min: 0 },
+    costShippingFeeIqd: { type: Number, min: 0 },
+    costShippingExchangeRate: { type: Number, min: 1 },
+    costShippingSourceCurrency: { type: String, enum: ['USD', 'IQD'] },
+    sellShippingFeeUsd: { type: Number, min: 0 },
+    sellShippingFeeIqd: { type: Number, min: 0 },
+    sellShippingExchangeRate: { type: Number, min: 1 },
+    sellShippingSourceCurrency: { type: String, enum: ['USD', 'IQD'] },
+    shippingFee: { type: Number, min: 0 },
+    shippingFeeIqd: { type: Number, min: 0 },
+    discountUsd: { type: Number, min: 0 },
+    discountIqd: { type: Number, min: 0 },
+    discountExchangeRate: { type: Number, min: 1 },
+    discountSourceCurrency: { type: String, enum: ['USD', 'IQD'] },
   },
   { _id: false }
 );
@@ -68,6 +132,23 @@ const invoicePaymentEntrySchema = new mongoose.Schema(
     exchangeRate: { type: Number, required: true, min: 1, default: 1500 },
     paidAt: { type: String, required: true, trim: true },
     adminNote: { type: String, default: '', trim: true },
+  },
+  { _id: false }
+);
+
+const invoiceRefundEntrySchema = new mongoose.Schema(
+  {
+    id: { type: String, required: true, trim: true },
+    refundRef: { type: String, required: true, trim: true },
+    amountUsd: { type: Number, required: true, min: 0.01 },
+    amountIqd: { type: Number, required: true, min: 0, default: 0 },
+    exchangeRate: { type: Number, required: true, min: 1, default: 1500 },
+    reason: { type: String, required: true, trim: true },
+    refundedAt: { type: String, required: true, trim: true },
+    adminNote: { type: String, default: '', trim: true },
+    adminId: { type: String, default: '', trim: true },
+    adminName: { type: String, default: '', trim: true },
+    clientRequestId: { type: String, default: '', trim: true },
   },
   { _id: false }
 );
@@ -93,6 +174,9 @@ const invoiceSchema = new mongoose.Schema(
     remainingBalanceIqd: { type: Number, default: 0 },
     paymentMode: { type: String, enum: ['partial', 'full'], default: 'partial' },
     payments: { type: [invoicePaymentEntrySchema], default: [] },
+    refunds: { type: [invoiceRefundEntrySchema], default: [] },
+    totalRefundedUsd: { type: Number, default: 0, min: 0 },
+    totalRefundedIqd: { type: Number, default: 0, min: 0 },
     pdfShareToken: { type: String, default: '', index: true },
     notes: { type: String, default: '' },
   },

@@ -3,7 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import mongoose from 'mongoose';
-import Invoice, { IInvoice, IInvoiceItem, IInvoicePaymentEntry } from '../models/Invoice';
+import Invoice, { IInvoice, IInvoiceItem, IInvoicePaymentEntry, IInvoiceRefundEntry } from '../models/Invoice';
 import Customer from '../models/Customer';
 import { memoryStore } from '../memoryStore';
 import { adminOnly, AuthRequest } from '../middleware/auth';
@@ -18,6 +18,11 @@ import {
   sendWhatsAppPdfDocument,
   uploadPdfToWhatsAppMedia,
 } from '../services/whatsappCloudService';
+import {
+  getLinkedWhatsAppStatus,
+  isLinkedWhatsAppConnected,
+  sendInvoicePdfViaLinkedWhatsApp,
+} from '../services/whatsappWebService';
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
@@ -99,6 +104,56 @@ function writeLocalInvoices(list: IInvoice[]) {
   } catch (e) {
     console.error('Failed to persist local invoices:', e);
   }
+}
+
+const toAsciiDigits = (value: string) =>
+  value
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const normalizeInvoiceLookupKey = (raw: string): string =>
+  toAsciiDigits(String(raw || ''))
+    .trim()
+    .replace(/^#+/, '')
+    .replace(/^inv[-#\s]*/i, '')
+    .trim()
+    .toLowerCase();
+
+/**
+ * Finds an invoice by its Invoice ID (supports optional leading "#", "INV-", and Arabic/Persian digits).
+ * Queries MongoDB when connected, or falls back to the local dev invoice store when offline.
+ */
+export async function findInvoiceByInvoiceId(rawId: string): Promise<IInvoice | null> {
+  const cleanedRaw = toAsciiDigits(String(rawId || '')).trim();
+  const stripped = normalizeInvoiceLookupKey(cleanedRaw);
+  if (!stripped) return null;
+
+  if (isDbConnected()) {
+    try {
+      const candidates = Array.from(new Set([cleanedRaw, stripped, `#${stripped}`].filter(Boolean)));
+      const orClauses: any[] = candidates.map((c) => ({
+        invoiceId: new RegExp(`^${escapeRegex(c)}$`, 'i'),
+      }));
+      const doc: any = await Invoice.findOne({ $or: orClauses }).lean();
+      return doc || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  const list = readLocalInvoices();
+  return (
+    list.find((inv) => {
+      const storedRaw = toAsciiDigits(String(inv.invoiceId || '')).trim().toLowerCase();
+      const storedKey = normalizeInvoiceLookupKey(storedRaw);
+      return (
+        storedRaw === cleanedRaw.toLowerCase() ||
+        storedKey === stripped
+      );
+    }) || null
+  );
 }
 
 const cleanPhoneTail = (p?: string) => String(p || '').replace(/\D/g, '').slice(-10);
@@ -313,6 +368,12 @@ async function buildValidatedInvoicePayload(
     return { ok: false, message: 'At least one product row is required.' };
   }
 
+  const parseOptionalRate = (v: unknown): number => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 1 && n <= 1000000 ? n : exchangeRate;
+  };
+  const parseSourceCurrency = (v: unknown): 'USD' | 'IQD' => (v === 'IQD' ? 'IQD' : 'USD');
+
   const cleanItems: IInvoiceItem[] = [];
   for (let i = 0; i < body.items.length; i++) {
     const row = body.items[i] || {};
@@ -324,6 +385,131 @@ async function buildValidatedInvoicePayload(
     if (!Number.isFinite(qty) || qty <= 0) {
       return { ok: false, message: `Product #${i + 1}: Quantity must be greater than 0.` };
     }
+    const sourceOrderId =
+      typeof row.sourceOrderId === 'string' && row.sourceOrderId.trim() ? row.sourceOrderId.trim() : '';
+
+    const hasManualPricing =
+      !sourceOrderId &&
+      (row.costPriceUsd !== undefined ||
+        row.sellingPriceUsd !== undefined ||
+        row.costShippingFeeUsd !== undefined ||
+        row.sellShippingFeeUsd !== undefined ||
+        row.discountUsd !== undefined ||
+        row.shippingWeightKg !== undefined);
+
+    if (hasManualPricing) {
+      const weightKg = parseNonNegative(row.shippingWeightKg);
+      if (weightKg === null) {
+        return { ok: false, message: `Product #${i + 1}: Shipping Quantity (kg) must be a valid non-negative number.` };
+      }
+
+      const costRate = parseOptionalRate(row.costExchangeRate);
+      const sellRate = parseOptionalRate(row.sellingExchangeRate);
+      const costShipRate = parseOptionalRate(row.costShippingExchangeRate);
+      const sellShipRate = parseOptionalRate(row.sellShippingExchangeRate);
+      const discRate = parseOptionalRate(row.discountExchangeRate);
+
+      const costUsd = parseNonNegative(row.costPriceUsd);
+      const costIqdRaw =
+        row.costPriceIqd !== undefined && row.costPriceIqd !== '' ? parseNonNegative(row.costPriceIqd) : null;
+      const sellUsd = parseNonNegative(row.sellingPriceUsd ?? row.unitPriceUsd);
+      const sellIqdRaw =
+        row.sellingPriceIqd !== undefined && row.sellingPriceIqd !== ''
+          ? parseNonNegative(row.sellingPriceIqd)
+          : row.unitPriceIqd !== undefined && row.unitPriceIqd !== ''
+            ? parseNonNegative(row.unitPriceIqd)
+            : null;
+      const costShipUsd = parseNonNegative(row.costShippingFeeUsd);
+      const costShipIqdRaw =
+        row.costShippingFeeIqd !== undefined && row.costShippingFeeIqd !== ''
+          ? parseNonNegative(row.costShippingFeeIqd)
+          : null;
+      const sellShipUsd = parseNonNegative(row.sellShippingFeeUsd);
+      const sellShipIqdRaw =
+        row.sellShippingFeeIqd !== undefined && row.sellShippingFeeIqd !== ''
+          ? parseNonNegative(row.sellShippingFeeIqd)
+          : null;
+      const itemDiscUsd = parseNonNegative(row.discountUsd);
+      const itemDiscIqdRaw =
+        row.discountIqd !== undefined && row.discountIqd !== '' ? parseNonNegative(row.discountIqd) : null;
+
+      if (
+        costUsd === null ||
+        (row.costPriceIqd !== undefined && row.costPriceIqd !== '' && costIqdRaw === null) ||
+        sellUsd === null ||
+        sellIqdRaw === null && ((row.sellingPriceIqd !== undefined && row.sellingPriceIqd !== '') || (row.unitPriceIqd !== undefined && row.unitPriceIqd !== '')) ||
+        costShipUsd === null ||
+        (row.costShippingFeeIqd !== undefined && row.costShippingFeeIqd !== '' && costShipIqdRaw === null) ||
+        sellShipUsd === null ||
+        (row.sellShippingFeeIqd !== undefined && row.sellShippingFeeIqd !== '' && sellShipIqdRaw === null) ||
+        itemDiscUsd === null ||
+        (row.discountIqd !== undefined && row.discountIqd !== '' && itemDiscIqdRaw === null)
+      ) {
+        return { ok: false, message: `Product #${i + 1}: Pricing fields must be valid non-negative numbers.` };
+      }
+
+      const finalCostUsd = round2(costUsd);
+      const finalCostIqd = costIqdRaw !== null ? Math.round(costIqdRaw) : Math.round(finalCostUsd * costRate);
+      const finalUnitUsd = round2(sellUsd);
+      const finalUnitIqd = sellIqdRaw !== null ? Math.round(sellIqdRaw) : Math.round(finalUnitUsd * sellRate);
+      const finalCostShipUnitUsd = round2(costShipUsd);
+      const finalCostShipUnitIqd =
+        costShipIqdRaw !== null ? Math.round(costShipIqdRaw) : Math.round(finalCostShipUnitUsd * costShipRate);
+      const finalSellShipUnitUsd = round2(sellShipUsd);
+      const finalSellShipUnitIqd =
+        sellShipIqdRaw !== null ? Math.round(sellShipIqdRaw) : Math.round(finalSellShipUnitUsd * sellShipRate);
+      const finalDiscUsd = round2(itemDiscUsd);
+      const finalDiscIqd = itemDiscIqdRaw !== null ? Math.round(itemDiscIqdRaw) : Math.round(finalDiscUsd * discRate);
+
+      const weightMult = weightKg > 0 ? weightKg : 1;
+      const shippingTotalUsd = round2(weightMult * finalSellShipUnitUsd);
+      const shippingTotalIqd = Math.round(weightMult * finalSellShipUnitIqd);
+
+      const grossLineUsd = round2(qty * finalUnitUsd + shippingTotalUsd);
+      if (finalDiscUsd > grossLineUsd + 0.01) {
+        return {
+          ok: false,
+          message: `Product #${i + 1}: Discount cannot exceed the product total (Selling Subtotal + Shipping Fee).`,
+        };
+      }
+
+      const totalUsd = grossLineUsd;
+      const totalIqd = Math.round(qty * finalUnitIqd + shippingTotalIqd);
+
+      cleanItems.push({
+        productName,
+        quantity: Math.round(qty * 1000) / 1000,
+        unitPriceUsd: finalUnitUsd,
+        unitPriceIqd: finalUnitIqd,
+        totalUsd,
+        totalIqd,
+        shippingWeightKg: Math.round(weightKg * 1000) / 1000,
+        costPriceUsd: finalCostUsd,
+        costPriceIqd: finalCostIqd,
+        costExchangeRate: costRate,
+        costSourceCurrency: parseSourceCurrency(row.costSourceCurrency),
+        sellingPriceUsd: finalUnitUsd,
+        sellingPriceIqd: finalUnitIqd,
+        sellingExchangeRate: sellRate,
+        sellingSourceCurrency: parseSourceCurrency(row.sellingSourceCurrency),
+        costShippingFeeUsd: finalCostShipUnitUsd,
+        costShippingFeeIqd: finalCostShipUnitIqd,
+        costShippingExchangeRate: costShipRate,
+        costShippingSourceCurrency: parseSourceCurrency(row.costShippingSourceCurrency),
+        sellShippingFeeUsd: finalSellShipUnitUsd,
+        sellShippingFeeIqd: finalSellShipUnitIqd,
+        sellShippingExchangeRate: sellShipRate,
+        sellShippingSourceCurrency: parseSourceCurrency(row.sellShippingSourceCurrency),
+        shippingFee: shippingTotalUsd,
+        shippingFeeIqd: shippingTotalIqd,
+        discountUsd: finalDiscUsd,
+        discountIqd: finalDiscIqd,
+        discountExchangeRate: discRate,
+        discountSourceCurrency: parseSourceCurrency(row.discountSourceCurrency),
+      });
+      continue;
+    }
+
     const unitUsd = parseNonNegative(row.unitPriceUsd);
     const unitIqdRaw = row.unitPriceIqd !== undefined && row.unitPriceIqd !== '' ? parseNonNegative(row.unitPriceIqd) : null;
     if (unitUsd === null || (row.unitPriceIqd !== undefined && row.unitPriceIqd !== '' && unitIqdRaw === null)) {
@@ -335,9 +521,7 @@ async function buildValidatedInvoicePayload(
     const totalIqd = Math.round(qty * finalUnitIqd);
 
     cleanItems.push({
-      ...(typeof row.sourceOrderId === 'string' && row.sourceOrderId.trim()
-        ? { sourceOrderId: row.sourceOrderId.trim() }
-        : {}),
+      ...(sourceOrderId ? { sourceOrderId } : {}),
       productName,
       quantity: Math.round(qty * 1000) / 1000,
       unitPriceUsd: finalUnitUsd,
@@ -390,6 +574,12 @@ async function buildValidatedInvoicePayload(
     payments = parsed.entries;
   }
 
+  const existingRefunds: IInvoiceRefundEntry[] = Array.isArray(existingInvoice?.refunds)
+    ? existingInvoice!.refunds
+    : [];
+  const totalRefundedUsd = round2(existingRefunds.reduce((s, r) => s + (Number(r.amountUsd) || 0), 0));
+  const totalRefundedIqd = Math.round(existingRefunds.reduce((s, r) => s + (Number(r.amountIqd) || 0), 0));
+
   return {
     ok: true,
     data: {
@@ -411,6 +601,9 @@ async function buildValidatedInvoicePayload(
       remainingBalanceIqd,
       paymentMode,
       payments,
+      refunds: existingRefunds,
+      totalRefundedUsd,
+      totalRefundedIqd,
       notes: typeof body.notes === 'string' ? body.notes.trim() : '',
     },
   };
@@ -826,6 +1019,242 @@ router.put('/:id/payments', adminOnly, async (req: AuthRequest, res: Response) =
   }
 });
 
+// Per-invoice async mutex for recording customer refunds atomically
+const invoiceRefundLocks = new Map<string, Promise<void>>();
+async function withInvoiceRefundLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = invoiceRefundLocks.get(key) || Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => next);
+  invoiceRefundLocks.set(key, chained);
+
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (invoiceRefundLocks.get(key) === chained) {
+      invoiceRefundLocks.delete(key);
+    }
+  }
+}
+
+async function generateNextRefundRef(dateIso?: string): Promise<string> {
+  const d = dateIso ? new Date(dateIso) : new Date();
+  const year = !isNaN(d.getTime()) ? d.getFullYear() : new Date().getFullYear();
+
+  const usedRefs = new Set<string>();
+  let totalExisting = 0;
+
+  if (isDbConnected()) {
+    const docs = await Invoice.find({ 'refunds.0': { $exists: true } }, { refunds: 1 }).lean();
+    for (const doc of docs as any[]) {
+      for (const r of doc.refunds || []) {
+        totalExisting += 1;
+        if (r.refundRef) usedRefs.add(String(r.refundRef));
+      }
+    }
+  } else {
+    for (const inv of readLocalInvoices()) {
+      for (const r of inv.refunds || []) {
+        totalExisting += 1;
+        if (r.refundRef) usedRefs.add(String(r.refundRef));
+      }
+    }
+  }
+
+  let seq = totalExisting + 1;
+  let candidate = `REF-${year}-${String(seq).padStart(4, '0')}`;
+  while (usedRefs.has(candidate)) {
+    seq += 1;
+    candidate = `REF-${year}-${String(seq).padStart(4, '0')}`;
+  }
+  return candidate;
+}
+
+// POST /api/invoices/:id/refunds - Record a customer refund against an existing invoice (Admin ONLY)
+// Preserves original payment records, does NOT treat refund as unpaid balance, and reduces net retained & profit once.
+router.post('/:id/refunds', adminOnly, async (req: AuthRequest, res: Response) => {
+  const rawId = req.params.id.trim();
+  const body = req.body || {};
+
+  try {
+    const result = await withInvoiceRefundLock(rawId, async () => {
+      let existing: any = null;
+      if (isDbConnected()) {
+        if (mongoose.Types.ObjectId.isValid(rawId)) {
+          existing = await Invoice.findById(rawId).lean();
+        }
+        if (!existing) {
+          existing = await Invoice.findOne({ invoiceId: rawId }).lean();
+        }
+      } else {
+        const list = readLocalInvoices();
+        existing = list.find((inv) => inv._id === rawId || inv.invoiceId === rawId) || null;
+      }
+
+      if (!existing) {
+        return { statusCode: 404, error: 'Invoice not found.' };
+      }
+
+      const existingRefunds: IInvoiceRefundEntry[] = Array.isArray(existing.refunds) ? existing.refunds : [];
+      const clientRequestId = typeof body.clientRequestId === 'string' ? body.clientRequestId.trim() : '';
+
+      if (clientRequestId) {
+        const dup = existingRefunds.find((r) => r.clientRequestId === clientRequestId);
+        if (dup) {
+          return {
+            statusCode: 200,
+            duplicate: true,
+            refund: dup,
+            invoice: existing,
+          };
+        }
+      }
+
+      const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (!reason) {
+        return { statusCode: 400, error: 'Please provide a refund reason (e.g. Missing Item).' };
+      }
+
+      const fallbackRate = Number(existing.exchangeRate) >= 1 ? Number(existing.exchangeRate) : 1500;
+      const rawRate = body.exchangeRate !== undefined && body.exchangeRate !== '' ? Number(body.exchangeRate) : fallbackRate;
+      if (!Number.isFinite(rawRate) || rawRate < 1 || rawRate > 1000000) {
+        return { statusCode: 400, error: 'Exchange rate must be a valid number between 1 and 1,000,000 IQD per $1.' };
+      }
+      const exchangeRate = Math.round(rawRate * 100) / 100;
+
+      const rawUsd = body.amountUsd !== undefined && body.amountUsd !== '' ? Number(body.amountUsd) : null;
+      const rawIqd = body.amountIqd !== undefined && body.amountIqd !== '' ? Number(body.amountIqd) : null;
+
+      let amountUsd = 0;
+      let amountIqd = 0;
+      if (rawUsd !== null && Number.isFinite(rawUsd) && rawUsd > 0) {
+        amountUsd = round2(rawUsd);
+        amountIqd = rawIqd !== null && Number.isFinite(rawIqd) && rawIqd > 0 ? Math.round(rawIqd) : Math.round(amountUsd * exchangeRate);
+      } else if (rawIqd !== null && Number.isFinite(rawIqd) && rawIqd > 0) {
+        amountIqd = Math.round(rawIqd);
+        amountUsd = round2(amountIqd / exchangeRate);
+      } else {
+        return { statusCode: 400, error: 'Refund amount must be a positive number greater than 0.' };
+      }
+
+      if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+        return { statusCode: 400, error: 'Refund amount must be greater than $0.00.' };
+      }
+
+      // Calculate Total Payments Received (preserving original payment entries) and Net Payments Retained
+      const recordedPayments = Array.isArray(existing.payments) ? existing.payments : [];
+      const totalPaidUsd =
+        recordedPayments.length > 0
+          ? round2(recordedPayments.reduce((s: number, p: any) => s + (Number(p.amountUsd) || 0), 0))
+          : round2(Number(existing.advancePaymentUsd) || 0);
+      const alreadyRefundedUsd = round2(
+        existingRefunds.reduce((s: number, r: any) => s + (Number(r.amountUsd) || 0), 0)
+      );
+      const netRetainedUsd = Math.max(0, round2(totalPaidUsd - alreadyRefundedUsd));
+
+      if (amountUsd > netRetainedUsd + 0.005) {
+        return {
+          statusCode: 400,
+          error:
+            netRetainedUsd <= 0
+              ? 'No net customer payments retained to refund. Record a customer payment first.'
+              : `Refund amount ($${amountUsd.toFixed(2)}) cannot exceed Net Payments Retained ($${netRetainedUsd.toFixed(2)}).`,
+        };
+      }
+
+      const rawRefundedAt = typeof body.refundedAt === 'string' && body.refundedAt.trim() ? body.refundedAt.trim() : new Date().toISOString();
+      const parsedDate = new Date(rawRefundedAt);
+      const refundedAt = !isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : new Date().toISOString();
+
+      const refundRef = await generateNextRefundRef(refundedAt);
+      const adminNote = typeof body.adminNote === 'string' ? body.adminNote.trim() : '';
+      const adminId = String(req.user?.id || 'admin_1');
+      const adminName = String(req.user?.name || req.user?.email || 'Admin');
+
+      const newRefund: IInvoiceRefundEntry = {
+        id: `ref_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+        refundRef,
+        amountUsd,
+        amountIqd,
+        exchangeRate,
+        reason,
+        refundedAt,
+        adminNote,
+        adminId,
+        adminName,
+        ...(clientRequestId ? { clientRequestId } : {}),
+      };
+
+      const nextRefunds = [...existingRefunds, newRefund];
+      const totalRefundedUsd = round2(nextRefunds.reduce((s, r) => s + (Number(r.amountUsd) || 0), 0));
+      const totalRefundedIqd = Math.round(nextRefunds.reduce((s, r) => s + (Number(r.amountIqd) || 0), 0));
+
+      // IMPORTANT: Do NOT alter payments[], advancePaymentUsd, or remainingBalanceUsd.
+      // Refunds reduce Net Payments Retained and Admin Net Profit once without turning a paid invoice into unpaid debt.
+      let updated: any = null;
+      if (isDbConnected()) {
+        updated = await Invoice.findByIdAndUpdate(
+          existing._id,
+          {
+            $set: {
+              refunds: nextRefunds,
+              totalRefundedUsd,
+              totalRefundedIqd,
+            },
+          },
+          { new: true, runValidators: true }
+        ).lean();
+      } else {
+        const list = readLocalInvoices();
+        const idx = list.findIndex((inv) => inv._id === existing._id || inv.invoiceId === existing.invoiceId);
+        if (idx !== -1) {
+          updated = {
+            ...list[idx],
+            refunds: nextRefunds,
+            totalRefundedUsd,
+            totalRefundedIqd,
+            updatedAt: new Date().toISOString(),
+          };
+          const nextList = [...list];
+          nextList[idx] = updated;
+          writeLocalInvoices(nextList);
+        }
+      }
+
+      if (!updated) {
+        return { statusCode: 404, error: 'Invoice not found.' };
+      }
+
+      return {
+        statusCode: 201,
+        duplicate: false,
+        refund: newRefund,
+        invoice: updated,
+      };
+    });
+
+    if ('error' in result && result.error) {
+      return res.status(result.statusCode).json({ message: result.error });
+    }
+
+    return res.status(result.statusCode).json({
+      duplicate: result.duplicate,
+      message: result.duplicate
+        ? `Refund ${result.refund?.refundRef} was already recorded.`
+        : `Customer refund ${result.refund?.refundRef} (−$${Number(result.refund?.amountUsd || 0).toFixed(2)}) recorded on Invoice #${result.invoice?.invoiceId}.`,
+      refund: result.refund,
+      invoice: result.invoice,
+    });
+  } catch (err: any) {
+    console.error('Error recording customer refund:', err);
+    return res.status(500).json({ message: 'Failed to record customer refund.' });
+  }
+});
+
 // POST /api/invoices/:id/send-whatsapp
 // Fully automated 1-click official Meta WhatsApp Business Cloud API PDF sender.
 // 1. Retrieves invoice & customer's registered WhatsApp number from database
@@ -883,14 +1312,13 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
   const sentBy = req.user?.email || req.user?.id || 'admin';
 
   try {
-    // Hydrate with live Customer record from database so we always use the customer's registered phone
-    const [invoice] = await hydrateInvoicesWithLiveCustomers([found]);
+    // Load registered customer record once so we always use the customer's live registered phone
     let registeredCustomer: any = null;
     const custList: any[] = isDbConnected()
       ? await Customer.find().lean()
       : memoryStore.getAllCustomers();
 
-    const invCid = String(invoice.customerId || '').trim().toLowerCase();
+    const invCid = String(found.customerId || '').trim().toLowerCase();
     if (invCid) {
       registeredCustomer =
         custList.find(
@@ -899,13 +1327,23 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
             String(c._id || '').trim().toLowerCase() === invCid
         ) || null;
     }
-    if (!registeredCustomer && invoice.customerName) {
-      const nameKey = String(invoice.customerName).trim().toLowerCase();
+    if (!registeredCustomer && found.customerName) {
+      const nameKey = String(found.customerName).trim().toLowerCase();
       const matchesByName = custList.filter((c) => String(c.name || '').trim().toLowerCase() === nameKey);
       if (matchesByName.length === 1) {
         registeredCustomer = matchesByName[0];
       }
     }
+
+    const invoice = registeredCustomer
+      ? {
+          ...found,
+          customerId: registeredCustomer.customerId || found.customerId,
+          customerName: registeredCustomer.name || found.customerName,
+          customerPhone: registeredCustomer.phone || found.customerPhone,
+          customerAddress: registeredCustomer.address || found.customerAddress,
+        }
+      : found;
 
     const customerId = String(registeredCustomer?.customerId || invoice.customerId || '').trim();
     const customerName = String(registeredCustomer?.name || invoice.customerName || '').trim();
@@ -941,9 +1379,12 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
       });
     }
 
-    if (!isWhatsAppCloudConfigured()) {
-      const notConfiguredMsg =
-        'WhatsApp Business Cloud API is not configured on the backend. Add WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID to backend/.env and restart the server.';
+    const linkedConnected = isLinkedWhatsAppConnected();
+    const cloudConfigured = isWhatsAppCloudConfigured();
+
+    if (!linkedConnected && !cloudConfigured) {
+      const linkedStatus = getLinkedWhatsAppStatus();
+      const notConnectedMsg = `Your WhatsApp (${linkedStatus.defaultSenderPhone}) is not connected yet. Click "Connect WhatsApp" to link your phone via QR code or pairing code.`;
       const failLog = await createWhatsAppLog({
         invoiceId: invoice.invoiceId,
         invoiceDbId: String(invoice._id || ''),
@@ -956,22 +1397,112 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
         messageType: 'document',
         templateName: '',
         status: 'failed',
-        errorCode: 'WHATSAPP_NOT_CONFIGURED',
-        errorMessage: notConfiguredMsg,
+        errorCode: 'WHATSAPP_NOT_CONNECTED',
+        errorMessage: notConnectedMsg,
         sentBy,
         sentAt,
-        statusHistory: [{ status: 'failed', timestamp: sentAt, errorCode: 'WHATSAPP_NOT_CONFIGURED', errorMessage: notConfiguredMsg }],
+        statusHistory: [{ status: 'failed', timestamp: sentAt, errorCode: 'WHATSAPP_NOT_CONNECTED', errorMessage: notConnectedMsg }],
       });
       return res.status(503).json({
-        code: 'WHATSAPP_NOT_CONFIGURED',
-        message: notConfiguredMsg,
+        code: 'WHATSAPP_NOT_CONNECTED',
+        needsWhatsAppLink: true,
+        message: notConnectedMsg,
         retryable: true,
         log: failLog,
       });
     }
 
-    // Generate or retrieve the Kurdish A4 PDF purely on the backend (no download to admin's computer)
-    const { buffer: pdfBuffer, filename } = await getOrGenerateInvoicePdf(invoice);
+    // Prefer the exact browser-rendered Kurdish A4 PDF when provided by the admin dashboard
+    // (guarantees pixel-perfect Kurdish HarfBuzz/BiDi shaping identical to Download PDF & Preview A4).
+    // Fall back to the backend PDFKit generator if no client PDF payload was sent.
+    let pdfBuffer: Buffer;
+    let filename: string;
+    const rawPdfBase64 = typeof req.body?.pdfBase64 === 'string' ? req.body.pdfBase64 : '';
+    const cleanPdfBase64 = rawPdfBase64.replace(/^data:application\/pdf;base64,/i, '').trim();
+    const clientPdfBuffer = cleanPdfBase64.length >= 100 ? Buffer.from(cleanPdfBase64, 'base64') : null;
+    const hasValidClientPdf =
+      Boolean(clientPdfBuffer && clientPdfBuffer.length >= 100 && clientPdfBuffer.subarray(0, 5).toString('ascii') === '%PDF-');
+
+    if (hasValidClientPdf && clientPdfBuffer) {
+      pdfBuffer = clientPdfBuffer;
+      const requestedName = String(req.body?.filename || `Invoice_${invoice.invoiceId}.pdf`)
+        .replace(/[^\w.\-\u0600-\u06FF]+/g, '_');
+      filename = requestedName.toLowerCase().endsWith('.pdf') ? requestedName : `${requestedName}.pdf`;
+    } else {
+      const generated = await getOrGenerateInvoicePdf(invoice);
+      pdfBuffer = generated.buffer;
+      filename = generated.filename;
+    }
+
+    // Primary path when user's own WhatsApp number (+964 751 194 6651) is linked via Linked Devices
+    if (linkedConnected) {
+      const directResult = await sendInvoicePdfViaLinkedWhatsApp({
+        recipientPhone: phoneResult.e164Digits,
+        pdfBuffer,
+        filename,
+        customerName,
+        invoiceId: invoice.invoiceId,
+      });
+
+      if (!directResult.ok) {
+        const failLog = await createWhatsAppLog({
+          invoiceId: invoice.invoiceId,
+          invoiceDbId: String(invoice._id || ''),
+          customerId,
+          customerName,
+          recipientPhone: phoneResult.e164Digits,
+          whatsappMessageId: '',
+          mediaId: '',
+          filename,
+          messageType: 'document',
+          templateName: '',
+          status: 'failed',
+          errorCode: directResult.code,
+          errorMessage: directResult.message,
+          sentBy,
+          sentAt,
+          statusHistory: [{ status: 'failed', timestamp: sentAt, errorCode: directResult.code, errorMessage: directResult.message }],
+        });
+        return res.status(directResult.code === 'RECIPIENT_NOT_ON_WHATSAPP' ? 400 : 502).json({
+          code: directResult.code,
+          needsWhatsAppLink: directResult.code === 'WHATSAPP_NOT_CONNECTED',
+          message: directResult.message,
+          retryable: directResult.code !== 'RECIPIENT_NOT_ON_WHATSAPP',
+          log: failLog,
+        });
+      }
+
+      recentWhatsAppSendAt.set(lockKey, Date.now());
+      const successLog = await createWhatsAppLog({
+        invoiceId: invoice.invoiceId,
+        invoiceDbId: String(invoice._id || ''),
+        customerId,
+        customerName,
+        recipientPhone: phoneResult.e164Digits,
+        whatsappMessageId: directResult.whatsappMessageId,
+        mediaId: '',
+        filename,
+        messageType: 'document',
+        templateName: '',
+        status: 'sent',
+        errorCode: '',
+        errorMessage: '',
+        sentBy,
+        sentAt,
+        statusHistory: [{ status: 'sent', timestamp: sentAt }],
+      });
+
+      return res.json({
+        ok: true,
+        message: `Invoice PDF sent directly from ${directResult.senderPhone} via WhatsApp.`,
+        deliveryStatus: 'sent',
+        whatsappMessageId: directResult.whatsappMessageId,
+        senderPhone: directResult.senderPhone,
+        recipientPhone: phoneResult.e164Digits,
+        filename,
+        log: successLog,
+      });
+    }
 
     // Step 1: Upload PDF via official Meta WhatsApp Media API
     const uploadResult = await uploadPdfToWhatsAppMedia(pdfBuffer, filename);

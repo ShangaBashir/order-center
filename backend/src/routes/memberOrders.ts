@@ -4,8 +4,9 @@ import mongoose from 'mongoose';
 import MemberOrder from '../models/MemberOrder';
 import MemberReward from '../models/MemberReward';
 import MemberSettings from '../models/MemberSettings';
+import MemberTransaction from '../models/MemberTransaction';
 import { AuthRequest, requireDashboardRoles, getEffectiveRole } from '../middleware/auth';
-import { memberStore, MemberOrderData, MemberSettingsData } from '../memberStore';
+import { memberStore, MemberOrderData, MemberSettingsData, MemberTransactionData } from '../memberStore';
 import { memberRealtimeHub } from '../memberRealtime';
 import { findDashboardAccountById, listDashboardAccounts } from './members';
 import {
@@ -15,6 +16,17 @@ import {
   getSmtpConfig,
   MemberOrderEmailNotificationResult,
 } from '../utils/mailer';
+import {
+  notifyActiveMembersOnNewOrder,
+  MemberOrderWhatsAppSummary,
+} from '../services/memberOrderNotificationService';
+import {
+  notifyMemberCommissionCredited,
+  notifyMemberGiftAdded,
+  notifyMemberManualDeduction,
+  notifyMemberFullBalancePaid,
+  MemberFinancialWhatsAppResult,
+} from '../services/memberFinancialNotificationService';
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
@@ -156,6 +168,157 @@ async function fetchAllRewards(): Promise<any[]> {
   return memberStore.getAllRewards();
 }
 
+async function fetchAllTransactions(): Promise<any[]> {
+  if (isDbConnected()) {
+    return await MemberTransaction.find().sort({ createdAt: -1 }).lean();
+  }
+  return memberStore.getAllTransactions();
+}
+
+async function findTransactionByClientRequestId(clientRequestId: string): Promise<any | null> {
+  if (!clientRequestId) return null;
+  if (isDbConnected()) {
+    return await MemberTransaction.findOne({ clientRequestId }).lean();
+  }
+  return memberStore.findTransactionByClientRequestId(clientRequestId);
+}
+
+async function generateMemberTransactionId(): Promise<string> {
+  const year = new Date().getFullYear();
+  if (isDbConnected()) {
+    const count = await MemberTransaction.countDocuments();
+    let seq = count + 1;
+    let candidate = `MTX-${year}-${String(seq).padStart(5, '0')}`;
+    while (await MemberTransaction.exists({ transactionId: candidate })) {
+      seq += 1;
+      candidate = `MTX-${year}-${String(seq).padStart(5, '0')}`;
+    }
+    return candidate;
+  }
+  const existing = memberStore.getAllTransactions();
+  let seq = existing.length + 1;
+  let candidate = `MTX-${year}-${String(seq).padStart(5, '0')}`;
+  while (existing.some(t => t.transactionId === candidate)) {
+    seq += 1;
+    candidate = `MTX-${year}-${String(seq).padStart(5, '0')}`;
+  }
+  return candidate;
+}
+
+// Per-member async mutex to serialize gift/cash payment operations and prevent race conditions
+const memberFinanceLocks = new Map<string, Promise<void>>();
+async function withMemberFinanceLock<T>(memberId: string, fn: () => Promise<T>): Promise<T> {
+  const key = String(memberId);
+  const prev = memberFinanceLocks.get(key) || Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const chained = prev.then(() => next);
+  memberFinanceLocks.set(key, chained);
+
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (memberFinanceLocks.get(key) === chained) {
+      memberFinanceLocks.delete(key);
+    }
+  }
+}
+
+export interface UnifiedMemberFinancialTransaction {
+  transactionId: string;
+  memberId: string;
+  type: 'Commission' | 'Gift' | 'Cash Payment' | 'Manual Deduction';
+  paymentMode?: 'partial' | 'full';
+  amount: number;
+  currency: string;
+  note: string;
+  createdAt: string;
+  adminId: string;
+  adminName: string;
+  orderCode?: string;
+  balanceBefore?: number;
+  balanceAfter?: number;
+}
+
+function computeMemberFinancialSummary(memberId: string, allRewards: any[], allTransactions: any[]) {
+  const targetId = String(memberId);
+  const memberRewards = allRewards.filter(r => String(r.memberId) === targetId);
+  const memberTxs = allTransactions.filter(t => String(t.memberId) === targetId);
+
+  const totalCommissions = memberRewards.reduce(
+    (sum, r) => sum + Number(r.amount || REWARD_PER_COMPLETED_ORDER),
+    0
+  );
+  const totalGifts = memberTxs
+    .filter(t => t.type === 'Gift')
+    .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+  const totalCashPaid = memberTxs
+    .filter(t => t.type === 'Cash Payment')
+    .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+  const totalDeductions = memberTxs
+    .filter(t => t.type === 'Manual Deduction')
+    .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+
+  // Available Balance = Total Earned Commissions + Total Gifts - Total Cash Payments - Manual Deductions
+  const availableBalance =
+    Math.round((totalCommissions + totalGifts - totalCashPaid - totalDeductions) * 100) / 100;
+
+  const commissionHistory: UnifiedMemberFinancialTransaction[] = memberRewards.map(r => ({
+    transactionId: r.orderCode ? `COM-${r.orderCode}` : `COM-${String(r._id || '').slice(-6)}`,
+    memberId: targetId,
+    type: 'Commission',
+    amount: Number(r.amount || REWARD_PER_COMPLETED_ORDER),
+    currency: r.currency || 'IQD',
+    note: r.orderCode ? `Order ${r.orderCode} completed commission` : 'Order completed commission',
+    createdAt: r.approvedAt
+      ? new Date(r.approvedAt).toISOString()
+      : r.createdAt
+      ? new Date(r.createdAt).toISOString()
+      : new Date().toISOString(),
+    adminId: String(r.approvedById || ''),
+    adminName: r.approvedByName || 'Admin',
+    orderCode: r.orderCode || undefined,
+  }));
+
+  const txHistory: UnifiedMemberFinancialTransaction[] = memberTxs.map(t => ({
+    transactionId: t.transactionId || String(t._id),
+    memberId: targetId,
+    type:
+      t.type === 'Cash Payment'
+        ? 'Cash Payment'
+        : t.type === 'Manual Deduction'
+        ? 'Manual Deduction'
+        : 'Gift',
+    paymentMode: t.paymentMode === 'full' || t.paymentMode === 'partial' ? t.paymentMode : undefined,
+    amount: Number(t.amount || 0),
+    currency: t.currency || 'IQD',
+    note: t.note || '',
+    createdAt: t.createdAt ? new Date(t.createdAt).toISOString() : new Date().toISOString(),
+    adminId: String(t.adminId || ''),
+    adminName: t.adminName || 'Admin',
+    balanceBefore: typeof t.balanceBefore === 'number' ? t.balanceBefore : undefined,
+    balanceAfter: typeof t.balanceAfter === 'number' ? t.balanceAfter : undefined,
+  }));
+
+  const transactions = [...commissionHistory, ...txHistory].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
+  return {
+    currency: 'IQD',
+    totalCommissions,
+    totalGifts,
+    totalCashPaid,
+    totalDeductions,
+    availableBalance,
+    transactions,
+  };
+}
+
 function buildMonthlyEarningsHistory(rewards: any[], memberId: string, includeMonth?: string) {
   const map = new Map<string, { month: string; completedOrders: number; earnings: number }>();
 
@@ -188,9 +351,10 @@ router.get('/dashboard', requireDashboardRoles('admin', 'staff', 'member'), asyn
     const requestedMonth = String(req.query.month || currentMonth).trim();
     const selectedMonth = /^\d{4}-\d{2}$/.test(requestedMonth) ? requestedMonth : currentMonth;
 
-    const [allOrders, allRewards, liveSettings] = await Promise.all([
+    const [allOrders, allRewards, allTransactions, liveSettings] = await Promise.all([
       fetchAllOrders(),
       fetchAllRewards(),
+      fetchAllTransactions(),
       getLiveMemberSettings(),
     ]);
     const currentRewardPerOrder = liveSettings.rewardPerOrder;
@@ -228,6 +392,7 @@ router.get('/dashboard', requireDashboardRoles('admin', 'staff', 'member'), asyn
       const totalLifetimeEarnings = allRewards
         .filter(r => String(r.memberId) === userId)
         .reduce((sum, r) => sum + Number(r.amount || REWARD_PER_COMPLETED_ORDER), 0);
+      const finance = computeMemberFinancialSummary(userId, allRewards, allTransactions);
 
       return res.json({
         role: 'member',
@@ -238,35 +403,32 @@ router.get('/dashboard', requireDashboardRoles('admin', 'staff', 'member'), asyn
         monthlyEarnings: currentMonthEntry,
         selectedMonthEarnings: selectedMonthEntry,
         totalLifetimeEarnings,
+        currency: finance.currency,
+        totalCommissions: finance.totalCommissions,
+        totalGifts: finance.totalGifts,
+        totalCashPaid: finance.totalCashPaid,
+        totalDeductions: finance.totalDeductions,
+        availableBalance: finance.availableBalance,
+        transactions: finance.transactions,
         earningsHistory,
         orders: myOrders,
       });
     }
 
-    // Admin sees Members & Staff overview; Staff sees Members overview
-    const members = await listDashboardAccounts(role === 'admin' ? ['member', 'staff'] : ['member']);
+    // Admin sees full Members & Staff overview with financial balances;
+    // Staff sees operational Members overview (NO other users' financials) + Staff's OWN personal financial summary.
+    const isAdminActor = role === 'admin';
+    const members = await listDashboardAccounts(isAdminActor ? ['member', 'staff'] : ['member']);
     const monthSet = new Set<string>([currentMonth, selectedMonth]);
     allRewards.forEach(r => { if (r.month) monthSet.add(r.month); });
     allOrders.forEach(o => { if (o.createdAt) monthSet.add(getMonthKey(o.createdAt)); });
-
-    const overallStats = {
-      totalMembers: members.length,
-      totalOrders: allOrders.length,
-      pendingOrders: allOrders.filter(o => o.status === 'Pending').length,
-      acceptedOrders: allOrders.filter(o => o.status === 'Accepted').length,
-      submittedOrders: allOrders.filter(o => o.status === 'Submitted').length,
-      completedOrders: allOrders.filter(o => o.status === 'Completed').length,
-      cancelledOrders: allOrders.filter(o => o.status === 'Cancelled').length,
-      totalRewardsPaid: allRewards.reduce((sum, r) => sum + Number(r.amount || REWARD_PER_COMPLETED_ORDER), 0),
-    };
 
     const membersOverview = members.map(m => {
       const mOrders = allOrders.filter(o => String(o.assignedMemberId) === m.id || String(o.acceptedById) === m.id);
       const mRewards = allRewards.filter(r => String(r.memberId) === m.id);
       const monthRewards = mRewards.filter(r => (r.month || getMonthKey(r.approvedAt)) === selectedMonth);
-      const earningsHistory = buildMonthlyEarningsHistory(mRewards, m.id, selectedMonth);
 
-      return {
+      const baseRow = {
         memberId: m.id,
         name: m.name,
         email: m.email,
@@ -280,11 +442,79 @@ router.get('/dashboard', requireDashboardRoles('admin', 'staff', 'member'), asyn
         completedOrders: mOrders.filter(o => o.status === 'Completed').length,
         cancelledOrders: mOrders.filter(o => o.status === 'Cancelled').length,
         monthlyCompletedOrders: monthRewards.length,
+      };
+
+      if (!isAdminActor) {
+        return baseRow;
+      }
+
+      const earningsHistory = buildMonthlyEarningsHistory(mRewards, m.id, selectedMonth);
+      const finance = computeMemberFinancialSummary(m.id, allRewards, allTransactions);
+
+      return {
+        ...baseRow,
         monthlyEarnings: monthRewards.reduce((sum, r) => sum + Number(r.amount || REWARD_PER_COMPLETED_ORDER), 0),
         totalEarnings: mRewards.reduce((sum, r) => sum + Number(r.amount || REWARD_PER_COMPLETED_ORDER), 0),
+        currency: finance.currency,
+        totalCommissions: finance.totalCommissions,
+        totalGifts: finance.totalGifts,
+        totalCashPaid: finance.totalCashPaid,
+        totalDeductions: finance.totalDeductions,
+        availableBalance: finance.availableBalance,
         earningsHistory,
       };
     });
+
+    const baseOverallStats = {
+      totalMembers: members.length,
+      totalOrders: allOrders.length,
+      pendingOrders: allOrders.filter(o => o.status === 'Pending').length,
+      acceptedOrders: allOrders.filter(o => o.status === 'Accepted').length,
+      submittedOrders: allOrders.filter(o => o.status === 'Submitted').length,
+      completedOrders: allOrders.filter(o => o.status === 'Completed').length,
+      cancelledOrders: allOrders.filter(o => o.status === 'Cancelled').length,
+    };
+
+    const overallStats = isAdminActor
+      ? {
+          ...baseOverallStats,
+          totalRewardsPaid: allRewards.reduce((sum, r) => sum + Number(r.amount || REWARD_PER_COMPLETED_ORDER), 0),
+          totalGiftsPaid: membersOverview.reduce((sum, m: any) => sum + Number(m.totalGifts || 0), 0),
+          totalCashPaid: membersOverview.reduce((sum, m: any) => sum + Number(m.totalCashPaid || 0), 0),
+          totalDeductions: membersOverview.reduce((sum, m: any) => sum + Number(m.totalDeductions || 0), 0),
+          totalAvailableBalance: membersOverview.reduce((sum, m: any) => sum + Number(m.availableBalance || 0), 0),
+        }
+      : baseOverallStats;
+
+    // Staff's OWN personal earnings, available balance, and transaction history
+    let myFinance: any = undefined;
+    if (role === 'staff') {
+      const myEarningsHistory = buildMonthlyEarningsHistory(allRewards, userId, selectedMonth);
+      const myCurrentMonth = myEarningsHistory.find(h => h.month === currentMonth) || {
+        month: currentMonth,
+        completedOrders: 0,
+        earnings: 0,
+      };
+      const mySelectedMonth = myEarningsHistory.find(h => h.month === selectedMonth) || {
+        month: selectedMonth,
+        completedOrders: 0,
+        earnings: 0,
+      };
+      const staffFinance = computeMemberFinancialSummary(userId, allRewards, allTransactions);
+      myFinance = {
+        monthlyEarnings: myCurrentMonth,
+        selectedMonthEarnings: mySelectedMonth,
+        totalLifetimeEarnings: staffFinance.totalCommissions,
+        currency: staffFinance.currency,
+        totalCommissions: staffFinance.totalCommissions,
+        totalGifts: staffFinance.totalGifts,
+        totalCashPaid: staffFinance.totalCashPaid,
+        totalDeductions: staffFinance.totalDeductions,
+        availableBalance: staffFinance.availableBalance,
+        transactions: staffFinance.transactions,
+        earningsHistory: myEarningsHistory,
+      };
+    }
 
     return res.json({
       role,
@@ -294,36 +524,40 @@ router.get('/dashboard', requireDashboardRoles('admin', 'staff', 'member'), asyn
       rewardPerOrder: currentRewardPerOrder,
       overallStats,
       membersOverview,
+      ...(myFinance ? { myFinance } : {}),
     });
   } catch (err: any) {
     return res.status(500).json({ message: 'Failed to load members dashboard: ' + err.message });
   }
 });
 
-// 2. GET /api/member-orders/members/:memberId - Detailed Member / Staff View (Admin & Staff only)
+// 2. GET /api/member-orders/members/:memberId - Detailed Member / Staff View (Admin sees financials; Staff sees own financials or other members' orders only)
 router.get('/members/:memberId', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
   try {
     const actorRole = getEffectiveRole(req.user);
+    const actorId = String(req.user?.id || '');
     const memberId = String(req.params.memberId || '').trim();
     const member = await findDashboardAccountById(memberId);
+    const isSelf = memberId === actorId;
     const allowedTarget =
-      member && (member.role === 'member' || (actorRole === 'admin' && member.role === 'staff'));
+      member && (member.role === 'member' || (actorRole === 'admin' && member.role === 'staff') || isSelf);
     if (!allowedTarget) {
       return res.status(404).json({ message: 'Member not found.' });
     }
+
+    const canViewFinancials = actorRole === 'admin' || isSelf;
 
     const currentMonth = getMonthKey();
     const requestedMonth = String(req.query.month || currentMonth).trim();
     const statusFilter = String(req.query.status || 'ALL').trim();
 
-    const [allOrders, allRewards, liveSettings] = await Promise.all([
+    const [allOrders, allRewards, allTransactions, liveSettings] = await Promise.all([
       fetchAllOrders(),
       fetchAllRewards(),
+      fetchAllTransactions(),
       getLiveMemberSettings(),
     ]);
     const memberOrders = allOrders.filter(o => String(o.assignedMemberId) === memberId || String(o.acceptedById) === memberId);
-    const memberRewards = allRewards.filter(r => String(r.memberId) === memberId);
-    const earningsHistory = buildMonthlyEarningsHistory(memberRewards, memberId, requestedMonth);
 
     const filteredOrders = memberOrders.filter(o => {
       const matchesStatus = statusFilter === 'ALL' || o.status === statusFilter;
@@ -331,6 +565,23 @@ router.get('/members/:memberId', requireDashboardRoles('admin', 'staff'), async 
       const matchesMonth = !requestedMonth || requestedMonth === 'ALL' || orderMonth === requestedMonth;
       return matchesStatus && matchesMonth;
     });
+
+    if (!canViewFinancials) {
+      // Staff cannot view other members' financial balances, commissions, gifts, deductions, or transaction history
+      const safeOrders = filteredOrders.map(({ rewardAmount, ...rest }) => rest);
+      return res.json({
+        member,
+        currentMonth,
+        selectedMonth: requestedMonth,
+        financialRestricted: true,
+        orders: safeOrders,
+        allOrdersCount: memberOrders.length,
+      });
+    }
+
+    const memberRewards = allRewards.filter(r => String(r.memberId) === memberId);
+    const earningsHistory = buildMonthlyEarningsHistory(memberRewards, memberId, requestedMonth);
+    const finance = computeMemberFinancialSummary(memberId, allRewards, allTransactions);
 
     const selectedMonthEntry = earningsHistory.find(h => h.month === requestedMonth) || {
       month: requestedMonth,
@@ -345,12 +596,506 @@ router.get('/members/:memberId', requireDashboardRoles('admin', 'staff'), async 
       rewardPerOrder: liveSettings.rewardPerOrder,
       monthlyEarnings: selectedMonthEntry,
       totalEarnings: memberRewards.reduce((sum, r) => sum + Number(r.amount || REWARD_PER_COMPLETED_ORDER), 0),
+      currency: finance.currency,
+      totalCommissions: finance.totalCommissions,
+      totalGifts: finance.totalGifts,
+      totalCashPaid: finance.totalCashPaid,
+      totalDeductions: finance.totalDeductions,
+      availableBalance: finance.availableBalance,
+      transactions: finance.transactions,
       earningsHistory,
       orders: filteredOrders,
       allOrdersCount: memberOrders.length,
     });
   } catch (err: any) {
     return res.status(500).json({ message: 'Failed to load member details: ' + err.message });
+  }
+});
+
+// 2a-1. POST /api/member-orders/members/:memberId/gift - Add Gift / Bonus (Admin ONLY)
+router.post('/members/:memberId/gift', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const memberId = String(req.params.memberId || '').trim();
+    const member = await findDashboardAccountById(memberId);
+    if (!member || (member.role !== 'member' && member.role !== 'staff')) {
+      return res.status(404).json({ message: 'Member account not found.' });
+    }
+
+    const rawAmount = Number(req.body?.amount);
+    const amount = Math.round(rawAmount * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ message: 'Gift amount must be a positive number greater than 0.' });
+    }
+
+    const note = String(req.body?.note || '').trim();
+    if (!note) {
+      return res.status(400).json({ message: 'Please enter a note/reason for this gift or bonus.' });
+    }
+
+    const currency = String(req.body?.currency || 'IQD').trim().toUpperCase() || 'IQD';
+    if (currency !== 'IQD') {
+      return res.status(400).json({ message: 'Member accounts use IQD currency.' });
+    }
+
+    const clientRequestId = String(req.body?.clientRequestId || '').trim() || undefined;
+    const adminId = String(req.user?.id || 'admin_1');
+    const adminName = String(req.user?.name || req.user?.email || 'Admin');
+
+    const result = await withMemberFinanceLock(memberId, async () => {
+      if (clientRequestId) {
+        const existingTx = await findTransactionByClientRequestId(clientRequestId);
+        if (existingTx) {
+          const [allRewards, allTransactions] = await Promise.all([
+            fetchAllRewards(),
+            fetchAllTransactions(),
+          ]);
+          return {
+            duplicate: true,
+            transaction: existingTx,
+            financialSummary: computeMemberFinancialSummary(memberId, allRewards, allTransactions),
+          };
+        }
+      }
+
+      const [allRewards, allTransactions] = await Promise.all([
+        fetchAllRewards(),
+        fetchAllTransactions(),
+      ]);
+      const beforeSummary = computeMemberFinancialSummary(memberId, allRewards, allTransactions);
+      const balanceBefore = beforeSummary.availableBalance;
+      const balanceAfter = Math.round((balanceBefore + amount) * 100) / 100;
+      const transactionId = await generateMemberTransactionId();
+
+      let savedTx: any;
+      if (isDbConnected()) {
+        const doc = await MemberTransaction.create({
+          transactionId,
+          ...(clientRequestId ? { clientRequestId } : {}),
+          memberId,
+          memberName: member.name,
+          memberEmail: member.email || '',
+          type: 'Gift',
+          paymentMode: '',
+          amount,
+          currency,
+          note,
+          balanceBefore,
+          balanceAfter,
+          adminId,
+          adminName,
+        });
+        savedTx = doc.toObject();
+      } else {
+        savedTx = memberStore.addTransaction({
+          transactionId,
+          ...(clientRequestId ? { clientRequestId } : {}),
+          memberId,
+          memberName: member.name,
+          memberEmail: member.email || '',
+          type: 'Gift',
+          paymentMode: '',
+          amount,
+          currency,
+          note,
+          balanceBefore,
+          balanceAfter,
+          adminId,
+          adminName,
+        });
+      }
+
+      const updatedTransactions = [savedTx, ...allTransactions];
+      const financialSummary = computeMemberFinancialSummary(memberId, allRewards, updatedTransactions);
+
+      return {
+        duplicate: false,
+        transaction: savedTx,
+        financialSummary,
+      };
+    });
+
+    let whatsappNotification: MemberFinancialWhatsAppResult | undefined;
+    if (!result.duplicate) {
+      memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [memberId], {
+        type: 'MEMBER_FINANCE_UPDATED',
+        memberId,
+      });
+
+      // MESSAGE B — Gift / Bonus WhatsApp notification (non-blocking, idempotent by transactionId)
+      whatsappNotification = await notifyMemberGiftAdded({
+        transactionId: String(result.transaction?.transactionId || result.transaction?._id || ''),
+        memberId,
+        memberName: member.name,
+        memberPhone: member.phone,
+        amount,
+        currency,
+        reason: note,
+        newBalance: result.financialSummary.availableBalance,
+        date: result.transaction?.createdAt,
+        triggeredBy: adminName,
+      });
+    }
+
+    return res.status(result.duplicate ? 200 : 201).json({
+      duplicate: result.duplicate,
+      message: result.duplicate
+        ? 'Gift transaction was already recorded.'
+        : `Gift of +${amount.toLocaleString()} ${currency} added to ${member.name}'s balance.`,
+      transaction: result.transaction,
+      financialSummary: result.financialSummary,
+      ...(whatsappNotification ? { whatsappNotification } : {}),
+    });
+  } catch (err: any) {
+    if (err?.code === 11000 && req.body?.clientRequestId) {
+      const existingTx = await findTransactionByClientRequestId(String(req.body.clientRequestId));
+      const [allRewards, allTransactions] = await Promise.all([fetchAllRewards(), fetchAllTransactions()]);
+      return res.status(200).json({
+        duplicate: true,
+        message: 'Gift transaction was already recorded.',
+        transaction: existingTx,
+        financialSummary: computeMemberFinancialSummary(String(req.params.memberId), allRewards, allTransactions),
+      });
+    }
+    return res.status(500).json({ message: 'Failed to add gift: ' + err.message });
+  }
+});
+
+// 2a-2. POST /api/member-orders/members/:memberId/cash-payment - Record Cash Payment (Partial or Full, Admin ONLY)
+router.post('/members/:memberId/cash-payment', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const memberId = String(req.params.memberId || '').trim();
+    const member = await findDashboardAccountById(memberId);
+    if (!member || (member.role !== 'member' && member.role !== 'staff')) {
+      return res.status(404).json({ message: 'Member account not found.' });
+    }
+
+    const mode: 'partial' | 'full' = req.body?.mode === 'full' ? 'full' : 'partial';
+    const currency = String(req.body?.currency || 'IQD').trim().toUpperCase() || 'IQD';
+    if (currency !== 'IQD') {
+      return res.status(400).json({ message: 'Member accounts use IQD currency.' });
+    }
+
+    const customNote = String(req.body?.note || '').trim();
+    const clientRequestId = String(req.body?.clientRequestId || '').trim() || undefined;
+    const adminId = String(req.user?.id || 'admin_1');
+    const adminName = String(req.user?.name || req.user?.email || 'Admin');
+
+    const result = await withMemberFinanceLock(memberId, async () => {
+      if (clientRequestId) {
+        const existingTx = await findTransactionByClientRequestId(clientRequestId);
+        if (existingTx) {
+          const [allRewards, allTransactions] = await Promise.all([
+            fetchAllRewards(),
+            fetchAllTransactions(),
+          ]);
+          return {
+            statusCode: 200,
+            duplicate: true,
+            transaction: existingTx,
+            financialSummary: computeMemberFinancialSummary(memberId, allRewards, allTransactions),
+          };
+        }
+      }
+
+      const [allRewards, allTransactions] = await Promise.all([
+        fetchAllRewards(),
+        fetchAllTransactions(),
+      ]);
+      const beforeSummary = computeMemberFinancialSummary(memberId, allRewards, allTransactions);
+      const balanceBefore = beforeSummary.availableBalance;
+
+      let amount = 0;
+      if (mode === 'full') {
+        if (balanceBefore <= 0) {
+          return {
+            statusCode: 400,
+            error: 'Member has no available balance to pay.',
+          };
+        }
+        amount = balanceBefore;
+      } else {
+        const rawAmount = Number(req.body?.amount);
+        amount = Math.round(rawAmount * 100) / 100;
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return {
+            statusCode: 400,
+            error: 'Cash payment amount must be a positive number greater than 0.',
+          };
+        }
+        if (amount > balanceBefore) {
+          return {
+            statusCode: 400,
+            error: `Cash payment (${amount.toLocaleString()} ${currency}) cannot exceed available balance (${balanceBefore.toLocaleString()} ${currency}).`,
+          };
+        }
+      }
+
+      const balanceAfter = Math.round((balanceBefore - amount) * 100) / 100;
+      const note = customNote || (mode === 'full' ? 'Full cash balance payment' : 'Partial cash payment');
+      const transactionId = await generateMemberTransactionId();
+
+      let savedTx: any;
+      if (isDbConnected()) {
+        const doc = await MemberTransaction.create({
+          transactionId,
+          ...(clientRequestId ? { clientRequestId } : {}),
+          memberId,
+          memberName: member.name,
+          memberEmail: member.email || '',
+          type: 'Cash Payment',
+          paymentMode: mode,
+          amount,
+          currency,
+          note,
+          balanceBefore,
+          balanceAfter,
+          adminId,
+          adminName,
+        });
+        savedTx = doc.toObject();
+      } else {
+        savedTx = memberStore.addTransaction({
+          transactionId,
+          ...(clientRequestId ? { clientRequestId } : {}),
+          memberId,
+          memberName: member.name,
+          memberEmail: member.email || '',
+          type: 'Cash Payment',
+          paymentMode: mode,
+          amount,
+          currency,
+          note,
+          balanceBefore,
+          balanceAfter,
+          adminId,
+          adminName,
+        });
+      }
+
+      const updatedTransactions = [savedTx, ...allTransactions];
+      const financialSummary = computeMemberFinancialSummary(memberId, allRewards, updatedTransactions);
+
+      return {
+        statusCode: 201,
+        duplicate: false,
+        amount,
+        transaction: savedTx,
+        financialSummary,
+      };
+    });
+
+    if ('error' in result && result.error) {
+      return res.status(result.statusCode).json({ message: result.error });
+    }
+
+    let whatsappNotification: MemberFinancialWhatsAppResult | undefined;
+    const paidAmount = Number(result.transaction?.amount || 0);
+    if (!result.duplicate) {
+      memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [memberId], {
+        type: 'MEMBER_FINANCE_UPDATED',
+        memberId,
+      });
+
+      // MESSAGE E — Full Balance Payment ONLY (MESSAGE C for partial cash payments is intentionally REMOVED)
+      if (mode === 'full') {
+        whatsappNotification = await notifyMemberFullBalancePaid({
+          transactionId: String(result.transaction?.transactionId || result.transaction?._id || ''),
+          memberId,
+          memberName: member.name,
+          memberPhone: member.phone,
+          amount: paidAmount,
+          currency,
+          date: result.transaction?.createdAt,
+          triggeredBy: adminName,
+        });
+      }
+    }
+
+    return res.status(result.statusCode).json({
+      duplicate: result.duplicate,
+      message: result.duplicate
+        ? 'Cash payment transaction was already recorded.'
+        : mode === 'full'
+        ? `Full balance cash payment of ${paidAmount.toLocaleString()} ${currency} recorded for ${member.name}. Remaining balance: 0 ${currency}.`
+        : `Cash payment of ${paidAmount.toLocaleString()} ${currency} recorded for ${member.name}.`,
+      transaction: result.transaction,
+      financialSummary: result.financialSummary,
+      ...(whatsappNotification ? { whatsappNotification } : {}),
+    });
+  } catch (err: any) {
+    if (err?.code === 11000 && req.body?.clientRequestId) {
+      const existingTx = await findTransactionByClientRequestId(String(req.body.clientRequestId));
+      const [allRewards, allTransactions] = await Promise.all([fetchAllRewards(), fetchAllTransactions()]);
+      return res.status(200).json({
+        duplicate: true,
+        message: 'Cash payment transaction was already recorded.',
+        transaction: existingTx,
+        financialSummary: computeMemberFinancialSummary(String(req.params.memberId), allRewards, allTransactions),
+      });
+    }
+    return res.status(500).json({ message: 'Failed to record cash payment: ' + err.message });
+  }
+});
+
+// 2a-3. POST /api/member-orders/members/:memberId/deduction - Manual Balance Deduction (Admin ONLY, triggers Message D)
+router.post('/members/:memberId/deduction', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const memberId = String(req.params.memberId || '').trim();
+    const member = await findDashboardAccountById(memberId);
+    if (!member || (member.role !== 'member' && member.role !== 'staff')) {
+      return res.status(404).json({ message: 'Member account not found.' });
+    }
+
+    const rawAmount = Number(req.body?.amount);
+    const amount = Math.round(rawAmount * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ message: 'Deduction amount must be a positive number greater than 0.' });
+    }
+
+    const note = String(req.body?.note || '').trim();
+    if (!note) {
+      return res.status(400).json({ message: 'Please enter a reason/note for this manual balance deduction.' });
+    }
+
+    const currency = String(req.body?.currency || 'IQD').trim().toUpperCase() || 'IQD';
+    if (currency !== 'IQD') {
+      return res.status(400).json({ message: 'Member accounts use IQD currency.' });
+    }
+
+    const clientRequestId = String(req.body?.clientRequestId || '').trim() || undefined;
+    const adminId = String(req.user?.id || 'admin_1');
+    const adminName = String(req.user?.name || req.user?.email || 'Admin');
+
+    const result = await withMemberFinanceLock(memberId, async () => {
+      if (clientRequestId) {
+        const existingTx = await findTransactionByClientRequestId(clientRequestId);
+        if (existingTx) {
+          const [allRewards, allTransactions] = await Promise.all([
+            fetchAllRewards(),
+            fetchAllTransactions(),
+          ]);
+          return {
+            statusCode: 200,
+            duplicate: true,
+            transaction: existingTx,
+            financialSummary: computeMemberFinancialSummary(memberId, allRewards, allTransactions),
+          };
+        }
+      }
+
+      const [allRewards, allTransactions] = await Promise.all([
+        fetchAllRewards(),
+        fetchAllTransactions(),
+      ]);
+      const beforeSummary = computeMemberFinancialSummary(memberId, allRewards, allTransactions);
+      const balanceBefore = beforeSummary.availableBalance;
+
+      if (amount > balanceBefore) {
+        return {
+          statusCode: 400,
+          error: `Deduction (${amount.toLocaleString()} ${currency}) cannot exceed available balance (${balanceBefore.toLocaleString()} ${currency}).`,
+        };
+      }
+
+      const balanceAfter = Math.round((balanceBefore - amount) * 100) / 100;
+      const transactionId = await generateMemberTransactionId();
+
+      let savedTx: any;
+      if (isDbConnected()) {
+        const doc = await MemberTransaction.create({
+          transactionId,
+          ...(clientRequestId ? { clientRequestId } : {}),
+          memberId,
+          memberName: member.name,
+          memberEmail: member.email || '',
+          type: 'Manual Deduction',
+          paymentMode: '',
+          amount,
+          currency,
+          note,
+          balanceBefore,
+          balanceAfter,
+          adminId,
+          adminName,
+        });
+        savedTx = doc.toObject();
+      } else {
+        savedTx = memberStore.addTransaction({
+          transactionId,
+          ...(clientRequestId ? { clientRequestId } : {}),
+          memberId,
+          memberName: member.name,
+          memberEmail: member.email || '',
+          type: 'Manual Deduction',
+          paymentMode: '',
+          amount,
+          currency,
+          note,
+          balanceBefore,
+          balanceAfter,
+          adminId,
+          adminName,
+        });
+      }
+
+      const updatedTransactions = [savedTx, ...allTransactions];
+      const financialSummary = computeMemberFinancialSummary(memberId, allRewards, updatedTransactions);
+
+      return {
+        statusCode: 201,
+        duplicate: false,
+        transaction: savedTx,
+        financialSummary,
+      };
+    });
+
+    if ('error' in result && result.error) {
+      return res.status(result.statusCode).json({ message: result.error });
+    }
+
+    let whatsappNotification: MemberFinancialWhatsAppResult | undefined;
+    if (!result.duplicate) {
+      memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [memberId], {
+        type: 'MEMBER_FINANCE_UPDATED',
+        memberId,
+      });
+
+      // MESSAGE D — Manual Balance Deduction WhatsApp notification (NEVER sent for cash payments)
+      whatsappNotification = await notifyMemberManualDeduction({
+        transactionId: String(result.transaction?.transactionId || result.transaction?._id || ''),
+        memberId,
+        memberName: member.name,
+        memberPhone: member.phone,
+        amount,
+        currency,
+        reason: note,
+        newBalance: Number(result.financialSummary?.availableBalance ?? 0),
+        date: result.transaction?.createdAt,
+        triggeredBy: adminName,
+      });
+    }
+
+    return res.status(result.statusCode).json({
+      duplicate: result.duplicate,
+      message: result.duplicate
+        ? 'Manual deduction transaction was already recorded.'
+        : `Deducted ${amount.toLocaleString()} ${currency} from ${member.name}'s balance.`,
+      transaction: result.transaction,
+      financialSummary: result.financialSummary,
+      ...(whatsappNotification ? { whatsappNotification } : {}),
+    });
+  } catch (err: any) {
+    if (err?.code === 11000 && req.body?.clientRequestId) {
+      const existingTx = await findTransactionByClientRequestId(String(req.body.clientRequestId));
+      const [allRewards, allTransactions] = await Promise.all([fetchAllRewards(), fetchAllTransactions()]);
+      return res.status(200).json({
+        duplicate: true,
+        message: 'Manual deduction transaction was already recorded.',
+        transaction: existingTx,
+        financialSummary: computeMemberFinancialSummary(String(req.params.memberId), allRewards, allTransactions),
+      });
+    }
+    return res.status(500).json({ message: 'Failed to deduct balance: ' + err.message });
   }
 });
 
@@ -466,8 +1211,8 @@ router.post('/settings/email/verify-code', requireDashboardRoles('admin', 'staff
   }
 });
 
-// 2f. PUT /api/member-orders/settings/reward - Update member reward amount per completed order (Admin & Staff)
-router.put('/settings/reward', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+// 2f. PUT /api/member-orders/settings/reward - Update member reward amount per completed order (Admin ONLY)
+router.put('/settings/reward', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
   try {
     const rawAmount = Number(req.body?.rewardPerOrder);
     if (!Number.isFinite(rawAmount) || rawAmount < 0) {
@@ -482,18 +1227,8 @@ router.put('/settings/reward', requireDashboardRoles('admin', 'staff'), async (r
       updatedBy: actorName,
     });
 
-    // Update current month completed orders & rewards to the new amount while keeping previous months untouched
-    if (isDbConnected()) {
-      await Promise.all([
-        MemberReward.updateMany({ month: currentMonth }, { $set: { amount: rewardPerOrder } }),
-        MemberOrder.updateMany(
-          { status: 'Completed', rewardMonth: currentMonth },
-          { $set: { rewardAmount: rewardPerOrder } }
-        ),
-      ]);
-    } else {
-      memberStore.updateCurrentMonthRewards(currentMonth, rewardPerOrder);
-    }
+    // Apply new reward rate strictly to future sale confirmations & completions;
+    // never overwrite or recalculate previously sold / rewarded historical records.
 
     memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff', 'member'], [], {
       type: 'MEMBER_SETTINGS_UPDATED',
@@ -504,7 +1239,7 @@ router.put('/settings/reward', requireDashboardRoles('admin', 'staff'), async (r
       senderEmailVerified: updated.senderEmailVerified,
       rewardPerOrder: updated.rewardPerOrder,
       currentMonth,
-      message: `Member reward updated to ${updated.rewardPerOrder.toLocaleString()} IQD for ${currentMonth} and all upcoming orders (previous months unchanged).`,
+      message: `Member reward rate updated to ${updated.rewardPerOrder.toLocaleString()} IQD for all future sales and completions (historical rewards preserved).`,
     });
   } catch (err: any) {
     return res.status(500).json({ message: 'Failed to update reward setting: ' + err.message });
@@ -613,7 +1348,8 @@ router.post('/', requireDashboardRoles('admin', 'staff'), async (req: AuthReques
     const { photo, link, note, assignedMemberId, contactName, contactPhone, socialMediaLink } = req.body;
     const cleanMemberId = String(assignedMemberId || '').trim();
     const cleanPhoto = String(photo || '').trim();
-    const cleanLink = String(link || '').trim();
+    const rawLink = String(link || '').trim();
+    const cleanLink = rawLink && !/^https?:\/\//i.test(rawLink) ? `https://${rawLink}` : rawLink;
     const cleanNote = String(note || '').trim();
     const cleanContactName = String(contactName || '').trim();
     const cleanContactPhone = String(contactPhone || '').trim();
@@ -623,14 +1359,8 @@ router.post('/', requireDashboardRoles('admin', 'staff'), async (req: AuthReques
     if (!cleanPhoto) {
       return res.status(400).json({ message: 'Please upload a photo for the order.' });
     }
-    if (!cleanLink) {
-      return res.status(400).json({ message: 'Please provide a website link for the order.' });
-    }
-    if (!/^https?:\/\//i.test(cleanLink)) {
-      return res.status(400).json({ message: 'Link must be a valid URL starting with http:// or https://' });
-    }
 
-    let member: { id: string; name: string; email: string } | null = null;
+    let member: { id: string; name: string; email: string; phone?: string; isActive?: boolean; role?: string } | null = null;
     if (cleanMemberId) {
       const found = await findDashboardAccountById(cleanMemberId);
       if (!found || found.role !== 'member') {
@@ -773,15 +1503,62 @@ router.post('/', requireDashboardRoles('admin', 'staff'), async (req: AuthReques
       emailNotification.error = mailErr?.message || 'Email notification dispatch failed.';
     }
 
-    return res.status(201).json({ ...created, emailNotification });
+    // Automatically notify eligible active members via the connected Order Center WhatsApp account
+    let whatsappNotification: MemberOrderWhatsAppSummary = {
+      triggered: false,
+      totalEligible: 0,
+      sentCount: 0,
+      failedCount: 0,
+      skippedCount: 0,
+    };
+    try {
+      const eligibleWaMembers = member
+        ? [member]
+        : (await listDashboardAccounts(['member', 'staff'])).filter(
+            m => m.isActive !== false && m.id !== actorId
+          );
+      const waOrigin = String(
+        process.env.PUBLIC_APP_URL || req.headers.origin || process.env.FRONTEND_URL || 'https://ordercenteriq.com'
+      ).replace(/\/$/, '');
+      whatsappNotification = await notifyActiveMembersOnNewOrder({
+        order: created,
+        members: eligibleWaMembers,
+        memberOrderUrl: `${waOrigin}/admin/members/orders`,
+        triggeredBy: actorName,
+      });
+    } catch (waErr: any) {
+      console.error('Non-blocking member order WhatsApp notification error:', waErr);
+      whatsappNotification = {
+        triggered: true,
+        totalEligible: 0,
+        sentCount: 0,
+        failedCount: 0,
+        skippedCount: 0,
+        reason: 'NOTIFICATION_ERROR',
+      };
+    }
+
+    return res.status(201).json({ ...created, emailNotification, whatsappNotification });
   } catch (err: any) {
     return res.status(500).json({ message: 'Failed to create member order: ' + err.message });
   }
 });
 
-// 5. POST /api/member-orders/:id/accept - Member accepts an available Pending order (atomic single-accept)
-router.post('/:id/accept', requireDashboardRoles('member'), async (req: AuthRequest, res: Response) => {
+const MAX_REACCEPTS_AFTER_ADMIN_CANCEL = 2;
+
+const getMemberAdminCancelCount = (order: any, memberId: string): number => {
+  if (!order || !memberId) return 0;
+  const map = order.adminCancelCountsByMember;
+  if (map && typeof map === 'object') {
+    return Number(map[memberId] || 0);
+  }
+  return 0;
+};
+
+// 5. POST /api/member-orders/:id/accept - Eligible Staff or Member accepts an available Pending order (Admin cannot accept; atomic single-accept, NO commission on accept)
+router.post('/:id/accept', requireDashboardRoles('staff', 'member'), async (req: AuthRequest, res: Response) => {
   try {
+    const actorRole = getEffectiveRole(req.user) as 'staff' | 'member';
     const memberId = String(req.user?.id || '');
     const memberName = String(req.user?.name || req.user?.email || 'Member');
     const memberEmail = String(req.user?.email || '');
@@ -793,7 +1570,7 @@ router.post('/:id/accept', requireDashboardRoles('member'), async (req: AuthRequ
       status: 'Accepted',
       actorId: memberId,
       actorName: memberName,
-      actorRole: 'member',
+      actorRole,
       note: `Accepted by ${memberName}`,
       timestamp: now,
     };
@@ -810,6 +1587,11 @@ router.post('/:id/accept', requireDashboardRoles('member'), async (req: AuthRequ
       }
       if (existing.status !== 'Pending' || existing.acceptedById) {
         return res.status(409).json({ message: 'This order has already been accepted or is no longer available.' });
+      }
+      if (getMemberAdminCancelCount(existing, memberId) > MAX_REACCEPTS_AFTER_ADMIN_CANCEL) {
+        return res.status(403).json({
+          message: `You cannot accept this order again. After Admin cancels an order from you, you may re-accept the same order at most ${MAX_REACCEPTS_AFTER_ADMIN_CANCEL} more times.`,
+        });
       }
 
       updated = await MemberOrder.findOneAndUpdate(
@@ -849,6 +1631,11 @@ router.post('/:id/accept', requireDashboardRoles('member'), async (req: AuthRequ
       if (existing.status !== 'Pending' || existing.acceptedById) {
         return res.status(409).json({ message: 'This order has already been accepted or is no longer available.' });
       }
+      if (getMemberAdminCancelCount(existing, memberId) > MAX_REACCEPTS_AFTER_ADMIN_CANCEL) {
+        return res.status(403).json({
+          message: `You cannot accept this order again. After Admin cancels an order from you, you may re-accept the same order at most ${MAX_REACCEPTS_AFTER_ADMIN_CANCEL} more times.`,
+        });
+      }
 
       updated = memberStore.updateOrder(existing._id, (ord: MemberOrderData) => {
         if (ord.status !== 'Pending' || ord.acceptedById) {
@@ -875,7 +1662,7 @@ router.post('/:id/accept', requireDashboardRoles('member'), async (req: AuthRequ
       order: { _id: updated._id, orderCode: updated.orderCode, status: updated.status },
     });
 
-    return res.json(sanitizeOrderForRole(updated, 'member'));
+    return res.json(sanitizeOrderForRole(updated, actorRole));
   } catch (err: any) {
     if (err?.message === 'ALREADY_ACCEPTED') {
       return res.status(409).json({ message: 'This order has already been accepted.' });
@@ -884,23 +1671,31 @@ router.post('/:id/accept', requireDashboardRoles('member'), async (req: AuthRequ
   }
 });
 
-// 5b. POST /api/member-orders/:id/release - Member cancels their acceptance so all other members can accept
-router.post('/:id/release', requireDashboardRoles('member'), async (req: AuthRequest, res: Response) => {
+// 5b. POST /api/member-orders/:id/release - Owner releases their own acceptance, OR Admin/Staff cancels an accepted order from a member (with required note)
+router.post('/:id/release', requireDashboardRoles('admin', 'staff', 'member'), async (req: AuthRequest, res: Response) => {
   try {
-    const memberId = String(req.user?.id || '');
-    const memberName = String(req.user?.name || req.user?.email || 'Member');
+    const actorRole = getEffectiveRole(req.user) as 'admin' | 'staff' | 'member';
+    const actorId = String(req.user?.id || '');
     const rawId = String(req.params.id || '').trim();
+    const adminNote = String(req.body?.note ?? req.body?.reason ?? '').trim();
     const now = new Date().toISOString();
 
-    const activity = {
-      action: 'ORDER_ACCEPTANCE_CANCELLED',
-      status: 'Pending',
-      actorId: memberId,
-      actorName: memberName,
-      actorRole: 'member',
-      note: `${memberName} cancelled acceptance; order reopened to all members`,
-      timestamp: now,
-    };
+    const preExisting: any = isDbConnected()
+      ? await MemberOrder.findOne(orderIdFilter(rawId)).lean()
+      : memberStore.getOrderById(rawId);
+    if (!preExisting) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+
+    const isSelfRelease = String(preExisting.acceptedById) === actorId && !adminNote;
+    const isAdminAction = (actorRole === 'admin' || actorRole === 'staff') && !isSelfRelease;
+    const actorName = String(req.user?.name || req.user?.email || (isAdminAction ? 'Admin' : 'Member'));
+
+    if (isAdminAction && !adminNote) {
+      return res.status(400).json({
+        message: 'Please write a note explaining why you are cancelling this order from the member.',
+      });
+    }
 
     let updated: any = null;
 
@@ -909,26 +1704,62 @@ router.post('/:id/release', requireDashboardRoles('member'), async (req: AuthReq
       if (!existing) {
         return res.status(404).json({ message: 'Order not found.' });
       }
-      if (String(existing.acceptedById) !== memberId) {
+      if (!isAdminAction && String(existing.acceptedById) !== actorId) {
         return res.status(403).json({ message: 'You can only cancel an order that you accepted.' });
       }
       if (existing.status !== 'Accepted') {
-        return res.status(409).json({ message: 'Only Accepted orders (before submission) can be released.' });
+        return res.status(409).json({ message: 'Only Accepted orders (before submission) can be cancelled from a member.' });
+      }
+
+      const previousMemberId = String(existing.acceptedById || existing.assignedMemberId || '');
+      const previousMemberName = String(existing.acceptedByName || existing.assignedMemberName || 'Member');
+      const nextAdminCancelCounts: Record<string, number> = {
+        ...((existing.adminCancelCountsByMember && typeof existing.adminCancelCountsByMember === 'object')
+          ? existing.adminCancelCountsByMember
+          : {}),
+      };
+      if (isAdminAction && previousMemberId) {
+        nextAdminCancelCounts[previousMemberId] = (Number(nextAdminCancelCounts[previousMemberId]) || 0) + 1;
+      }
+      const activity = {
+        action: isAdminAction ? 'ADMIN_CANCELLED_FROM_MEMBER' : 'ORDER_ACCEPTANCE_CANCELLED',
+        status: 'Pending',
+        actorId,
+        actorName,
+        actorRole,
+        note: isAdminAction
+          ? `${actorName} cancelled order from ${previousMemberName}: ${adminNote}`
+          : `${actorName} cancelled acceptance; order reopened to all members`,
+        timestamp: now,
+      };
+
+      const filter: Record<string, any> = isAdminAction
+        ? { _id: existing._id, status: 'Accepted' }
+        : { _id: existing._id, acceptedById: actorId, status: 'Accepted' };
+
+      const setFields: Record<string, any> = {
+        status: 'Pending',
+        assignedMemberId: '',
+        assignedMemberName: '',
+        assignedMemberEmail: '',
+        acceptedById: '',
+        acceptedByName: '',
+        acceptedByEmail: '',
+        acceptedAt: null,
+      };
+      if (isAdminAction) {
+        setFields.adminReleaseNote = adminNote;
+        setFields.adminReleasedFromMemberId = previousMemberId;
+        setFields.adminReleasedFromMemberName = previousMemberName;
+        setFields.adminReleasedByName = actorName;
+        setFields.adminReleasedAt = new Date(now);
+        setFields.adminCancelCountsByMember = nextAdminCancelCounts;
       }
 
       updated = await MemberOrder.findOneAndUpdate(
-        { _id: existing._id, acceptedById: memberId, status: 'Accepted' },
+        filter,
         {
-          $set: {
-            status: 'Pending',
-            assignedMemberId: '',
-            assignedMemberName: '',
-            assignedMemberEmail: '',
-            acceptedById: '',
-            acceptedByName: '',
-            acceptedByEmail: '',
-            acceptedAt: null,
-          },
+          $set: setFields,
           $push: { activityLog: activity },
         },
         { new: true }
@@ -942,12 +1773,34 @@ router.post('/:id/release', requireDashboardRoles('member'), async (req: AuthReq
       if (!existing) {
         return res.status(404).json({ message: 'Order not found.' });
       }
-      if (String(existing.acceptedById) !== memberId) {
+      if (!isAdminAction && String(existing.acceptedById) !== actorId) {
         return res.status(403).json({ message: 'You can only cancel an order that you accepted.' });
       }
       if (existing.status !== 'Accepted') {
-        return res.status(409).json({ message: 'Only Accepted orders (before submission) can be released.' });
+        return res.status(409).json({ message: 'Only Accepted orders (before submission) can be cancelled from a member.' });
       }
+
+      const previousMemberId = String(existing.acceptedById || existing.assignedMemberId || '');
+      const previousMemberName = String(existing.acceptedByName || existing.assignedMemberName || 'Member');
+      const nextAdminCancelCounts: Record<string, number> = {
+        ...((existing.adminCancelCountsByMember && typeof existing.adminCancelCountsByMember === 'object')
+          ? existing.adminCancelCountsByMember
+          : {}),
+      };
+      if (isAdminAction && previousMemberId) {
+        nextAdminCancelCounts[previousMemberId] = (Number(nextAdminCancelCounts[previousMemberId]) || 0) + 1;
+      }
+      const activity = {
+        action: isAdminAction ? 'ADMIN_CANCELLED_FROM_MEMBER' : 'ORDER_ACCEPTANCE_CANCELLED',
+        status: 'Pending',
+        actorId,
+        actorName,
+        actorRole,
+        note: isAdminAction
+          ? `${actorName} cancelled order from ${previousMemberName}: ${adminNote}`
+          : `${actorName} cancelled acceptance; order reopened to all members`,
+        timestamp: now,
+      };
 
       updated = memberStore.updateOrder(existing._id, (ord: MemberOrderData) => ({
         ...ord,
@@ -959,6 +1812,16 @@ router.post('/:id/release', requireDashboardRoles('member'), async (req: AuthReq
         acceptedByName: '',
         acceptedByEmail: '',
         acceptedAt: undefined,
+        ...(isAdminAction
+          ? {
+              adminReleaseNote: adminNote,
+              adminReleasedFromMemberId: previousMemberId,
+              adminReleasedFromMemberName: previousMemberName,
+              adminReleasedByName: actorName,
+              adminReleasedAt: now,
+              adminCancelCountsByMember: nextAdminCancelCounts,
+            }
+          : {}),
         activityLog: [...(ord.activityLog || []), activity],
       }));
     }
@@ -969,15 +1832,154 @@ router.post('/:id/release', requireDashboardRoles('member'), async (req: AuthReq
       order: { _id: updated._id, orderCode: updated.orderCode, status: updated.status },
     });
 
-    return res.json(sanitizeOrderForRole(updated, 'member'));
+    return res.json(sanitizeOrderForRole(updated, actorRole));
   } catch (err: any) {
     return res.status(500).json({ message: 'Failed to release order: ' + err.message });
   }
 });
 
-// 6. POST /api/member-orders/:id/submit - Member submits completed order form (Price, Weight, CBM, optional Note)
-router.post('/:id/submit', requireDashboardRoles('member'), async (req: AuthRequest, res: Response) => {
+// 5c. POST /api/member-orders/:id/reclaim - Admin or authorized Staff reclaims an assigned order (preserves ID, info & financial history; never duplicates)
+router.post('/:id/reclaim', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
   try {
+    const actorRole = getEffectiveRole(req.user) as 'admin' | 'staff';
+    const actorId = String(req.user?.id || '');
+    const actorName = String(req.user?.name || req.user?.email || 'Admin');
+    const rawId = String(req.params.id || '').trim();
+    const note = String(req.body?.note ?? req.body?.reason ?? '').trim();
+    const targetMemberId = String(req.body?.targetMemberId || '').trim();
+    const now = new Date().toISOString();
+
+    if (!note) {
+      return res.status(400).json({ message: 'Please provide a reason/note for reclaiming this order.' });
+    }
+
+    const existing: any = isDbConnected()
+      ? await MemberOrder.findOne(orderIdFilter(rawId)).lean()
+      : memberStore.getOrderById(rawId);
+
+    if (!existing) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+    if (existing.status === 'Cancelled') {
+      return res.status(409).json({ message: 'Cancelled orders cannot be reclaimed.' });
+    }
+    if (existing.status === 'Completed' || existing.rewardGranted) {
+      return res.status(409).json({
+        message: 'Completed orders with credited commissions cannot be reclaimed without an explicit financial action.',
+      });
+    }
+
+    const currentOwnerId = String(existing.acceptedById || existing.assignedMemberId || '');
+    const currentOwnerName = String(existing.acceptedByName || existing.assignedMemberName || '');
+    if (!currentOwnerId) {
+      return res.status(409).json({ message: 'This order is not currently assigned to any member.' });
+    }
+
+    // Staff may reclaim orders from Members (or self), while Admin can reclaim from anyone
+    if (actorRole === 'staff' && currentOwnerId !== actorId) {
+      const ownerAccount = await findDashboardAccountById(currentOwnerId);
+      if (ownerAccount && ownerAccount.role !== 'member') {
+        return res.status(403).json({
+          message: 'Staff can only reclaim orders assigned to Member accounts.',
+        });
+      }
+    }
+
+    // Optional reassignment target (or empty to reopen order to open pool)
+    let targetAccount: { id: string; name: string; email: string; role: string; isActive: boolean } | null = null;
+    if (targetMemberId) {
+      const found = await findDashboardAccountById(targetMemberId);
+      if (!found || !found.isActive) {
+        return res.status(400).json({ message: 'Target assignee account is invalid or inactive.' });
+      }
+      if (found.role === 'admin') {
+        return res.status(400).json({ message: 'Orders can only be assigned to Member or Staff accounts, not Admin.' });
+      }
+      targetAccount = found;
+    }
+
+    const nextStatus = targetAccount ? 'Accepted' : 'Pending';
+    const activity = {
+      action: 'ORDER_RECLAIMED',
+      status: nextStatus,
+      actorId,
+      actorName,
+      actorRole,
+      note: targetAccount
+        ? `Reclaimed from ${currentOwnerName || 'Member'} and reassigned to ${targetAccount.name} by ${actorName}: ${note}`
+        : `Reclaimed from ${currentOwnerName || 'Member'} to open pool by ${actorName}: ${note}`,
+      timestamp: now,
+    };
+
+    const nextFields: Record<string, any> = {
+      status: nextStatus,
+      assignedMemberId: targetAccount ? targetAccount.id : '',
+      assignedMemberName: targetAccount ? targetAccount.name : '',
+      assignedMemberEmail: targetAccount ? targetAccount.email : '',
+      acceptedById: targetAccount ? targetAccount.id : '',
+      acceptedByName: targetAccount ? targetAccount.name : '',
+      acceptedByEmail: targetAccount ? targetAccount.email : '',
+      acceptedAt: targetAccount ? (isDbConnected() ? new Date(now) : now) : (isDbConnected() ? null : undefined),
+      allowResubmit: false,
+      reclaimedById: actorId,
+      reclaimedByName: actorName,
+      reclaimedByRole: actorRole,
+      reclaimedAt: isDbConnected() ? new Date(now) : now,
+      reclaimedFromMemberId: currentOwnerId,
+      reclaimedFromMemberName: currentOwnerName,
+      reclaimNote: note,
+    };
+
+    let updated: any = null;
+    if (isDbConnected()) {
+      updated = await MemberOrder.findOneAndUpdate(
+        { _id: existing._id, status: { $nin: ['Completed', 'Cancelled'] }, rewardGranted: { $ne: true } },
+        {
+          $set: nextFields,
+          $push: { activityLog: activity },
+        },
+        { new: true }
+      ).lean();
+    } else {
+      updated = memberStore.updateOrder(existing._id, (ord: MemberOrderData) => {
+        if (ord.status === 'Completed' || ord.status === 'Cancelled' || ord.rewardGranted) {
+          throw new Error('RECLAIM_CONFLICT');
+        }
+        return {
+          ...ord,
+          ...nextFields,
+          activityLog: [...(ord.activityLog || []), activity],
+        };
+      });
+    }
+
+    if (!updated) {
+      return res.status(409).json({ message: 'Order could not be reclaimed in its current state.' });
+    }
+
+    memberRealtimeHub.sendToRolesAndUsers(
+      ['admin', 'staff', 'member'],
+      [currentOwnerId, targetAccount?.id || ''].filter(Boolean),
+      {
+        type: 'MEMBER_ORDER_UPDATED',
+        orderId: String(updated._id),
+        order: { _id: updated._id, orderCode: updated.orderCode, status: updated.status },
+      }
+    );
+
+    return res.json(updated);
+  } catch (err: any) {
+    if (err?.message === 'RECLAIM_CONFLICT') {
+      return res.status(409).json({ message: 'Order could not be reclaimed in its current state.' });
+    }
+    return res.status(500).json({ message: 'Failed to reclaim order: ' + err.message });
+  }
+});
+
+// 6. POST /api/member-orders/:id/submit - Assigned Member or Staff submits pricing/quotation form (NO commission on submit)
+router.post('/:id/submit', requireDashboardRoles('staff', 'member'), async (req: AuthRequest, res: Response) => {
+  try {
+    const actorRole = getEffectiveRole(req.user) as 'staff' | 'member';
     const memberId = String(req.user?.id || '');
     const memberName = String(req.user?.name || req.user?.email || 'Member');
     const rawId = String(req.params.id || '').trim();
@@ -1021,7 +2023,7 @@ router.post('/:id/submit', requireDashboardRoles('member'), async (req: AuthRequ
       status: 'Submitted',
       actorId: memberId,
       actorName: memberName,
-      actorRole: 'member',
+      actorRole,
       note: `Order form submitted by ${memberName}`,
       timestamp: now,
     };
@@ -1089,7 +2091,7 @@ router.post('/:id/submit', requireDashboardRoles('member'), async (req: AuthRequ
       order: { _id: updated._id, orderCode: updated.orderCode, status: updated.status },
     });
 
-    return res.json(sanitizeOrderForRole(updated, 'member'));
+    return res.json(sanitizeOrderForRole(updated, actorRole));
   } catch (err: any) {
     return res.status(500).json({ message: 'Failed to submit order form: ' + err.message });
   }
@@ -1150,8 +2152,274 @@ router.patch('/:id/allow-resubmit', requireDashboardRoles('admin', 'staff'), asy
   }
 });
 
-// 8. POST /api/member-orders/:id/complete - Admin/Staff marks Submitted order Done (+dynamic reward IQD once!)
-router.post('/:id/complete', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+// Per-order async mutex to serialize Mark as Sold confirmations and prevent duplicate rewards
+const orderSaleLocks = new Map<string, Promise<void>>();
+async function withOrderSaleLock<T>(orderKey: string, fn: () => Promise<T>): Promise<T> {
+  const key = String(orderKey);
+  const prev = orderSaleLocks.get(key) || Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const chained = prev.then(() => next);
+  orderSaleLocks.set(key, chained);
+
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (orderSaleLocks.get(key) === chained) {
+      orderSaleLocks.delete(key);
+    }
+  }
+}
+
+// 8a. POST /api/member-orders/:id/mark-sold - Admin marks an accepted order as Sold & credits current Member Reward Rate ONCE (+ Message A)
+router.post('/:id/mark-sold', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+  const rawId = String(req.params.id || '').trim();
+  const actorId = String(req.user?.id || 'admin_1');
+  const actorName = String(req.user?.name || req.user?.email || 'Admin');
+  const actorRole = getEffectiveRole(req.user);
+
+  try {
+    const outcome = await withOrderSaleLock(rawId, async () => {
+      const existing: any = isDbConnected()
+        ? await MemberOrder.findOne(orderIdFilter(rawId)).lean()
+        : memberStore.getOrderById(rawId);
+
+      if (!existing) {
+        return { statusCode: 404, error: 'Order not found.' };
+      }
+      if (existing.isSold || existing.rewardGranted || existing.status === 'Completed') {
+        return { statusCode: 409, error: 'This order has already been marked as sold and rewarded.' };
+      }
+      if (existing.status === 'Pending') {
+        return { statusCode: 400, error: 'Pending orders cannot be marked as sold until accepted by a Member or Staff.' };
+      }
+      if (existing.status === 'Cancelled') {
+        return { statusCode: 400, error: 'Cancelled orders cannot be marked as sold.' };
+      }
+
+      // Reward must go strictly to the actual Member or Staff user who accepted the order
+      const assigneeId = String(existing.acceptedById || '').trim();
+      if (!assigneeId) {
+        return { statusCode: 400, error: 'Unassigned orders cannot be marked as sold.' };
+      }
+
+      const assigneeAccount = await findDashboardAccountById(assigneeId);
+      if (!assigneeAccount || (assigneeAccount.role !== 'member' && assigneeAccount.role !== 'staff')) {
+        return { statusCode: 400, error: 'Order is not assigned to a valid Member or Staff account.' };
+      }
+
+      const liveSettings = await getLiveMemberSettings();
+      const rewardAmount = Number(liveSettings.rewardPerOrder);
+      if (!Number.isFinite(rewardAmount) || rewardAmount < 0) {
+        return { statusCode: 400, error: 'Invalid Member Reward Rate configured in settings.' };
+      }
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const rewardMonth = getMonthKey(now);
+      const assigneeName = assigneeAccount.name || existing.acceptedByName || existing.assignedMemberName || 'Member';
+      const assigneeEmail = assigneeAccount.email || existing.acceptedByEmail || existing.assignedMemberEmail || '';
+
+      const activity = {
+        action: 'ORDER_MARKED_SOLD',
+        status: existing.status, // Preserve original Accepted status
+        actorId,
+        actorName,
+        actorRole,
+        note: `Marked as Sold by ${actorName}. Credited ${rewardAmount.toLocaleString()} IQD to ${assigneeName}.`,
+        timestamp: nowIso,
+      };
+
+      return await withMemberFinanceLock(assigneeId, async () => {
+        let updated: any = null;
+
+        if (isDbConnected()) {
+          const alreadyRewarded = await MemberReward.exists({ orderId: String(existing._id) });
+          if (alreadyRewarded) {
+            return { statusCode: 409, error: 'Reward has already been credited for this order.' };
+          }
+
+          updated = await MemberOrder.findOneAndUpdate(
+            {
+              _id: existing._id,
+              status: { $in: ['Accepted', 'Submitted'] },
+              isSold: { $ne: true },
+              rewardGranted: { $ne: true },
+            },
+            {
+              $set: {
+                isSold: true,
+                soldAt: now,
+                soldById: actorId,
+                soldByName: actorName,
+                soldRewardAmount: rewardAmount,
+                rewardAmount,
+                rewardGranted: true,
+                rewardMonth,
+              },
+              $push: { activityLog: activity },
+            },
+            { new: true }
+          ).lean();
+
+          if (!updated) {
+            return { statusCode: 409, error: 'This order was already marked as sold. Duplicate reward prevented.' };
+          }
+
+          try {
+            await MemberReward.create({
+              orderId: String(updated._id),
+              orderCode: updated.orderCode,
+              memberId: assigneeId,
+              memberName: assigneeName,
+              memberEmail: assigneeEmail,
+              amount: rewardAmount,
+              currency: 'IQD',
+              month: rewardMonth,
+              approvedById: actorId,
+              approvedByName: actorName,
+              approvedAt: now,
+            });
+          } catch (rewardErr: any) {
+            // Atomic rollback: if financial reward credit fails, revert order's sold flag immediately
+            await MemberOrder.findByIdAndUpdate(existing._id, {
+              $set: {
+                isSold: false,
+                soldAt: null,
+                soldById: '',
+                soldByName: '',
+                soldRewardAmount: 0,
+                rewardAmount: 0,
+                rewardGranted: false,
+                rewardMonth: '',
+              },
+            }).catch(() => {});
+
+            if (rewardErr?.code === 11000) {
+              return { statusCode: 409, error: 'Reward has already been credited for this order.' };
+            }
+            throw rewardErr;
+          }
+        } else {
+          if (memberStore.hasRewardForOrder(existing._id)) {
+            return { statusCode: 409, error: 'Reward has already been credited for this order.' };
+          }
+
+          const createdReward = memberStore.addRewardOnce({
+            orderId: existing._id,
+            orderCode: existing.orderCode,
+            memberId: assigneeId,
+            memberName: assigneeName,
+            memberEmail: assigneeEmail,
+            amount: rewardAmount,
+            currency: 'IQD',
+            month: rewardMonth,
+            approvedById: actorId,
+            approvedByName: actorName,
+            approvedAt: nowIso,
+          });
+
+          if (!createdReward) {
+            return { statusCode: 409, error: 'Reward has already been credited for this order.' };
+          }
+
+          updated = memberStore.updateOrder(existing._id, (ord: MemberOrderData) => {
+            if (ord.isSold || ord.rewardGranted || ord.status === 'Completed' || ord.status === 'Cancelled' || ord.status === 'Pending') {
+              throw new Error('ALREADY_SOLD');
+            }
+            return {
+              ...ord,
+              // Preserve original status (e.g. Accepted) and assignment history
+              isSold: true,
+              soldAt: nowIso,
+              soldById: actorId,
+              soldByName: actorName,
+              soldRewardAmount: rewardAmount,
+              rewardAmount,
+              rewardGranted: true,
+              rewardMonth,
+              activityLog: [...(ord.activityLog || []), activity],
+            };
+          });
+
+          if (!updated) {
+            return { statusCode: 409, error: 'Order could not be marked as sold in its current state.' };
+          }
+        }
+
+        const [allRewards, allTransactions] = await Promise.all([
+          fetchAllRewards(),
+          fetchAllTransactions(),
+        ]);
+        const updatedFinance = computeMemberFinancialSummary(assigneeId, allRewards, allTransactions);
+
+        return {
+          statusCode: 200,
+          updated,
+          assigneeId,
+          assigneeName,
+          assigneePhone: assigneeAccount.phone || '',
+          rewardAmount,
+          nowIso,
+          updatedFinance,
+        };
+      });
+    });
+
+    if ('error' in outcome && outcome.error) {
+      return res.status(outcome.statusCode).json({ message: outcome.error });
+    }
+
+    const { updated, assigneeId, assigneeName, assigneePhone, rewardAmount, nowIso, updatedFinance } = outcome as any;
+
+    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [assigneeId], {
+      type: 'MEMBER_ORDER_UPDATED',
+      orderId: String(updated._id),
+      order: { _id: updated._id, orderCode: updated.orderCode, status: updated.status, isSold: true },
+    });
+    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [assigneeId], {
+      type: 'MEMBER_FINANCE_UPDATED',
+      memberId: assigneeId,
+    });
+
+    // MESSAGE A — Automatic Commission WhatsApp notification (non-blocking; failure never rolls back sale or reward)
+    let whatsappNotification: MemberFinancialWhatsAppResult | undefined;
+    try {
+      whatsappNotification = await notifyMemberCommissionCredited({
+        transactionId: `COM-${updated.orderCode || String(updated._id)}`,
+        orderNumber: updated.orderCode,
+        memberId: assigneeId,
+        memberName: assigneeName,
+        memberPhone: assigneePhone,
+        amount: rewardAmount,
+        currency: 'IQD',
+        newBalance: updatedFinance.availableBalance,
+        date: nowIso,
+        triggeredBy: actorName,
+      });
+    } catch (waErr) {
+      console.error('[MemberFinanceWhatsApp] Non-blocking mark-sold notification error:', waErr);
+    }
+
+    return res.json({
+      ...updated,
+      financialSummary: updatedFinance,
+      ...(whatsappNotification ? { whatsappNotification } : {}),
+    });
+  } catch (err: any) {
+    if (err?.message === 'ALREADY_SOLD') {
+      return res.status(409).json({ message: 'This order has already been marked as sold and rewarded.' });
+    }
+    return res.status(500).json({ message: 'Failed to mark order as sold: ' + err.message });
+  }
+});
+
+// 8. POST /api/member-orders/:id/complete - Admin confirms sale & credits commission ONCE (+ triggers Message A WhatsApp)
+router.post('/:id/complete', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
   try {
     const rawId = String(req.params.id || '').trim();
     const actorId = String(req.user?.id || '');
@@ -1169,16 +2437,17 @@ router.post('/:id/complete', requireDashboardRoles('admin', 'staff'), async (req
       actorId,
       actorName,
       actorRole,
-      note: `Marked Done by ${actorName}. Reward: ${rewardAmount.toLocaleString()} IQD for ${rewardMonth}.`,
+      note: `Sale approved by ${actorName}. Commission: ${rewardAmount.toLocaleString()} IQD for ${rewardMonth}.`,
       timestamp: nowIso,
     };
 
     let updated: any = null;
+    let rewardCreated = false;
 
     if (isDbConnected()) {
       const existing: any = await MemberOrder.findOne(orderIdFilter(rawId)).lean();
       if (!existing) return res.status(404).json({ message: 'Order not found.' });
-      if (existing.status === 'Completed' || existing.rewardGranted) {
+      if (existing.status === 'Completed' || existing.isSold || existing.rewardGranted) {
         return res.status(409).json({ message: 'This order is already completed and rewarded.' });
       }
       if (existing.status !== 'Submitted') {
@@ -1230,6 +2499,7 @@ router.post('/:id/complete', requireDashboardRoles('admin', 'staff'), async (req
           approvedByName: actorName,
           approvedAt: now,
         });
+        rewardCreated = true;
       } catch (dupErr: any) {
         // Unique index on orderId prevents duplicate reward even under concurrency
         if (dupErr?.code !== 11000) throw dupErr;
@@ -1237,7 +2507,7 @@ router.post('/:id/complete', requireDashboardRoles('admin', 'staff'), async (req
     } else {
       const existing = memberStore.getOrderById(rawId);
       if (!existing) return res.status(404).json({ message: 'Order not found.' });
-      if (existing.status === 'Completed' || existing.rewardGranted || memberStore.hasRewardForOrder(existing._id)) {
+      if (existing.status === 'Completed' || existing.isSold || existing.rewardGranted || memberStore.hasRewardForOrder(existing._id)) {
         return res.status(409).json({ message: 'This order is already completed and rewarded.' });
       }
       if (existing.status !== 'Submitted') {
@@ -1264,7 +2534,7 @@ router.post('/:id/complete', requireDashboardRoles('admin', 'staff'), async (req
 
       if (updated) {
         const memberId = String(updated.acceptedById || updated.assignedMemberId);
-        memberStore.addRewardOnce({
+        const createdReward = memberStore.addRewardOnce({
           orderId: updated._id,
           orderCode: updated.orderCode,
           memberId,
@@ -1277,16 +2547,52 @@ router.post('/:id/complete', requireDashboardRoles('admin', 'staff'), async (req
           approvedByName: actorName,
           approvedAt: nowIso,
         });
+        rewardCreated = Boolean(createdReward);
       }
     }
 
-    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [String(updated.assignedMemberId)], {
+    const creditedUserId = String(updated.acceptedById || updated.assignedMemberId || '');
+    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [creditedUserId], {
       type: 'MEMBER_ORDER_COMPLETED',
       orderId: String(updated._id),
       order: { _id: updated._id, orderCode: updated.orderCode, status: updated.status },
     });
+    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [creditedUserId], {
+      type: 'MEMBER_FINANCE_UPDATED',
+      memberId: creditedUserId,
+    });
 
-    return res.json(updated);
+    // MESSAGE A — Commission Added After Successful Sale (ONLY when commission was newly credited)
+    let whatsappNotification: MemberFinancialWhatsAppResult | undefined;
+    if (rewardCreated && creditedUserId) {
+      try {
+        const [creditedAccount, allRewards, allTransactions] = await Promise.all([
+          findDashboardAccountById(creditedUserId),
+          fetchAllRewards(),
+          fetchAllTransactions(),
+        ]);
+        const updatedFinance = computeMemberFinancialSummary(creditedUserId, allRewards, allTransactions);
+        whatsappNotification = await notifyMemberCommissionCredited({
+          transactionId: `COM-${updated.orderCode || String(updated._id)}`,
+          orderNumber: updated.orderCode,
+          memberId: creditedUserId,
+          memberName: creditedAccount?.name || updated.acceptedByName || updated.assignedMemberName || 'Member',
+          memberPhone: creditedAccount?.phone || '',
+          amount: rewardAmount,
+          currency: 'IQD',
+          newBalance: updatedFinance.availableBalance,
+          date: nowIso,
+          triggeredBy: actorName,
+        });
+      } catch (waErr) {
+        console.error('[MemberFinanceWhatsApp] Non-blocking commission notification error:', waErr);
+      }
+    }
+
+    return res.json({
+      ...updated,
+      ...(whatsappNotification ? { whatsappNotification } : {}),
+    });
   } catch (err: any) {
     if (err?.message === 'ALREADY_REWARDED') {
       return res.status(409).json({ message: 'This order is already completed and rewarded.' });
@@ -1385,9 +2691,10 @@ router.post('/:id/cancel', requireDashboardRoles('admin', 'staff'), async (req: 
   }
 });
 
-// 10. DELETE /api/member-orders/:id - Admin & Staff only (Members get 403)
+// 10. DELETE /api/member-orders/:id - Admin & Staff only (Members get 403; Staff cannot delete Completed/rewarded orders)
 router.delete('/:id', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
   try {
+    const actorRole = getEffectiveRole(req.user);
     const rawId = String(req.params.id || '').trim();
     let deleted: any = null;
 
@@ -1396,10 +2703,20 @@ router.delete('/:id', requireDashboardRoles('admin', 'staff'), async (req: AuthR
       if (!existing) {
         return res.status(404).json({ message: 'Order not found.' });
       }
+      if (actorRole === 'staff' && (existing.status === 'Completed' || existing.rewardGranted)) {
+        return res.status(403).json({ message: 'Staff cannot delete completed orders with credited financial rewards.' });
+      }
       await MemberOrder.findByIdAndDelete(existing._id);
       await MemberReward.deleteMany({ orderId: String(existing._id) });
       deleted = existing;
     } else {
+      const existing = memberStore.getOrderById(rawId);
+      if (!existing) {
+        return res.status(404).json({ message: 'Order not found.' });
+      }
+      if (actorRole === 'staff' && (existing.status === 'Completed' || existing.rewardGranted)) {
+        return res.status(403).json({ message: 'Staff cannot delete completed orders with credited financial rewards.' });
+      }
       deleted = memberStore.deleteOrder(rawId);
       if (!deleted) {
         return res.status(404).json({ message: 'Order not found.' });

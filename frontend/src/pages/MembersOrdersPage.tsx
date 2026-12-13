@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   PlusCircle, Search, ExternalLink, CheckCircle2, XCircle, Clock,
   FileCheck, Upload, X, AlertCircle, Lock, Unlock, RefreshCw,
-  ChevronLeft, ChevronRight, Award, UserCheck, Image as ImageIcon, Trash2, User, MessageCircle, Globe
+  ChevronLeft, ChevronRight, Award, UserCheck, Image as ImageIcon, Trash2, User, MessageCircle, Globe, BadgeCheck
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useAuth } from '../context/AuthContext';
@@ -67,7 +67,9 @@ const formatExternalUrl = (rawUrl: string): string => {
 export const MembersOrdersView: React.FC = () => {
   const { user } = useAuth();
   const role = (user?.role || '').toLowerCase() as DashboardRole;
-  const isAdminOrStaff = role === 'admin' || role === 'staff';
+  const isAdmin = role === 'admin';
+  const isStaff = role === 'staff';
+  const isAdminOrStaff = isAdmin || isStaff;
   const isMember = role === 'member';
 
   const [orders, setOrders] = useState<MemberOrder[]>([]);
@@ -106,6 +108,16 @@ export const MembersOrdersView: React.FC = () => {
   const [completeTarget, setCompleteTarget] = useState<MemberOrder | null>(null);
   const [cancelTarget, setCancelTarget] = useState<MemberOrder | null>(null);
   const [releaseTarget, setReleaseTarget] = useState<MemberOrder | null>(null);
+  const [adminReleaseTarget, setAdminReleaseTarget] = useState<MemberOrder | null>(null);
+  const [adminReleaseNote, setAdminReleaseNote] = useState('');
+  const [adminReleaseError, setAdminReleaseError] = useState('');
+  const [reclaimTarget, setReclaimTarget] = useState<MemberOrder | null>(null);
+  const [reclaimTargetMemberId, setReclaimTargetMemberId] = useState('');
+  const [reclaimNote, setReclaimNote] = useState('');
+  const [reclaimError, setReclaimError] = useState('');
+  const [markSoldTarget, setMarkSoldTarget] = useState<MemberOrder | null>(null);
+  const [markingSold, setMarkingSold] = useState(false);
+  const [markSoldError, setMarkSoldError] = useState('');
   const [deleteOrderTarget, setDeleteOrderTarget] = useState<MemberOrder | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [reviewLoading, setReviewLoading] = useState(false);
@@ -123,20 +135,20 @@ export const MembersOrdersView: React.FC = () => {
       setError('');
       const [ordersData, membersData, rewardData] = await Promise.all([
         membersApi.listOrders(),
-        isAdminOrStaff ? membersApi.listUsers('member') : Promise.resolve([]),
+        isAdminOrStaff ? membersApi.listUsers() : Promise.resolve([]),
         membersApi.getRewardRate().catch(() => ({ rewardPerOrder: 5000 })),
       ]);
       setOrders(ordersData);
       setRewardPerOrder(rewardData.rewardPerOrder ?? 5000);
       if (isAdminOrStaff) {
-        setMembers(membersData);
+        setMembers(membersData.filter(u => u.role === 'member' || (isAdmin && u.role === 'staff')));
       }
     } catch (err: any) {
       setError(err.message || 'Failed to load orders.');
     } finally {
       setLoading(false);
     }
-  }, [isAdminOrStaff]);
+  }, [isAdminOrStaff, isAdmin]);
 
   useEffect(() => {
     loadData();
@@ -189,15 +201,11 @@ export const MembersOrdersView: React.FC = () => {
       setAddFormError('Please upload a photo for the order.');
       return;
     }
-    if (!newLink.trim()) {
-      setAddFormError('Please enter a website link for the order.');
-      return;
-    }
     setCreatingOrder(true);
     try {
       const created = await membersApi.createOrder({
         photo: newPhoto,
-        link: newLink,
+        link: newLink.trim(),
         note: newNote,
         contactName: newContactName.trim() || undefined,
         contactPhone: newContactPhone.trim() || undefined,
@@ -315,6 +323,25 @@ export const MembersOrdersView: React.FC = () => {
     }
   };
 
+  const confirmMarkAsSold = async () => {
+    if (!markSoldTarget || markingSold) return;
+    setMarkingSold(true);
+    setMarkSoldError('');
+    try {
+      const updated = await membersApi.markOrderAsSold(markSoldTarget._id);
+      setMarkSoldTarget(null);
+      const earned = updated.soldRewardAmount ?? updated.rewardAmount ?? rewardPerOrder;
+      showSuccess(
+        `Order ${updated.orderCode} marked as Sold! +${earned.toLocaleString()} IQD credited to ${updated.acceptedByName || updated.assignedMemberName}.`
+      );
+      await loadData();
+    } catch (err: any) {
+      setMarkSoldError(err.message || 'Failed to mark order as Sold.');
+    } finally {
+      setMarkingSold(false);
+    }
+  };
+
   const confirmCancelOrder = async () => {
     if (!cancelTarget) return;
     setReviewLoading(true);
@@ -346,6 +373,61 @@ export const MembersOrdersView: React.FC = () => {
     } catch (err: any) {
       setError(err.message || 'Failed to cancel acceptance.');
       setReleaseTarget(null);
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
+  const confirmAdminReleaseFromMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminReleaseTarget) return;
+    const trimmed = adminReleaseNote.trim();
+    if (!trimmed) {
+      setAdminReleaseError('Please write a note explaining why you are cancelling this order from the member.');
+      return;
+    }
+    setAdminReleaseError('');
+    setReviewLoading(true);
+    try {
+      const memberName = adminReleaseTarget.acceptedByName || adminReleaseTarget.assignedMemberName || 'member';
+      const updated = await membersApi.releaseOrder(adminReleaseTarget._id, trimmed);
+      setAdminReleaseTarget(null);
+      setAdminReleaseNote('');
+      showSuccess(`Order ${updated.orderCode} cancelled from ${memberName} and reopened to all members.`);
+      await loadData();
+    } catch (err: any) {
+      setAdminReleaseError(err.message || 'Failed to cancel order from member.');
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
+  const confirmReclaimOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reclaimTarget) return;
+    const trimmed = reclaimNote.trim();
+    if (!trimmed) {
+      setReclaimError('Please provide a reason/note for reclaiming this order.');
+      return;
+    }
+    setReclaimError('');
+    setReviewLoading(true);
+    try {
+      const updated = await membersApi.reclaimOrder(reclaimTarget._id, {
+        note: trimmed,
+        targetMemberId: reclaimTargetMemberId || undefined,
+      });
+      setReclaimTarget(null);
+      setReclaimTargetMemberId('');
+      setReclaimNote('');
+      showSuccess(
+        updated.assignedMemberName
+          ? `Order ${updated.orderCode} reclaimed and reassigned to ${updated.assignedMemberName}.`
+          : `Order ${updated.orderCode} reclaimed and reopened to all eligible members and staff.`
+      );
+      await loadData();
+    } catch (err: any) {
+      setReclaimError(err.message || 'Failed to reclaim order.');
     } finally {
       setReviewLoading(false);
     }
@@ -501,12 +583,34 @@ export const MembersOrdersView: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {paginatedOrders.map(order => {
+              const isAcceptedByMe = !!order.acceptedById && order.acceptedById === user?.id;
               const isAcceptedByOther = !!order.acceptedById && order.acceptedById !== user?.id;
-              const canAccept = isMember && order.status === 'Pending' && !order.acceptedById;
+              const myAdminCancelCount = Number(order.adminCancelCountsByMember?.[String(user?.id || '')] || 0);
+              const reacceptsRemaining = myAdminCancelCount > 0 ? Math.max(0, 3 - myAdminCancelCount) : null;
+              const isBlockedByAdminCancel = myAdminCancelCount > 2;
+              const canAccept =
+                (isMember || isStaff) &&
+                order.status === 'Pending' &&
+                !order.acceptedById &&
+                !isBlockedByAdminCancel;
               const canCompleteForm =
-                isMember &&
-                order.acceptedById === user?.id &&
+                isAcceptedByMe &&
                 (order.status === 'Accepted' || (order.status === 'Submitted' && order.allowResubmit));
+              const canDeleteOrder =
+                isAdmin || (isStaff && order.status !== 'Completed' && !order.rewardGranted);
+              const assignedUserRecord = members.find(m => m.id === (order.acceptedById || order.assignedMemberId));
+              const canReclaimOrder =
+                !order.rewardGranted &&
+                !order.isSold &&
+                (order.status === 'Accepted' || order.status === 'Submitted') &&
+                Boolean(order.acceptedById || order.assignedMemberId) &&
+                (isAdmin || (isStaff && (isAcceptedByMe || !assignedUserRecord || assignedUserRecord.role === 'member')));
+              const canMarkAsSold =
+                isAdmin &&
+                (order.status === 'Accepted' || order.status === 'Submitted') &&
+                !order.isSold &&
+                !order.rewardGranted &&
+                Boolean(order.acceptedById);
 
               return (
                 <div
@@ -521,10 +625,16 @@ export const MembersOrdersView: React.FC = () => {
                         <div className="text-[11px] text-slate-400">{formatDateTime(order.createdAt)}</div>
                       </div>
                       <div className="flex items-center gap-2">
+                        {order.isSold && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-emerald-300 bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
+                            <BadgeCheck className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>Sold</span>
+                          </span>
+                        )}
                         <span className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${getStatusBadgeClass(order.status)}`}>
                           {order.status}
                         </span>
-                        {isAdminOrStaff && (
+                        {canDeleteOrder && (
                           <button
                             type="button"
                             onClick={() => setDeleteOrderTarget(order)}
@@ -541,10 +651,14 @@ export const MembersOrdersView: React.FC = () => {
                     {/* Photo */}
                     {order.photo ? (
                       <div
-                        className="h-44 bg-slate-100 border-b border-slate-200 overflow-hidden cursor-pointer relative group"
+                        className="h-44 bg-slate-100 border-b border-slate-200 overflow-hidden cursor-pointer relative flex items-center justify-center"
                         onClick={() => setPreviewImage(order.photo)}
                       >
-                        <img src={order.photo} alt={order.orderCode} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                        <img
+                          src={order.photo}
+                          alt={order.orderCode}
+                          className="max-w-none block"
+                        />
                         <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/60 text-white text-[10px] font-semibold">
                           Click to enlarge
                         </span>
@@ -722,6 +836,29 @@ export const MembersOrdersView: React.FC = () => {
                         </div>
                       )}
 
+                      {/* Sold Sale Confirmation Info (Preserves original Accepted status & assignment) */}
+                      {order.isSold && (
+                        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
+                          <div className="flex items-center justify-between font-bold">
+                            <span className="flex items-center gap-1.5">
+                              <BadgeCheck className="w-4 h-4 text-emerald-600" />
+                              <span>Sold &amp; Reward Credited</span>
+                            </span>
+                            <span className="text-emerald-700">
+                              +{(order.soldRewardAmount ?? order.rewardAmount ?? 0).toLocaleString()} IQD
+                            </span>
+                          </div>
+                          {order.soldAt && (
+                            <div className="text-[11px] text-emerald-800">
+                              Sale Confirmed: {formatDateTime(order.soldAt)}
+                            </div>
+                          )}
+                          {isAdminOrStaff && order.soldByName && (
+                            <div className="text-[11px] text-emerald-700">Confirmed by {order.soldByName}</div>
+                          )}
+                        </div>
+                      )}
+
                       {/* Completion / Cancellation Footer Info */}
                       {order.status === 'Completed' && (
                         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 space-y-1">
@@ -752,24 +889,72 @@ export const MembersOrdersView: React.FC = () => {
                           )}
                         </div>
                       )}
+
+                      {order.adminReleaseNote && (
+                        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 space-y-1">
+                          <div className="font-bold text-[11px]">
+                            Cancelled from {order.adminReleasedFromMemberName || 'Member'}
+                            {order.adminReleasedByName ? ` by ${order.adminReleasedByName}` : ''}
+                          </div>
+                          {order.adminReleasedAt && (
+                            <div className="text-[10px] text-amber-700">{formatDateTime(order.adminReleasedAt)}</div>
+                          )}
+                          <div dir="auto" className="text-[11px] whitespace-pre-wrap">
+                            <span className="font-semibold">Note:</span> {order.adminReleaseNote}
+                          </div>
+                        </div>
+                      )}
+
+                      {order.reclaimNote && (
+                        <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 space-y-1">
+                          <div className="font-bold text-[11px]">
+                            Reclaimed from {order.reclaimedFromMemberName || 'Assignee'}
+                            {order.reclaimedByName ? ` by ${order.reclaimedByName}` : ''}
+                          </div>
+                          {order.reclaimedAt && (
+                            <div className="text-[10px] text-indigo-700">{formatDateTime(order.reclaimedAt)}</div>
+                          )}
+                          <div dir="auto" className="text-[11px] whitespace-pre-wrap">
+                            <span className="font-semibold">Reason:</span> {order.reclaimNote}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   {/* Card Footer Action Buttons */}
                   <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2">
-                    {/* Member Actions */}
-                    {isMember && order.status === 'Pending' && (
-                      <button
-                        type="button"
-                        disabled={!canAccept || acceptingId === order._id || isAcceptedByOther}
-                        onClick={() => handleAcceptOrder(order)}
-                        className="w-full py-2.5 px-4 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-lg shadow transition disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                      >
-                        <CheckCircle2 className="w-4 h-4 text-[#D4AF37]" />
-                        <span>{acceptingId === order._id ? 'Accepting...' : isAcceptedByOther ? 'Already Accepted' : 'Accept'}</span>
-                      </button>
+                    {/* Accept Action (Member or Staff only — Admin creates/manages orders and cannot accept) */}
+                    {(isMember || isStaff) && order.status === 'Pending' && (
+                      <div className="w-full space-y-1.5">
+                        <button
+                          type="button"
+                          disabled={!canAccept || acceptingId === order._id || isAcceptedByOther || isBlockedByAdminCancel}
+                          onClick={() => handleAcceptOrder(order)}
+                          className="w-full py-2.5 px-4 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-lg shadow transition disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                        >
+                          <CheckCircle2 className="w-4 h-4 text-[#D4AF37]" />
+                          <span>
+                            {acceptingId === order._id
+                              ? 'Accepting...'
+                              : isBlockedByAdminCancel
+                                ? 'Re-Accept Limit Reached'
+                                : isAcceptedByOther
+                                  ? 'Already Accepted'
+                                  : reacceptsRemaining !== null
+                                    ? `Accept (${reacceptsRemaining} ${reacceptsRemaining === 1 ? 'try' : 'tries'} left)`
+                                    : 'Accept Order'}
+                          </span>
+                        </button>
+                        {isBlockedByAdminCancel && (
+                          <div className="text-[11px] text-center text-red-600 font-semibold">
+                            Admin cancelled this order from you and you used your 2 re-accept chances.
+                          </div>
+                        )}
+                      </div>
                     )}
 
+                    {/* Assigned Owner Actions (Member, Staff, or Admin who accepted the order) */}
                     {canCompleteForm && order.status === 'Accepted' && (
                       <div className="w-full grid grid-cols-2 gap-2">
                         <button
@@ -802,15 +987,15 @@ export const MembersOrdersView: React.FC = () => {
                       </button>
                     )}
 
-                    {isMember && order.status === 'Submitted' && !order.allowResubmit && (
+                    {!isAdmin && order.status === 'Submitted' && !order.allowResubmit && (
                       <div className="w-full text-center text-[11px] font-semibold text-slate-500 flex items-center justify-center gap-1.5 py-1">
                         <Lock className="w-3.5 h-3.5" />
-                        <span>Submitted &mdash; awaiting Admin/Staff review</span>
+                        <span>Submitted &mdash; awaiting Admin sale approval</span>
                       </div>
                     )}
 
-                    {/* Admin & Staff Review Actions */}
-                    {isAdminOrStaff && order.status === 'Submitted' && (
+                    {/* Admin Sale Approval & Review Actions (ONLY Admin confirms sale & credits commission) */}
+                    {isAdmin && order.status === 'Submitted' && !order.isSold && (
                       <div className="w-full space-y-2">
                         <div className="grid grid-cols-2 gap-2">
                           <button
@@ -844,18 +1029,97 @@ export const MembersOrdersView: React.FC = () => {
                       </div>
                     )}
 
-                    {isAdminOrStaff && (order.status === 'Pending' || order.status === 'Accepted') && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCancelReason('');
-                          setCancelTarget(order);
-                        }}
-                        className="py-2 px-3 border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold rounded-lg flex items-center gap-1.5 transition"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        <span>Cancel Order</span>
-                      </button>
+                    {/* Staff Review Controls on Submitted orders (can unlock edit or cancel, NOT approve commission) */}
+                    {isStaff && order.status === 'Submitted' && (
+                      <div className="w-full flex flex-wrap items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleAllowResubmit(order, !order.allowResubmit)}
+                          className="py-1.5 px-3 border border-slate-300 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold rounded-lg flex items-center justify-center gap-1.5 transition"
+                        >
+                          {order.allowResubmit ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                          <span>{order.allowResubmit ? 'Lock Editing' : 'Allow Edit'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCancelReason('');
+                            setCancelTarget(order);
+                          }}
+                          className="py-1.5 px-3 border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Cancel Order</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {(canMarkAsSold ||
+                      canReclaimOrder ||
+                      (isAdminOrStaff && order.status === 'Accepted' && !isAcceptedByMe) ||
+                      (isAdminOrStaff && (order.status === 'Pending' || order.status === 'Accepted'))) && (
+                      <div className="w-full grid grid-cols-2 gap-2.5 overflow-visible">
+                        {/* Mark as Sold (Admin ONLY — credits current Member Reward Rate once & sends Message A) */}
+                        {canMarkAsSold && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMarkSoldError('');
+                              setMarkSoldTarget(order);
+                            }}
+                            className="w-full min-w-0 box-border py-2 px-3 border border-emerald-300 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm inline-flex items-center justify-center gap-1.5 text-center leading-snug whitespace-normal transition"
+                          >
+                            <BadgeCheck className="w-3.5 h-3.5 text-white flex-shrink-0" />
+                            <span>Mark as Sold</span>
+                          </button>
+                        )}
+
+                        {/* Reclaim / Reassign Order (Admin & Authorized Staff) */}
+                        {canReclaimOrder && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReclaimNote('');
+                              setReclaimTargetMemberId('');
+                              setReclaimError('');
+                              setReclaimTarget(order);
+                            }}
+                            className="w-full min-w-0 box-border py-2 px-3 border border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 text-center leading-snug whitespace-normal transition"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5 text-indigo-700 flex-shrink-0" />
+                            <span>Reclaim Order</span>
+                          </button>
+                        )}
+
+                        {isAdminOrStaff && order.status === 'Accepted' && !isAcceptedByMe && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdminReleaseNote('');
+                              setAdminReleaseError('');
+                              setAdminReleaseTarget(order);
+                            }}
+                            className="w-full min-w-0 box-border py-2 px-3 border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 text-center leading-snug whitespace-normal transition"
+                          >
+                            <XCircle className="w-3.5 h-3.5 text-amber-700 flex-shrink-0" />
+                            <span>Cancel from Member</span>
+                          </button>
+                        )}
+
+                        {isAdminOrStaff && (order.status === 'Pending' || order.status === 'Accepted') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCancelReason('');
+                              setCancelTarget(order);
+                            }}
+                            className="w-full min-w-0 box-border py-2 px-3 border border-red-200 bg-white text-red-600 hover:bg-red-50 text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 text-center leading-snug whitespace-normal transition"
+                          >
+                            <XCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                            <span>Cancel Order</span>
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -949,8 +1213,8 @@ export const MembersOrdersView: React.FC = () => {
                     onChange={(e) => handleImageFileUpload(e.target.files, setNewPhoto)}
                   />
                   {newPhoto ? (
-                    <div className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
-                      <img src={newPhoto} alt="Uploaded task" className="w-full h-44 object-contain" />
+                    <div className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-50 h-44 flex items-center justify-center">
+                      <img src={newPhoto} alt="Uploaded task" className="max-w-none block" />
                       <button
                         type="button"
                         onClick={() => {
@@ -977,14 +1241,13 @@ export const MembersOrdersView: React.FC = () => {
                 {/* Link */}
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">
-                    Link (Website URL) <span className="text-red-500">*</span>
+                    Link (Website URL) <span className="text-slate-400 font-normal">(Optional)</span>
                   </label>
                   <input
-                    type="url"
-                    required
+                    type="text"
                     value={newLink}
                     onChange={(e) => setNewLink(e.target.value)}
-                    placeholder="https://example.com/product"
+                    placeholder="https://example.com/product (optional)"
                     className="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:border-[#711612]"
                   />
                 </div>
@@ -1065,8 +1328,8 @@ export const MembersOrdersView: React.FC = () => {
           </div>
         )}
 
-        {/* ===================== MEMBER ORDER COMPLETION FORM MODAL ===================== */}
-        {formOrder && isMember && (
+        {/* ===================== ORDER COMPLETION FORM MODAL (ASSIGNED MEMBER / STAFF / ADMIN) ===================== */}
+        {formOrder && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/70 backdrop-blur-sm" onClick={() => setFormOrder(null)}>
             <div
               className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200"
@@ -1201,6 +1464,80 @@ export const MembersOrdersView: React.FC = () => {
           onCancel={() => setCompleteTarget(null)}
         />
 
+        {/* Admin Cancel Order from Member Modal (Required Note) */}
+        {adminReleaseTarget && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+            onClick={() => !reviewLoading && setAdminReleaseTarget(null)}
+          >
+            <form
+              onSubmit={confirmAdminReleaseFromMember}
+              className="bg-[#1C1C1F] border border-white/10 rounded-2xl max-w-md w-full p-6 shadow-2xl text-white space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold">Cancel Order from Member</h3>
+                <button
+                  type="button"
+                  disabled={reviewLoading}
+                  onClick={() => setAdminReleaseTarget(null)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Remove order <span className="font-bold text-[#D4AF37]">{adminReleaseTarget.orderCode}</span> from{' '}
+                <span className="font-bold text-white">
+                  {adminReleaseTarget.acceptedByName || adminReleaseTarget.assignedMemberName || 'this member'}
+                </span>
+                ? The order will return to <span className="font-bold text-amber-300">Pending</span> so other members can accept it.
+              </p>
+              {adminReleaseError && (
+                <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-400/40 text-red-200 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{adminReleaseError}</span>
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold text-slate-200 mb-1.5">
+                  Note / Reason <span className="text-red-400">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={adminReleaseNote}
+                  onChange={(e) => {
+                    setAdminReleaseNote(e.target.value);
+                    if (adminReleaseError) setAdminReleaseError('');
+                  }}
+                  placeholder={`Write why you are cancelling this order from ${
+                    adminReleaseTarget.acceptedByName || adminReleaseTarget.assignedMemberName || 'the member'
+                  }...`}
+                  className="w-full px-3 py-2 text-xs rounded-lg bg-white/10 border border-white/15 text-white placeholder:text-slate-400 focus:border-[#D4AF37] focus:outline-none"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAdminReleaseTarget(null)}
+                  disabled={reviewLoading}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/20"
+                >
+                  Keep with Member
+                </button>
+                <button
+                  type="submit"
+                  disabled={reviewLoading || !adminReleaseNote.trim()}
+                  className="px-5 py-2 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white"
+                >
+                  {reviewLoading ? 'Cancelling...' : 'Confirm Cancel from Member'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {/* Cancel Order Modal (with optional reason) */}
         {cancelTarget && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm" onClick={() => setCancelTarget(null)}>
@@ -1244,6 +1581,187 @@ export const MembersOrdersView: React.FC = () => {
                 >
                   {reviewLoading ? 'Cancelling...' : 'Confirm Cancel'}
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Reclaim / Reassign Order Modal (Admin & Authorized Staff) */}
+        {reclaimTarget && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+            onClick={() => { if (!reviewLoading) setReclaimTarget(null); }}
+          >
+            <form
+              onSubmit={confirmReclaimOrder}
+              className="bg-[#1C1C1F] border border-white/10 rounded-2xl max-w-md w-full p-6 shadow-2xl text-white space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold">Reclaim Order {reclaimTarget.orderCode}</h3>
+                <button
+                  type="button"
+                  disabled={reviewLoading}
+                  onClick={() => setReclaimTarget(null)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-300">
+                Currently assigned to <span className="font-bold text-indigo-300">{reclaimTarget.acceptedByName || reclaimTarget.assignedMemberName || 'Member'}</span>.
+                Original Order ID (<span className="font-mono font-bold">{reclaimTarget.orderCode}</span>) and existing order details will be preserved without creating duplicates.
+              </p>
+
+              {reclaimError && (
+                <div className="p-2.5 rounded-lg bg-red-500/20 border border-red-400/40 text-red-200 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{reclaimError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Reassign To</label>
+                <select
+                  value={reclaimTargetMemberId}
+                  onChange={(e) => setReclaimTargetMemberId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-lg bg-[#2A2A2F] border border-white/15 text-white focus:outline-none"
+                >
+                  <option value="">Return to Open Pool (Pending — Any Member/Staff can accept)</option>
+                  {isStaff && user?.id && (
+                    <option value={user.id}>Reclaim to Myself ({user.name})</option>
+                  )}
+                  {members
+                    .filter(m => m.isActive && m.id !== user?.id)
+                    .map(m => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.role})
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  Reason / Note <span className="text-red-400">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={reclaimNote}
+                  onChange={(e) => {
+                    setReclaimNote(e.target.value);
+                    setReclaimError('');
+                  }}
+                  placeholder="Write why this order is being reclaimed..."
+                  className="w-full px-3 py-2 text-xs rounded-lg bg-white/10 border border-white/15 text-white placeholder:text-slate-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setReclaimTarget(null)}
+                  disabled={reviewLoading}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/20"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={reviewLoading || !reclaimNote.trim()}
+                  className="px-5 py-2 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white"
+                >
+                  {reviewLoading ? 'Reclaiming...' : 'Confirm Reclaim'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Confirm Order Sale Modal (Admin ONLY) */}
+        {isAdmin && markSoldTarget && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+            onClick={() => { if (!markingSold) setMarkSoldTarget(null); }}
+          >
+            <div
+              className="bg-white border border-slate-200 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bg-[#711612] text-white px-5 py-4 flex items-center justify-between border-b border-[#D4AF37]/40">
+                <div className="flex items-center gap-2">
+                  <BadgeCheck className="w-5 h-5 text-[#D4AF37]" />
+                  <h3 className="text-base font-display font-bold">Confirm Order Sale</h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={markingSold}
+                  onClick={() => setMarkSoldTarget(null)}
+                  className="p-1 rounded-lg hover:bg-white/10 disabled:opacity-50"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <p className="text-sm font-semibold text-slate-800">
+                  Are you sure this order has been successfully sold?
+                </p>
+
+                {markSoldError && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{markSoldError}</span>
+                  </div>
+                )}
+
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 font-semibold">Order Number</span>
+                    <span className="font-mono font-extrabold text-[#711612]">{markSoldTarget.orderCode}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 font-semibold">Assigned Member or Staff</span>
+                    <span className="font-bold text-slate-900">
+                      {markSoldTarget.acceptedByName || markSoldTarget.assignedMemberName || '—'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                    <span className="text-slate-500 font-semibold">Current Member Reward Rate</span>
+                    <span className="font-bold text-slate-800">{rewardPerOrder.toLocaleString()} IQD</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                    <span className="text-slate-700 font-bold">Reward Amount to Be Credited</span>
+                    <span className="text-sm font-extrabold text-emerald-700">
+                      +{rewardPerOrder.toLocaleString()} IQD
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={markingSold}
+                    onClick={() => setMarkSoldTarget(null)}
+                    className="px-4 py-2.5 rounded-lg border border-slate-300 font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={markingSold}
+                    onClick={confirmMarkAsSold}
+                    className="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow flex items-center gap-2 disabled:opacity-50"
+                  >
+                    {markingSold ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <BadgeCheck className="w-4 h-4" />
+                    )}
+                    <span>{markingSold ? 'Confirming...' : 'Confirm Sale'}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>

@@ -1,4 +1,6 @@
 import { Router, Response } from 'express';
+import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import Customer from '../models/Customer';
 import Order from '../models/Order';
@@ -10,9 +12,20 @@ import RetiredCustomerId from '../models/RetiredCustomerId';
 import { syncCustomerAcrossInvoices } from './invoices';
 import { newCustomerIdCandidate, isDuplicateKeyError } from '../utils/customerId';
 import { phoneKey } from '../utils/orderAccess';
+import { formatCustomerWhatsAppPhone } from '../services/whatsappCloudService';
+import {
+  buildCustomerWelcomeWhatsAppMessage,
+  getLinkedWhatsAppStatus,
+  isLinkedWhatsAppConnected,
+  sendTextMessageViaLinkedWhatsApp,
+} from '../services/whatsappWebService';
+import { decryptCustomerPassword, encryptCustomerPassword } from '../utils/passwordVault';
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
+const inFlightCustomerWaSends = new Set<string>();
+const recentCustomerWaSendAt = new Map<string, number>();
+const CUSTOMER_WA_COOLDOWN_MS = 5000;
 
 // Match a customer by Customer ID, or by database _id when the value is a valid ObjectId
 // (a non-ObjectId string as _id makes MongoDB reject the whole query, so nothing was updated or deleted).
@@ -57,6 +70,159 @@ async function generateUniqueCustomerId(name?: string): Promise<string> {
 }
 
 const normCustId = (v?: string) => String(v || '').trim().toUpperCase();
+
+// Generates a readable 8-character password (e.g. OC7K4M9P) without confusing characters (0/O/1/I/l)
+const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function generateCustomerPassword(): string {
+  const bytes = crypto.randomBytes(6);
+  let suffix = '';
+  for (let i = 0; i < 6; i++) {
+    suffix += PASSWORD_ALPHABET[bytes[i] % PASSWORD_ALPHABET.length];
+  }
+  return `OC${suffix}`;
+}
+
+async function findExistingCustomerUser(email?: string, customerId?: string): Promise<any | null> {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanCid = String(customerId || '').trim();
+  const isStaffOrAdmin = (u: any) => ['admin', 'staff', 'member'].includes(String(u?.role || '').toLowerCase());
+
+  if (isDbConnected()) {
+    if (cleanEmail) {
+      const byEmail: any = await User.findOne({ email: cleanEmail });
+      if (byEmail && !isStaffOrAdmin(byEmail)) return byEmail;
+    }
+    if (cleanCid) {
+      const byCid: any = await User.findOne({ customerId: exactCi(cleanCid) });
+      if (byCid && !isStaffOrAdmin(byCid)) return byCid;
+    }
+    return null;
+  }
+
+  if (cleanEmail) {
+    const byEmail = memoryStore.findUserByEmail(cleanEmail);
+    if (byEmail && !isStaffOrAdmin(byEmail)) return byEmail;
+  }
+  if (cleanCid) {
+    const byCid = memoryStore.findUserByCustomerId(cleanCid);
+    if (byCid && !isStaffOrAdmin(byCid)) return byCid;
+  }
+  return null;
+}
+
+/**
+ * Automatically creates or updates the customer's website login account (User)
+ * so the password sent via WhatsApp actually works on /login.
+ * Never touches existing admin/staff/member accounts.
+ */
+async function provisionCustomerLoginAccount(params: {
+  customerId: string;
+  name: string;
+  phone: string;
+  email?: string;
+  plainPassword: string;
+  createdBy?: string;
+  forcePasswordUpdate?: boolean;
+}): Promise<{ provisioned: boolean; email: string }> {
+  const cleanEmail = String(params.email || '').trim().toLowerCase();
+  if (!cleanEmail || !params.plainPassword) {
+    return { provisioned: false, email: cleanEmail };
+  }
+
+  try {
+    const hashedPassword = await bcrypt.hash(params.plainPassword, 10);
+    const savedPasswordEnc = encryptCustomerPassword(params.plainPassword);
+
+    if (isDbConnected()) {
+      const existingByEmail: any = await User.findOne({ email: cleanEmail });
+      if (existingByEmail) {
+        if (['admin', 'staff', 'member'].includes(String(existingByEmail.role || '').toLowerCase())) {
+          return { provisioned: false, email: cleanEmail };
+        }
+        existingByEmail.name = params.name;
+        existingByEmail.phone = params.phone;
+        existingByEmail.isCustomer = true;
+        existingByEmail.customerId = params.customerId;
+        existingByEmail.role = 'customer';
+        if (params.forcePasswordUpdate || !existingByEmail.password) {
+          existingByEmail.password = hashedPassword;
+          existingByEmail.savedPasswordEnc = savedPasswordEnc;
+        }
+        await existingByEmail.save();
+        return { provisioned: true, email: cleanEmail };
+      }
+
+      const existingByCustId: any = params.customerId
+        ? await User.findOne({ customerId: exactCi(params.customerId) })
+        : null;
+      if (existingByCustId && !['admin', 'staff', 'member'].includes(String(existingByCustId.role || '').toLowerCase())) {
+        existingByCustId.name = params.name;
+        existingByCustId.email = cleanEmail;
+        existingByCustId.phone = params.phone;
+        existingByCustId.isCustomer = true;
+        existingByCustId.role = 'customer';
+        if (params.forcePasswordUpdate || !existingByCustId.password) {
+          existingByCustId.password = hashedPassword;
+          existingByCustId.savedPasswordEnc = savedPasswordEnc;
+        }
+        await existingByCustId.save();
+        return { provisioned: true, email: cleanEmail };
+      }
+
+      await new User({
+        name: params.name,
+        email: cleanEmail,
+        password: hashedPassword,
+        savedPasswordEnc,
+        phone: params.phone,
+        role: 'customer',
+        isActive: true,
+        createdBy: params.createdBy || 'admin',
+        isCustomer: true,
+        customerId: params.customerId,
+      }).save();
+      return { provisioned: true, email: cleanEmail };
+    } else {
+      const existing =
+        memoryStore.findUserByEmail(cleanEmail) ||
+        (params.customerId ? memoryStore.findUserByCustomerId(params.customerId) : null);
+      if (existing) {
+        if (['admin', 'staff', 'member'].includes(String(existing.role || '').toLowerCase())) {
+          return { provisioned: false, email: cleanEmail };
+        }
+        memoryStore.updateUser(existing._id, {
+          name: params.name,
+          email: cleanEmail,
+          phone: params.phone,
+          isCustomer: true,
+          customerId: params.customerId,
+          role: 'customer',
+          ...(params.forcePasswordUpdate || !existing.password
+            ? { password: hashedPassword, savedPasswordEnc }
+            : {}),
+        });
+        return { provisioned: true, email: cleanEmail };
+      }
+
+      memoryStore.addUser({
+        name: params.name,
+        email: cleanEmail,
+        password: hashedPassword,
+        savedPasswordEnc,
+        phone: params.phone,
+        role: 'customer',
+        isActive: true,
+        createdBy: params.createdBy || 'admin',
+        isCustomer: true,
+        customerId: params.customerId,
+      });
+      return { provisioned: true, email: cleanEmail };
+    }
+  } catch (err) {
+    console.error('Failed to provision customer login account:', err);
+    return { provisioned: false, email: cleanEmail };
+  }
+}
 
 // 1. GET /api/customers - List all customers with aggregate order stats
 router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
@@ -123,11 +289,27 @@ router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
 // 2. POST /api/customers - Create new customer
 router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
   try {
-    const { name, phone, secondaryPhone, email, address, notes } = req.body;
+    const { name, phone, secondaryPhone, email, address, notes, accountPassword, password } = req.body;
 
     if (!name || !phone || !address) {
       return res.status(400).json({ message: 'Customer name, phone, and address are required' });
     }
+
+    const rawPasswordInput = typeof accountPassword === 'string'
+      ? accountPassword.trim()
+      : typeof password === 'string'
+        ? password.trim()
+        : '';
+
+    if (rawPasswordInput && rawPasswordInput.length < 6) {
+      return res.status(400).json({ message: 'Customer password must be at least 6 characters (or leave blank to auto-generate).' });
+    }
+
+    // If this customer already signed up on the website with their own password, preserve it when admin left password blank
+    const existingSignedUpUser = email ? await findExistingCustomerUser(email, '') : null;
+    const existingOwnPassword = decryptCustomerPassword(existingSignedUpUser?.savedPasswordEnc);
+    const keepExistingOwnPassword = Boolean(!rawPasswordInput && existingOwnPassword);
+    const finalPassword = rawPasswordInput || existingOwnPassword || generateCustomerPassword();
 
     const cleanPhone = (phone || '').replace(/\D/g, '');
     const cleanSecondary = (secondaryPhone || '').replace(/\D/g, '');
@@ -155,6 +337,7 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       email: email || '',
       address,
       notes: notes || '',
+      accountPassword: finalPassword,
     };
 
     let customerId = '';
@@ -183,10 +366,22 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       createdCustomer = memoryStore.addCustomer({ customerId, ...fields });
     }
 
+    // Automatically create/link the customer's website login account if an email is provided
+    await provisionCustomerLoginAccount({
+      customerId,
+      name,
+      phone,
+      email: email || '',
+      plainPassword: finalPassword,
+      createdBy: req.user?.email || req.user?.id || 'admin',
+      forcePasswordUpdate: !keepExistingOwnPassword,
+    });
+
     res.status(201).json({
       message: 'Customer created successfully',
       customer: createdCustomer,
-      customerId
+      customerId,
+      accountPassword: finalPassword,
     });
   } catch (err: any) {
     console.error('Error creating customer:', err); res.status(500).json({ message: 'Error creating customer' });
@@ -197,7 +392,19 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
 router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { name, phone, secondaryPhone, email, address, notes } = req.body;
+    const { name, phone, secondaryPhone, email, address, notes, accountPassword, password } = req.body;
+
+    const rawPasswordInput = typeof accountPassword === 'string'
+      ? accountPassword.trim()
+      : typeof password === 'string'
+        ? password.trim()
+        : '';
+
+    if (rawPasswordInput && rawPasswordInput.length < 6) {
+      return res.status(400).json({
+        message: 'Customer password must be at least 6 characters (or leave blank to keep the existing password).'
+      });
+    }
 
     const cleanPhone = (phone || '').replace(/\D/g, '');
     const cleanSecondary = (secondaryPhone || '').replace(/\D/g, '');
@@ -228,11 +435,23 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       prevCust = memoryStore.findCustomerById(id);
     }
 
+    const updateDoc: Record<string, any> = {
+      name,
+      phone,
+      secondaryPhone: secondaryPhone || '',
+      email,
+      address,
+      notes,
+    };
+    if (rawPasswordInput) {
+      updateDoc.accountPassword = rawPasswordInput;
+    }
+
     let updatedCust: any = null;
     try {
       updatedCust = await Customer.findOneAndUpdate(
         customerIdFilter(id),
-        { name, phone, secondaryPhone: secondaryPhone || '', email, address, notes },
+        updateDoc,
         { new: true }
       ).lean();
     } catch (e: any) {
@@ -243,11 +462,25 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       }
     }
 
-    const memUpdated = memoryStore.updateCustomer(id, { name, phone, secondaryPhone: secondaryPhone || '', email, address, notes });
+    const memUpdated = memoryStore.updateCustomer(id, updateDoc);
     if (!isDbConnected()) updatedCust = memUpdated;
 
     if (!updatedCust) {
       return res.status(404).json({ message: 'Customer not found' });
+    }
+
+    // Sync website login account if password was updated or email was added
+    const effectivePassword = rawPasswordInput || String(updatedCust.accountPassword || '').trim();
+    if (effectivePassword && updatedCust.email) {
+      await provisionCustomerLoginAccount({
+        customerId: updatedCust.customerId,
+        name: updatedCust.name,
+        phone: updatedCust.phone,
+        email: updatedCust.email,
+        plainPassword: effectivePassword,
+        createdBy: req.user?.email || req.user?.id || 'admin',
+        forcePasswordUpdate: Boolean(rawPasswordInput),
+      });
     }
 
     // Propagate updated customer information everywhere it appears:
@@ -440,6 +673,155 @@ router.delete('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
   } catch (err: any) {
     console.error('Error deleting customer:', err);
     res.status(500).json({ message: 'The customer could not be deleted because of a server error. Nothing was changed. Please try again.' });
+  }
+});
+
+// 5. POST /api/customers/:id/send-whatsapp - Send welcome & account details to customer via linked WhatsApp
+router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Response) => {
+  const rawId = String(req.params.id || '').trim();
+  if (!rawId) {
+    return res.status(400).json({ message: 'Customer ID is required.' });
+  }
+
+  let customer: any = null;
+  try {
+    if (isDbConnected()) {
+      customer = await Customer.findOne(customerIdFilter(rawId)).lean();
+    } else {
+      customer = memoryStore.findCustomerById(rawId);
+    }
+  } catch (err) {
+    console.error('Error loading customer for WhatsApp welcome:', err);
+    return res.status(500).json({ message: 'Could not load customer record.' });
+  }
+
+  if (!customer) {
+    return res.status(404).json({ code: 'CUSTOMER_NOT_FOUND', message: 'Customer not found.' });
+  }
+
+  const lockKey = String(customer._id || customer.customerId || rawId);
+  if (inFlightCustomerWaSends.has(lockKey)) {
+    return res.status(409).json({
+      code: 'SEND_IN_PROGRESS',
+      message: `Account details are already being sent to ${customer.name} via WhatsApp. Please wait a moment.`,
+    });
+  }
+
+  const lastSent = recentCustomerWaSendAt.get(lockKey);
+  if (lastSent && Date.now() - lastSent < CUSTOMER_WA_COOLDOWN_MS) {
+    const waitSec = Math.ceil((CUSTOMER_WA_COOLDOWN_MS - (Date.now() - lastSent)) / 1000);
+    return res.status(429).json({
+      code: 'DUPLICATE_PREVENTED',
+      message: `Message was just sent to ${customer.name}. Please wait ${waitSec}s before sending again.`,
+    });
+  }
+
+  const rawPhone = String(customer.phone || customer.secondaryPhone || '').trim();
+  const phoneResult = formatCustomerWhatsAppPhone(rawPhone);
+  if (!phoneResult.ok) {
+    return res.status(400).json({
+      code: 'INVALID_CUSTOMER_PHONE',
+      message: phoneResult.message,
+    });
+  }
+
+  if (!isLinkedWhatsAppConnected()) {
+    const linkedStatus = getLinkedWhatsAppStatus();
+    return res.status(503).json({
+      code: 'WHATSAPP_NOT_CONNECTED',
+      needsWhatsAppLink: true,
+      message: `Your WhatsApp (${linkedStatus.defaultSenderPhone}) is not connected yet. Connect your WhatsApp number first to send customer details.`,
+    });
+  }
+
+  inFlightCustomerWaSends.add(lockKey);
+  try {
+    // 1. Check if this customer already has a website User account with their own saved password
+    const existingUser = await findExistingCustomerUser(customer.email, customer.customerId);
+    const ownSavedPassword = decryptCustomerPassword(existingUser?.savedPasswordEnc);
+
+    let accountPassword = '';
+    let shouldForceUpdateHash = false;
+
+    if (ownSavedPassword) {
+      // Customer already signed up (or set/reset) their own password -> ALWAYS send their own password
+      accountPassword = ownSavedPassword;
+      // Double-check that the stored bcrypt hash matches their own password; re-sync if ever mismatched
+      const hashMatches = existingUser?.password
+        ? await bcrypt.compare(ownSavedPassword, existingUser.password).catch(() => false)
+        : false;
+      shouldForceUpdateHash = !hashMatches;
+    } else {
+      // No own saved password yet -> use Customer.accountPassword or generate a readable one,
+      // and ALWAYS sync it into User.password + User.savedPasswordEnc so /login works 100%.
+      accountPassword = String(customer.accountPassword || '').trim() || generateCustomerPassword();
+      shouldForceUpdateHash = true;
+    }
+
+    // Persist synced accountPassword on the Customer record
+    if (String(customer.accountPassword || '').trim() !== accountPassword) {
+      const custKey = customer.customerId || String(customer._id || rawId);
+      if (isDbConnected()) {
+        await Customer.findOneAndUpdate(
+          customerIdFilter(custKey),
+          { $set: { accountPassword } }
+        );
+      }
+      memoryStore.updateCustomer(custKey, { accountPassword });
+    }
+
+    // Guarantee the website login account exists and its bcrypt hash matches accountPassword
+    if (customer.email) {
+      await provisionCustomerLoginAccount({
+        customerId: customer.customerId,
+        name: customer.name,
+        phone: customer.phone || customer.secondaryPhone || '',
+        email: customer.email,
+        plainPassword: accountPassword,
+        createdBy: req.user?.email || req.user?.id || 'admin',
+        forcePasswordUpdate: shouldForceUpdateHash,
+      });
+    }
+
+    const messageText = buildCustomerWelcomeWhatsAppMessage({
+      name: customer.name,
+      customerId: customer.customerId,
+      phone: customer.phone || customer.secondaryPhone,
+      email: customer.email,
+      password: accountPassword,
+    });
+
+    const result = await sendTextMessageViaLinkedWhatsApp({
+      recipientPhone: phoneResult.e164Digits,
+      text: messageText,
+    });
+
+    if (!result.ok) {
+      return res.status(result.code === 'RECIPIENT_NOT_ON_WHATSAPP' ? 400 : 502).json({
+        code: result.code,
+        needsWhatsAppLink: result.code === 'WHATSAPP_NOT_CONNECTED',
+        message: result.message,
+      });
+    }
+
+    recentCustomerWaSendAt.set(lockKey, Date.now());
+    return res.json({
+      ok: true,
+      message: `Customer account details & password sent to ${customer.name} (+${phoneResult.e164Digits}) from ${result.senderPhone}.`,
+      senderPhone: result.senderPhone,
+      recipientPhone: phoneResult.e164Digits,
+      whatsappMessageId: result.whatsappMessageId,
+      accountPassword,
+      sentMessageText: messageText,
+    });
+  } catch (err: any) {
+    console.error('Unexpected error sending customer WhatsApp welcome:', err);
+    return res.status(500).json({
+      code: 'INTERNAL_ERROR',
+      message: err?.message || 'Unexpected error while sending WhatsApp message.',
+    });
+  } finally {
+    inFlightCustomerWaSends.delete(lockKey);
   }
 });
 

@@ -49,6 +49,7 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [trackingResult, setTrackingResult] = useState<null | 'found' | 'notfound'>(null);
   const [trackingLoading, setTrackingLoading] = useState(false);
   const [trackingData, setTrackingData] = useState<PublicTrackingData | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState('');
   const [trackingError, setTrackingError] = useState('');
   const [trackingFixable, setTrackingFixable] = useState(false);
   const trackingInputRef = useRef<HTMLInputElement>(null);
@@ -77,20 +78,28 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     setTrackingLoading(true);
     setTrackingResult(null);
     setTrackingData(null);
+    setSelectedOrderId('');
     setTrackingError('');
     setTrackingFixable(false);
     try {
       const data = await orderApi.trackOrder(q);
       setTrackingData(data);
+      setSelectedOrderId(data?.shipments?.[0]?.orderId || data?.orderId || '');
       setTrackingResult('found');
     } catch (err: any) {
       setTrackingResult('notfound');
-      setTrackingError(accessErrorText(err, t, 'Order not found. Please verify your Order ID or Tracking Number.'));
+      setTrackingError(accessErrorText(err, t, 'Order or invoice not found. Please verify your Order ID, Tracking Number, or Invoice ID.'));
       setTrackingFixable(isAccountFixable(err));
     } finally {
       setTrackingLoading(false);
     }
   };
+
+  const shipmentsList: PublicTrackingData[] = trackingData
+    ? (trackingData.shipments && trackingData.shipments.length > 0 ? trackingData.shipments : [trackingData])
+    : [];
+  const activeShipment: PublicTrackingData | null =
+    shipmentsList.find((s) => s.orderId === selectedOrderId) || shipmentsList[0] || null;
 
   const handleCloseTracking = onClose;
 
@@ -194,7 +203,7 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
               <div>
                 <p className="text-sm font-semibold text-red-700">{t('access.title')}</p>
-                <p className="text-xs text-red-500">{trackingError || 'Please check your Order ID or Tracking Number and try again.'}</p>
+                <p className="text-xs text-red-500">{trackingError || 'Please check your Order ID, Tracking Number, or Invoice ID and try again.'}</p>
                 {trackingFixable && (
                   <Link
                     to="/account"
@@ -209,16 +218,53 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           )}
 
           {/* Result: Found */}
-          {trackingResult === 'found' && trackingData && (
+          {trackingResult === 'found' && activeShipment && (
             <div className="mt-5 animate-fade-in space-y-4">
+              {/* Invoice badge & multi-shipment selector when tracked by Invoice ID */}
+              {trackingData?.matchedBy === 'invoice' && trackingData.invoiceId && (
+                <div className="p-3 rounded-sm bg-bg border border-bg-dark space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-brand">
+                    <span>
+                      {t('track.invoiceId')} <bdi dir="ltr">#{trackingData.invoiceId}</bdi>
+                    </span>
+                    {shipmentsList.length > 1 && (
+                      <span className="text-[11px] font-semibold text-charcoal-lighter">
+                        {shipmentsList.length} {t('track.invoiceShipments')}
+                      </span>
+                    )}
+                  </div>
+                  {shipmentsList.length > 1 && (
+                    <div className="flex flex-wrap gap-2">
+                      {shipmentsList.map((shipment) => {
+                        const isSelected = activeShipment.orderId === shipment.orderId;
+                        return (
+                          <button
+                            key={shipment.orderId}
+                            type="button"
+                            onClick={() => setSelectedOrderId(shipment.orderId)}
+                            className={`px-2.5 py-1.5 rounded-sm text-xs font-mono font-bold border transition ${
+                              isSelected
+                                ? 'bg-brand text-white border-brand'
+                                : 'bg-white text-charcoal border-bg-dark hover:border-brand'
+                            }`}
+                          >
+                            {shipment.orderId}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Order Info Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div className="p-3 rounded-sm bg-bg border border-bg-dark">
                   <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
                     {t('tracking.order')}
                   </div>
-                  <div className="text-sm font-bold font-mono text-brand truncate" title={trackingData.orderId}>
-                    {trackingData.orderId}
+                  <div className="text-sm font-bold font-mono text-brand truncate" title={activeShipment.orderId}>
+                    {activeShipment.orderId}
                   </div>
                 </div>
 
@@ -226,8 +272,8 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
                     Customer
                   </div>
-                  <div className="text-sm font-semibold text-charcoal truncate" title={trackingData.customerName || 'Customer'}>
-                    {trackingData.customerName || 'Customer'}
+                  <div className="text-sm font-semibold text-charcoal truncate" title={activeShipment.customerName || 'Customer'}>
+                    {activeShipment.customerName || 'Customer'}
                   </div>
                 </div>
 
@@ -236,7 +282,7 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     {t('tracking.status')}
                   </div>
                   <div className="text-sm font-bold text-gold-dark">
-                    {trackingData.status}
+                    {activeShipment.status}
                   </div>
                 </div>
 
@@ -244,9 +290,9 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   <div className="text-[10px] font-semibold text-charcoal-lighter tracking-widest uppercase mb-1">
                     {t('tracking.product')}
                   </div>
-                  <div className="text-sm font-semibold text-charcoal truncate" title={trackingData.productName}>
-                    {trackingData.productName}
-                    {trackingData.quantity > 1 ? ` (x${trackingData.quantity})` : ''}
+                  <div className="text-sm font-semibold text-charcoal truncate" title={activeShipment.productName}>
+                    {activeShipment.productName}
+                    {activeShipment.quantity > 1 ? ` (x${activeShipment.quantity})` : ''}
                   </div>
                 </div>
 
@@ -255,7 +301,7 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     {t('tracking.estimated')}
                   </div>
                   <div className="text-sm font-semibold text-brand">
-                    {formatDisplayDate(trackingData.estimatedDelivery)}
+                    {formatDisplayDate(activeShipment.estimatedDelivery)}
                   </div>
                 </div>
 
@@ -264,7 +310,7 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     {t('tracking.origin')}
                   </div>
                   <div className="text-sm font-semibold text-charcoal">
-                    {trackingData.originCountry || 'China'}
+                    {activeShipment.originCountry || 'China'}
                   </div>
                 </div>
 
@@ -273,7 +319,7 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     {t('tracking.destination')}
                   </div>
                   <div className="text-sm font-semibold text-charcoal">
-                    {trackingData.destinationCountry || 'Iraq'}
+                    {activeShipment.destinationCountry || 'Iraq'}
                   </div>
                 </div>
 
@@ -282,7 +328,7 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     Shipping Method
                   </div>
                   <div className="text-sm font-semibold text-charcoal">
-                    {trackingData.shippingMethod || 'Express Air'}
+                    {activeShipment.shippingMethod || 'Express Air'}
                   </div>
                 </div>
               </div>
@@ -294,19 +340,23 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   Order Timeline
                 </h3>
                 <OrderProgressStepper
-                  status={trackingData.status}
-                  statusHistory={trackingData.statusHistory}
-                  estimatedDelivery={trackingData.estimatedDelivery}
+                  status={activeShipment.status}
+                  statusHistory={activeShipment.statusHistory}
+                  estimatedDelivery={activeShipment.estimatedDelivery}
                   variant="full"
                 />
               </div>
 
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
                 <p className="text-xs text-charcoal-lighter">
-                  {t('tracking.updated')}: {trackingData.updatedAt ? formatDateTime(trackingData.updatedAt) : 'Recently'}
+                  {t('tracking.updated')}: {activeShipment.updatedAt ? formatDateTime(activeShipment.updatedAt) : 'Recently'}
                 </p>
                 <Link
-                  to={`/tracking?id=${encodeURIComponent(trackingData.orderId)}`}
+                  to={`/tracking?id=${encodeURIComponent(
+                    trackingData?.matchedBy === 'invoice' && trackingData.invoiceId
+                      ? trackingData.invoiceId
+                      : activeShipment.orderId
+                  )}`}
                   onClick={handleCloseTracking}
                   className="inline-flex items-center gap-2 text-xs font-bold text-brand hover:text-brand-dark hover:underline transition"
                 >

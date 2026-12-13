@@ -115,9 +115,9 @@ function connectSSE() {
   }
 }
 
-// Hook to subscribe to specific order tracking updates in real-time
+// Hook to subscribe to specific order tracking updates in real-time (supports one or multiple IDs)
 export function useRealtimeTracking(
-  targetId?: string,
+  targetId?: string | string[],
   onUpdate?: (event: RealtimeOrderEvent) => void
 ) {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
@@ -125,21 +125,25 @@ export function useRealtimeTracking(
   const onUpdateRef = useRef(onUpdate);
   onUpdateRef.current = onUpdate;
 
-  const targetIdClean = (targetId || '').trim().toLowerCase();
+  const targetKey = Array.isArray(targetId)
+    ? targetId.map((id) => (id || '').trim().toLowerCase()).filter(Boolean).join('|')
+    : (targetId || '').trim().toLowerCase();
 
   const handleEvent = useCallback((event: RealtimeOrderEvent) => {
-    if (!targetIdClean) return;
+    if (!targetKey) return;
+    const targets = new Set(targetKey.split('|').filter(Boolean));
+    if (targets.size === 0) return;
 
     const eventOrderId = (event.orderId || '').trim().toLowerCase();
     const eventTracking = (event.trackingNumber || '').trim().toLowerCase();
 
     if (
-      eventOrderId === targetIdClean ||
-      eventTracking === targetIdClean ||
+      targets.has(eventOrderId) ||
+      targets.has(eventTracking) ||
       (event.order && (
-        (event.order.orderId || '').toLowerCase() === targetIdClean ||
-        (event.order.trackingNumber || '').toLowerCase() === targetIdClean ||
-        (event.order._id || '').toLowerCase() === targetIdClean
+        targets.has((event.order.orderId || '').toLowerCase()) ||
+        targets.has((event.order.trackingNumber || '').toLowerCase()) ||
+        targets.has((event.order._id || '').toLowerCase())
       ))
     ) {
       setLastUpdated(new Date());
@@ -150,7 +154,7 @@ export function useRealtimeTracking(
         onUpdateRef.current(event);
       }
     }
-  }, [targetIdClean]);
+  }, [targetKey]);
 
   useEffect(() => {
     connectSSE();

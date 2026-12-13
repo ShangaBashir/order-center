@@ -11,6 +11,7 @@ import { DashboardRole, MemberSettingsResponse } from '../types';
 export const MembersSettingsView: React.FC = () => {
   const { user } = useAuth();
   const role = (user?.role || '').toLowerCase() as DashboardRole;
+  const isAdmin = role === 'admin';
   const isAdminOrStaff = role === 'admin' || role === 'staff';
 
   const [settings, setSettings] = useState<MemberSettingsResponse | null>(null);
@@ -419,37 +420,43 @@ export const MembersSettingsView: React.FC = () => {
                 </div>
               )}
 
-              <form onSubmit={handleSaveReward} className="space-y-3">
-                <label className="block font-bold text-slate-700">
-                  Reward Amount (IQD)
-                </label>
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <div className="relative flex-1">
-                    <input
-                      type="number"
-                      min={0}
-                      step={100}
-                      required
-                      value={rewardInput}
-                      onChange={(e) => setRewardInput(e.target.value)}
-                      className="w-full pl-3.5 pr-12 py-2.5 border border-slate-300 rounded-lg font-bold text-slate-900 focus:border-[#711612] focus:ring-1 focus:ring-[#711612]"
-                    />
-                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">
-                      IQD
-                    </span>
+              {isAdmin ? (
+                <form onSubmit={handleSaveReward} className="space-y-3">
+                  <label className="block font-bold text-slate-700">
+                    Reward Amount (IQD)
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <div className="relative flex-1">
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        required
+                        value={rewardInput}
+                        onChange={(e) => setRewardInput(e.target.value)}
+                        className="w-full pl-3.5 pr-12 py-2.5 border border-slate-300 rounded-lg font-bold text-slate-900 focus:border-[#711612] focus:ring-1 focus:ring-[#711612]"
+                      />
+                      <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">
+                        IQD
+                      </span>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingReward}
+                      className="px-5 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white font-bold rounded-lg shadow border border-[#D4AF37]/30 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {savingReward ? 'Saving...' : 'Save Amount'}
+                    </button>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={savingReward}
-                    className="px-5 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white font-bold rounded-lg shadow border border-[#D4AF37]/30 disabled:opacity-50 whitespace-nowrap"
-                  >
-                    {savingReward ? 'Saving...' : 'Save Amount'}
-                  </button>
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  Updates this month&apos;s completed orders and Dashboard totals immediately, plus all newly completed orders. Previous months stay unchanged.
+                  <p className="text-[11px] text-slate-500">
+                    Applies to all future sale confirmations and completed orders. Previously credited historical rewards stay unchanged.
+                  </p>
+                </form>
+              ) : (
+                <p className="text-[11px] text-slate-500 italic">
+                  Only Admin can modify the member commission reward rate.
                 </p>
-              </form>
+              )}
             </div>
           </div>
         </div>

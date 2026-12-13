@@ -6,6 +6,8 @@ import {
   MemberDashboardResponse,
   AdminMembersDashboardResponse,
   MemberDetailResponse,
+  MemberFinancialSummary,
+  MemberFinancialTransaction,
   ChatConversation,
   ChatMessage,
   MemberSettingsResponse,
@@ -123,6 +125,77 @@ export const membersApi = {
     }
   },
 
+  async addMemberGift(
+    memberId: string,
+    payload: { amount: number; note: string; currency?: string; clientRequestId?: string }
+  ): Promise<{
+    duplicate?: boolean;
+    message: string;
+    transaction: MemberFinancialTransaction;
+    financialSummary: MemberFinancialSummary;
+  }> {
+    try {
+      const res = await memberHttp.post(
+        `/member-orders/members/${encodeURIComponent(memberId)}/gift`,
+        payload
+      );
+      return res.data;
+    } catch (err) {
+      throw extractError(err, 'Failed to add gift/bonus');
+    }
+  },
+
+  async recordMemberCashPayment(
+    memberId: string,
+    payload: {
+      mode: 'partial' | 'full';
+      amount?: number;
+      note?: string;
+      currency?: string;
+      clientRequestId?: string;
+    }
+  ): Promise<{
+    duplicate?: boolean;
+    message: string;
+    transaction: MemberFinancialTransaction;
+    financialSummary: MemberFinancialSummary;
+  }> {
+    try {
+      const res = await memberHttp.post(
+        `/member-orders/members/${encodeURIComponent(memberId)}/cash-payment`,
+        payload
+      );
+      return res.data;
+    } catch (err) {
+      throw extractError(err, 'Failed to record cash payment');
+    }
+  },
+
+  async deductMemberBalance(
+    memberId: string,
+    payload: {
+      amount: number;
+      note: string;
+      currency?: string;
+      clientRequestId?: string;
+    }
+  ): Promise<{
+    duplicate?: boolean;
+    message: string;
+    transaction: MemberFinancialTransaction;
+    financialSummary: MemberFinancialSummary;
+  }> {
+    try {
+      const res = await memberHttp.post(
+        `/member-orders/members/${encodeURIComponent(memberId)}/deduction`,
+        payload
+      );
+      return res.data;
+    } catch (err) {
+      throw extractError(err, 'Failed to deduct balance');
+    }
+  },
+
   // ---- Member Orders ----
   async listOrders(params?: { status?: string; memberId?: string; month?: string; search?: string }): Promise<MemberOrder[]> {
     try {
@@ -135,7 +208,7 @@ export const membersApi = {
 
   async createOrder(payload: {
     photo: string;
-    link: string;
+    link?: string;
     note: string;
     contactName?: string;
     contactPhone?: string;
@@ -159,12 +232,30 @@ export const membersApi = {
     }
   },
 
-  async releaseOrder(id: string): Promise<MemberOrder> {
+  async releaseOrder(id: string, note?: string): Promise<MemberOrder> {
     try {
-      const res = await memberHttp.post<MemberOrder>(`/member-orders/${encodeURIComponent(id)}/release`);
+      const res = await memberHttp.post<MemberOrder>(
+        `/member-orders/${encodeURIComponent(id)}/release`,
+        note ? { note } : {}
+      );
       return res.data;
     } catch (err) {
       throw extractError(err, 'Failed to cancel order acceptance');
+    }
+  },
+
+  async reclaimOrder(
+    id: string,
+    payload: { note: string; targetMemberId?: string }
+  ): Promise<MemberOrder> {
+    try {
+      const res = await memberHttp.post<MemberOrder>(
+        `/member-orders/${encodeURIComponent(id)}/reclaim`,
+        payload
+      );
+      return res.data;
+    } catch (err) {
+      throw extractError(err, 'Failed to reclaim order');
     }
   },
 
@@ -192,6 +283,15 @@ export const membersApi = {
       return res.data;
     } catch (err) {
       throw extractError(err, 'Failed to mark order as Done');
+    }
+  },
+
+  async markOrderAsSold(id: string): Promise<MemberOrder> {
+    try {
+      const res = await memberHttp.post<MemberOrder>(`/member-orders/${encodeURIComponent(id)}/mark-sold`);
+      return res.data;
+    } catch (err) {
+      throw extractError(err, 'Failed to mark order as Sold');
     }
   },
 
