@@ -357,7 +357,9 @@ export const AdminAddOrder: React.FC = () => {
       })
       .catch((err: any) => {
         if (cancelled) return;
-        if (passedOrder) {
+        // The list copy leaves uploaded photos out (productImageOmitted). Editing from it would save
+        // the order without its photo (removePhoto), so saving stays blocked until the full order loads.
+        if (passedOrder && !passedOrder.productImageOmitted) {
           hydrateFromOrder(passedOrder);
           setLoadOrderError('');
         } else {
@@ -850,15 +852,25 @@ export const AdminAddOrder: React.FC = () => {
 
         {/* Load error in Edit Mode */}
         {isEditMode && !loadingOrder && loadOrderError && (
-          <div className="bg-red-50 border border-red-300 rounded-lg p-6 text-red-800 space-y-3">
+          <div data-testid="edit-order-load-failed" role="alert" className="bg-red-50 border border-red-300 rounded-lg p-6 text-red-800 space-y-3">
             <p className="text-sm font-bold">{loadOrderError}</p>
-            <button
-              type="button"
-              onClick={() => navigate('/admin/orders')}
-              className="px-4 py-2 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-md"
-            >
-              Back to Orders
-            </button>
+            <p className="text-xs">The order (and its photo) must load completely before it can be edited, so nothing is lost.</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 bg-white border border-red-300 text-red-800 text-xs font-bold rounded-md"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/admin/orders')}
+                className="px-4 py-2 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-md"
+              >
+                Back to Orders
+              </button>
+            </div>
           </div>
         )}
 

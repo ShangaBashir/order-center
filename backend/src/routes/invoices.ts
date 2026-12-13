@@ -256,7 +256,8 @@ async function hydrateInvoicesWithLiveCustomers(list: any[]): Promise<any[]> {
       if (!inv) return inv;
       const invCid = String(inv?.customerId || '').trim().toLowerCase();
       let cust = invCid ? byCid.get(invCid) : null;
-      if (!cust && !invCid) {
+      // Never guess the customer by name (different people share names); Customer ID only
+      if (false && !cust && !invCid) {
         const nk = String(inv?.customerName || '').trim().toLowerCase();
         if (nk && byNameCount.get(nk) === 1) {
           cust = byName.get(nk);

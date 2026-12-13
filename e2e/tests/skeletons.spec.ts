@@ -141,7 +141,12 @@ test.describe('Skeleton loading states', () => {
 
     let h = await hold(page, p => p === `/api/orders/${order.orderId}`);
     await row.getByTitle('View Order Details & Timeline').click();
-    await expectSkeletonThenContent(page, h, 'details-photo', page.locator('img[src^="data:image"]').first());
+    // Since Dec 2026 orders hold items[]; the multi-item details view has no photo skeleton, so check
+    // that no photo is shown from the list copy and the real photo appears once the full order arrives
+    await expect.poll(h.hits).toBeGreaterThan(0);
+    await expect(page.locator('img[src^="data:image"]')).toHaveCount(0);
+    h.release();
+    await expect(page.locator('img[src^="data:image"]').first()).toBeVisible();
     await page.keyboard.press('Escape');
     await page.unrouteAll({ behavior: 'wait' });
     await page.goto('/admin/orders');
@@ -149,8 +154,13 @@ test.describe('Skeleton loading states', () => {
 
     h = await hold(page, p => p === `/api/orders/${order.orderId}`);
     await page.locator('tr').filter({ hasText: order.orderId }).first().getByTitle('Edit Order Info').click();
-    await expect(page.getByTestId('edit-photo-loading')).toBeVisible();
-    await expectSkeletonThenContent(page, h, 'edit-photo', page.locator('img[src^="data:image"]').first());
+    // Edit Order page: nothing editable until the full order (with photo) has loaded
+    await expect(page.getByText(`Loading order ${order.orderId}`)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save Order Changes' })).toHaveCount(0);
+    await expect.poll(h.hits).toBeGreaterThan(0);
+    h.release();
+    await expect(page.locator('img[src^="data:image"]').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save Order Changes' })).toBeVisible();
   });
 });
 

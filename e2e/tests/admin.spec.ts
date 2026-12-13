@@ -27,11 +27,12 @@ async function createOrderViaUI(page: Page, customerId: string, product: { name:
   await expect(page.getByAltText('Product Preview')).toBeVisible({ timeout: 30_000 });
 
   await field(page, 'Quantity').fill('2');
-  await field(page, 'Product Price').fill('25');
-  await field(page, 'Shipping Fee').fill('5');
+  // Pricing form (Dec 2026): cost / selling price and cost / sell shipping fee, each in $ or IQD
+  await page.getByLabel('Selling Price ($)').fill('25');
+  await page.getByLabel('Sell Shipping Fee ($)').fill('5');
   await field(page, 'Origin Country').fill('China');
   await field(page, 'Destination Country').fill('Iraq');
-  await field(page, 'Shipping Method').fill('Express Air');
+  await page.locator('#add-shipping-method').selectOption('Express Air');
   await field(page, 'Estimated Delivery Date').fill(isoDate(10));
 
   const created = page.waitForResponse(r => r.request().method() === 'POST' && /\/api\/orders\/?$/.test(new URL(r.url()).pathname), { timeout: 60_000 });
@@ -190,7 +191,7 @@ test.describe('Admin', () => {
       shippingFee: '7',
       originCountry: 'Turkey',
       destinationCountry: 'Iraq (Kurdistan)',
-      shippingMethod: 'Sea Cargo',
+      shippingMethod: 'Sea Freight',
       estimatedDelivery: isoDate(30),
       approximateDeliveryDate: isoDate(35),
       notes: `Edited note ${uid()}`,
@@ -204,17 +205,20 @@ test.describe('Admin', () => {
     await field(modal, 'Delivery Address').fill(next.address);
     await field(modal, 'Product Name').fill(next.productName);
     await field(modal, 'Product Link / URL').fill(next.productUrl);
+    // The attached photo is replaced: Remove, then By Link
+    await modal.getByRole('button', { name: 'Remove' }).first().click();
+    await modal.getByRole('button', { name: 'By Link' }).click();
     await modal.getByPlaceholder(/Paste image web address/).fill(next.productImage);
     await field(modal, 'Quantity').fill(next.quantity);
-    await field(modal, 'Product Price').fill(next.productPrice);
-    await field(modal, 'Shipping Fee').fill(next.shippingFee);
+    await modal.getByLabel('Selling Price ($)').fill(next.productPrice);
+    await modal.getByLabel('Sell Shipping Fee ($)').fill(next.shippingFee);
     await modal.locator('select:has(option[value="Done"])').selectOption(next.status);
     await field(modal, 'Origin Country').fill(next.originCountry);
     await field(modal, 'Destination Country').fill(next.destinationCountry);
-    await field(modal, 'Shipping Method').fill(next.shippingMethod);
+    await modal.locator('#add-shipping-method').selectOption(next.shippingMethod);
     await field(modal, 'Estimated Delivery Date').fill(next.estimatedDelivery);
     await field(modal, 'Approximate Close Date').fill(next.approximateDeliveryDate);
-    await field(modal, 'Notes').fill(next.notes);
+    await modal.locator('#add-internal-note').fill(next.notes);
     await saveEditOrder(page, modal, order.orderId);
 
     // Server copy
@@ -250,17 +254,17 @@ test.describe('Admin', () => {
     await expect.soft(field(modal, 'Delivery Address')).toHaveValue(next.address);
     await expect.soft(field(modal, 'Product Name')).toHaveValue(next.productName);
     await expect.soft(field(modal, 'Product Link / URL')).toHaveValue(next.productUrl);
-    await expect.soft(modal.getByPlaceholder(/Paste image web address/)).toHaveValue(next.productImage);
+    await expect.soft(modal.getByText(next.productImage)).toBeVisible();
     await expect.soft(field(modal, 'Quantity')).toHaveValue(next.quantity);
-    await expect.soft(field(modal, 'Product Price')).toHaveValue(next.productPrice);
-    await expect.soft(field(modal, 'Shipping Fee')).toHaveValue(next.shippingFee);
+    await expect.soft(modal.getByLabel('Selling Price ($)')).toHaveValue(/^19\.5/);
+    await expect.soft(modal.getByLabel('Sell Shipping Fee ($)')).toHaveValue(/^7/);
     await expect.soft(modal.locator('select:has(option[value="Done"])')).toHaveValue(next.status);
     await expect.soft(field(modal, 'Origin Country')).toHaveValue(next.originCountry);
     await expect.soft(field(modal, 'Destination Country')).toHaveValue(next.destinationCountry);
-    await expect.soft(field(modal, 'Shipping Method')).toHaveValue(next.shippingMethod);
+    await expect.soft(modal.locator('#add-shipping-method')).toHaveValue(next.shippingMethod);
     await expect.soft(field(modal, 'Estimated Delivery Date')).toHaveValue(next.estimatedDelivery);
     await expect.soft(field(modal, 'Approximate Close Date')).toHaveValue(next.approximateDeliveryDate);
-    await expect.soft(field(modal, 'Notes')).toHaveValue(next.notes);
+    await expect.soft(modal.locator('#add-internal-note')).toHaveValue(next.notes);
   });
 
   test('attach an order to a customer by Customer ID in Edit Order', async ({ page, api }) => {
@@ -271,7 +275,7 @@ test.describe('Admin', () => {
     await useAdminSession(page, await api.adminToken());
 
     let modal = await openEditOrder(page, order.orderId);
-    const select = modal.locator('#edit-order-customer');
+    const select = field(modal, 'Select Customer from Directory');
     await expect(select).toBeVisible();
     await expect(select).toHaveValue('');
     await select.selectOption(customer.customerId);
@@ -281,7 +285,7 @@ test.describe('Admin', () => {
 
     await page.reload();
     modal = await openEditOrder(page, order.orderId);
-    await expect(modal.locator('#edit-order-customer')).toHaveValue(customer.customerId);
+    await expect(field(modal, 'Select Customer from Directory')).toHaveValue(customer.customerId);
   });
 
   test('change status Purchased > Received > Dispatched > Arrived > Done, and Canceled, with history', async ({ page, api }) => {
@@ -390,6 +394,7 @@ test.describe('Admin', () => {
     await page.reload();
     page.once('dialog', d => d.accept('RESET'));
     const historyToggle = page.getByTestId('cms-history-toggle');
+    await expect(field(page, 'Main Hero Title (Headline)')).toBeVisible({ timeout: 20_000 });
     if (await historyToggle.count()) await historyToggle.click();
     const resetDone = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/api/website-content/reset'));
     await page.getByRole('button', { name: /Reset all to factory defaults|Reset/ }).first().click();

@@ -625,10 +625,10 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
   }
 });
 
-// allowNameMatch: only for admin views. Customer views are filtered by the ownership rule on the
-// RAW orders first and then hydrated by Customer ID only, so a same-name match can never attach
-// another person's order to a customer.
-async function hydrateOrdersWithLiveCustomers(list: any[], allowNameMatch = true): Promise<any[]> {
+// Live customer details are filled in by Customer ID only. A name match is never used: different
+// people share names, and the Edit Order form would save the guessed Customer ID onto the order.
+// Customer views are also filtered by the ownership rule on the RAW orders first.
+async function hydrateOrdersWithLiveCustomers(list: any[], allowNameMatch = false): Promise<any[]> {
   if (!Array.isArray(list) || list.length === 0) return list;
   try {
     const custs: any[] = isDbConnected()
