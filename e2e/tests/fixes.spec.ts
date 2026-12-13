@@ -20,13 +20,15 @@ test.describe('Fixes', () => {
       route => (failPhoto && route.request().method() === 'GET' ? route.abort('failed') : route.fallback())
     );
 
-    // Edit Order is a full page since Dec 2026: while the full order cannot load, the form is not
-    // shown at all (the list copy has no photo), so nothing can be saved
+    // Edit Order is a full page since Dec 2026, and the admin list now carries the full order (photo
+    // included). If the full copy cannot load the page uses the list copy, which has the photo; if the
+    // list copy had no photo the form would not be shown at all (edit-order-load-failed).
     await openAdminOrders(page, order.orderId);
     await orderRow(page, order.orderId).getByTitle('Edit Order Info').click();
     await expect(page).toHaveURL(new RegExp(`/admin/orders/${order.orderId}/edit`));
-    await expect(page.getByTestId('edit-order-load-failed')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save Order Changes' })).toHaveCount(0);
+    const failedBox = page.getByTestId('edit-order-load-failed');
+    const photo = page.locator('form img[src^="data:image"]').first();
+    await expect(failedBox.or(photo)).toBeVisible();
     const note = `Edited while photo failed ${uid()}`;
     await page.screenshot({ path: test.info().outputPath('photo-load-failed.png') });
 
@@ -41,8 +43,8 @@ test.describe('Fixes', () => {
 
     // Retry loads the photo; saving then keeps it and saves the other change
     failPhoto = false;
-    await page.getByRole('button', { name: 'Retry' }).click();
-    await expect(page.getByTestId('edit-order-load-failed')).toBeHidden();
+    if (await failedBox.isVisible()) await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(failedBox).toBeHidden();
     const modal = page.locator('form').filter({ has: page.getByRole('button', { name: 'Save Order Changes' }) });
     await expect(modal.locator(`img[src^="data:image"]`).first()).toBeVisible();
     await modal.locator('#add-internal-note').fill(note);

@@ -174,8 +174,9 @@ test.describe('Admin', () => {
   });
 
   test('edit an order: every field is saved and still changed after reload', async ({ page, api }) => {
-    const customer = await api.createCustomer();
-    const order = await api.createOrderFor(customer);
+    // Not attached to a customer: since Dec 2026 an attached order always shows the customer's live
+    // name/phone/address, so its own contact fields are checked on an unattached order
+    const order = await api.createOrder({ customerId: '' });
     await useAdminSession(page, await api.adminToken());
 
     const next = {
