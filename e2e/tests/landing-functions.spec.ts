@@ -53,7 +53,7 @@ async function openMenu(page: Page): Promise<Locator> {
 async function expectTrackingPopup(page: Page) {
   await expect(popup(page)).toBeVisible();
   await expect(popup(page).getByRole('heading', { name: 'Track Your Order' })).toBeVisible();
-  await expect(popup(page).getByPlaceholder('Enter your order or tracking number')).toBeFocused();
+  await expect(popup(page).getByPlaceholder(/Enter (your order or tracking number|Order ID, Tracking Number)/)).toBeFocused();
 }
 
 async function closePopupWithX(page: Page) {
@@ -198,7 +198,7 @@ test.describe.serial('New landing page: every link and button works like the cur
       await page.getByTestId('landing-track-btn').click();
       await expectTrackingPopup(page);
       const box = popup(page);
-      await box.getByPlaceholder('Enter your order or tracking number').fill(mine.orderId);
+      await box.getByPlaceholder(/Enter (your order or tracking number|Order ID, Tracking Number)/).fill(mine.orderId);
       const ok = page.waitForResponse(r => r.url().includes(`/${mine.orderId}`) && r.url().includes('/api/'));
       await box.getByRole('button', { name: 'Track Order' }).click();
       expect((await ok).status()).toBe(200);
@@ -207,7 +207,7 @@ test.describe.serial('New landing page: every link and button works like the cur
       await expect(box.getByRole('link', { name: 'View Full Live Tracking Page' })).toHaveAttribute('href', `/tracking?id=${mine.orderId}`);
       await shot(page, `${s.name}-tracking-result`);
 
-      await box.getByPlaceholder('Enter your order or tracking number').fill(theirs.orderId);
+      await box.getByPlaceholder(/Enter (your order or tracking number|Order ID, Tracking Number)/).fill(theirs.orderId);
       const refused = page.waitForResponse(r => r.url().includes(`/${theirs.orderId}`) && r.url().includes('/api/'));
       await box.getByRole('button', { name: 'Track Order' }).click();
       expect([403, 404]).toContain((await refused).status());

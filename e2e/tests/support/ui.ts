@@ -51,22 +51,27 @@ export async function openAdminOrders(page: Page, orderId?: string) {
   }
 }
 
-/** Opens Edit Order for an order from the admin orders table; returns the modal */
+/**
+ * Opens Edit Order for an order from the admin orders table. Since Dec 2026 this is a full page
+ * (/admin/orders/<id>/edit, the Add Order form in edit mode); returns the form.
+ */
 export async function openEditOrder(page: Page, orderId: string): Promise<Locator> {
   await openAdminOrders(page, orderId);
   await orderRow(page, orderId).getByTitle('Edit Order Info').click();
-  const modal = page.locator('div.fixed').filter({ has: page.getByRole('heading', { name: 'Edit Order Details' }) }).last();
-  await expect(modal).toBeVisible();
-  return modal;
+  await expect(page).toHaveURL(new RegExp(`/admin/orders/${orderId}/edit`));
+  await expect(page.getByRole('heading', { name: 'Edit Customer Order' })).toBeVisible();
+  const form = page.locator('form').filter({ has: page.getByRole('button', { name: 'Save Order Changes' }) });
+  await expect(field(form, 'Product Name')).not.toHaveValue('');
+  return form;
 }
 
-/** Saves the Edit Order modal and waits for the server to accept the change */
-export async function saveEditOrder(page: Page, modal: Locator, orderId: string) {
+/** Saves the Edit Order page and waits for the server to accept the change */
+export async function saveEditOrder(page: Page, form: Locator, orderId: string) {
   const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes(`/api/orders/${orderId}`));
-  await modal.getByRole('button', { name: 'Save Changes' }).click();
+  await form.getByRole('button', { name: 'Save Order Changes' }).click();
   const res = await saved;
   expect(res.status(), `PUT /api/orders/${orderId}`).toBe(200);
-  await expect(page.getByRole('heading', { name: 'Edit Order Details' })).toBeHidden();
+  await expect(page).toHaveURL(/\/admin\/orders\/?$/);
 }
 
 /**

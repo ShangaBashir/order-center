@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useAuth } from '../context/AuthContext';
+import { useFeature } from '../context/FeatureFlagsContext';
 import { membersApi } from '../api/membersApi';
 import { useMemberRealtime } from '../utils/memberRealtime';
 import { formatDateTime } from '../utils/formatters';
@@ -106,6 +107,8 @@ export const MembersDashboardView: React.FC = () => {
   const { user } = useAuth();
   const role = (user?.role || '').toLowerCase() as DashboardRole;
   const isAdmin = role === 'admin';
+  // Switch: Admin -> Settings -> Website sections -> membersFinancials (gifts, cash payments, deductions)
+  const financialsOn = useFeature('membersFinancials');
   const isStaff = role === 'staff';
   const isMember = role === 'member';
 
@@ -1162,6 +1165,7 @@ export const MembersDashboardView: React.FC = () => {
                 <>
                   <button
                     onClick={() => openGiftModal()}
+                    style={financialsOn ? undefined : { display: 'none' }}
                     disabled={adminData.membersOverview.length === 0}
                     className="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold rounded-lg border border-amber-300 flex items-center gap-2 transition disabled:opacity-50"
                   >
@@ -1170,6 +1174,7 @@ export const MembersDashboardView: React.FC = () => {
                   </button>
                   <button
                     onClick={() => openPaymentModal(undefined, 'partial')}
+                    style={financialsOn ? undefined : { display: 'none' }}
                     disabled={adminData.membersOverview.length === 0}
                     className="px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold rounded-lg border border-emerald-300 flex items-center gap-2 transition disabled:opacity-50"
                   >
@@ -1178,6 +1183,7 @@ export const MembersDashboardView: React.FC = () => {
                   </button>
                   <button
                     onClick={() => openDeductionModal()}
+                    style={financialsOn ? undefined : { display: 'none' }}
                     disabled={adminData.membersOverview.length === 0}
                     className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-[#711612] text-xs font-bold rounded-lg border border-rose-300 flex items-center gap-2 transition disabled:opacity-50"
                   >
@@ -1347,6 +1353,7 @@ export const MembersDashboardView: React.FC = () => {
                             <>
                               <button
                                 onClick={() => openGiftModal(m.memberId)}
+                                style={financialsOn ? undefined : { display: 'none' }}
                                 className="p-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-600 hover:text-white transition"
                                 title="Add Gift / Bonus"
                                 aria-label="Add Gift / Bonus"
@@ -1355,6 +1362,7 @@ export const MembersDashboardView: React.FC = () => {
                               </button>
                               <button
                                 onClick={() => openPaymentModal(m.memberId, 'partial')}
+                                style={financialsOn ? undefined : { display: 'none' }}
                                 className="p-2 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-600 hover:text-white transition"
                                 title="Record Cash Payment"
                                 aria-label="Record Cash Payment"
@@ -1363,6 +1371,7 @@ export const MembersDashboardView: React.FC = () => {
                               </button>
                               <button
                                 onClick={() => openDeductionModal(m.memberId)}
+                                style={financialsOn ? undefined : { display: 'none' }}
                                 className="p-2 rounded-lg border border-rose-200 bg-rose-50 text-[#711612] hover:bg-[#711612] hover:text-white transition"
                                 title="Deduct Balance"
                                 aria-label="Deduct Balance"
@@ -1500,6 +1509,7 @@ export const MembersDashboardView: React.FC = () => {
                                 <>
                                   <button
                                     onClick={() => openGiftModal(m.memberId)}
+                                    style={financialsOn ? undefined : { display: 'none' }}
                                     className="p-2 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-600 text-amber-800 hover:text-white transition"
                                     title="Add Gift / Bonus"
                                     aria-label="Add Gift / Bonus"
@@ -1508,6 +1518,7 @@ export const MembersDashboardView: React.FC = () => {
                                   </button>
                                   <button
                                     onClick={() => openPaymentModal(m.memberId, 'partial')}
+                                    style={financialsOn ? undefined : { display: 'none' }}
                                     className="p-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white transition"
                                     title="Record Cash Payment"
                                     aria-label="Record Cash Payment"
@@ -1516,6 +1527,7 @@ export const MembersDashboardView: React.FC = () => {
                                   </button>
                                   <button
                                     onClick={() => openDeductionModal(m.memberId)}
+                                    style={financialsOn ? undefined : { display: 'none' }}
                                     className="p-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-[#711612] text-[#711612] hover:text-white transition"
                                     title="Deduct Balance"
                                     aria-label="Deduct Balance"
@@ -1656,6 +1668,7 @@ export const MembersDashboardView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => openGiftModal(detailModalMember.memberId)}
+                                style={financialsOn ? undefined : { display: 'none' }}
                                 className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold flex items-center gap-1.5 transition"
                               >
                                 <Gift className="w-3.5 h-3.5 text-amber-700" />
@@ -1664,6 +1677,7 @@ export const MembersDashboardView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => openPaymentModal(detailModalMember.memberId, 'partial')}
+                                style={financialsOn ? undefined : { display: 'none' }}
                                 disabled={(detailData.availableBalance ?? detailData.totalEarnings ?? 0) <= 0}
                                 className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-45"
                               >
@@ -1673,6 +1687,7 @@ export const MembersDashboardView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => openDeductionModal(detailModalMember.memberId)}
+                                style={financialsOn ? undefined : { display: 'none' }}
                                 disabled={(detailData.availableBalance ?? detailData.totalEarnings ?? 0) <= 0}
                                 className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-[#711612] border border-rose-300 text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-45"
                               >
@@ -1682,6 +1697,7 @@ export const MembersDashboardView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => openPaymentModal(detailModalMember.memberId, 'full')}
+                                style={financialsOn ? undefined : { display: 'none' }}
                                 disabled={(detailData.availableBalance ?? detailData.totalEarnings ?? 0) <= 0}
                                 className="px-3 py-1.5 rounded-lg bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-45"
                               >

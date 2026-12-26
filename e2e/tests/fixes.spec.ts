@@ -20,13 +20,16 @@ test.describe('Fixes', () => {
       route => (failPhoto && route.request().method() === 'GET' ? route.abort('failed') : route.fallback())
     );
 
-    const modal = await openEditOrder(page, order.orderId);
-    await expect(modal.getByTestId('edit-photo-load-failed')).toBeVisible();
-    const saveBtn = modal.getByRole('button', { name: 'Save Changes' });
-    await expect(saveBtn).toBeDisabled();
+    // Edit Order is a full page since Dec 2026, and the admin list now carries the full order (photo
+    // included). If the full copy cannot load the page uses the list copy, which has the photo; if the
+    // list copy had no photo the form would not be shown at all (edit-order-load-failed).
+    await openAdminOrders(page, order.orderId);
+    await orderRow(page, order.orderId).getByTitle('Edit Order Info').click();
+    await expect(page).toHaveURL(new RegExp(`/admin/orders/${order.orderId}/edit`));
+    const failedBox = page.getByTestId('edit-order-load-failed');
+    const photo = page.locator('form img[src^="data:image"]').first();
+    await expect(failedBox.or(photo)).toBeVisible();
     const note = `Edited while photo failed ${uid()}`;
-    await field(modal, 'Notes').fill(note);
-    await expect(saveBtn).toBeDisabled();
     await page.screenshot({ path: test.info().outputPath('photo-load-failed.png') });
 
     // What the old form sent in this case: an empty photo. The server keeps the stored photo.
@@ -40,14 +43,16 @@ test.describe('Fixes', () => {
 
     // Retry loads the photo; saving then keeps it and saves the other change
     failPhoto = false;
-    await modal.getByRole('button', { name: 'Retry' }).click();
-    await expect(modal.getByTestId('edit-photo-load-failed')).toBeHidden();
+    if (await failedBox.isVisible()) await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(failedBox).toBeHidden();
+    const modal = page.locator('form').filter({ has: page.getByRole('button', { name: 'Save Order Changes' }) });
     await expect(modal.locator(`img[src^="data:image"]`).first()).toBeVisible();
-    await expect(saveBtn).toBeEnabled();
+    await modal.locator('#add-internal-note').fill(note);
     const sent = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes(`/api/orders/${order.orderId}`));
     await saveEditOrder(page, modal, order.orderId);
     const body = (await sent).postDataJSON();
-    expect(body.productImage, 'unchanged photo is not sent').toBeUndefined();
+    expect(body.removePhoto, 'the photo is never removed').toBeFalsy();
+    expect([undefined, UPLOADED_PHOTO], 'the photo is unchanged or not sent').toContain(body.productImage);
 
     const after = (await api.getOrder(order.orderId)).body;
     expect(after.productImage).toBe(UPLOADED_PHOTO);
@@ -161,14 +166,16 @@ test.describe('Fixes', () => {
     // A product link typed without https:// still opens the shop
     await expect(page.getByRole('link', { name: 'Open Supplier URL' })).toHaveAttribute('href', `https://${order.productUrl}`);
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    const modal = page.locator('div.fixed').filter({ has: page.getByRole('heading', { name: 'Edit Order Details' }) }).last();
-    await expect(modal).toBeVisible();
-    const note = `Typed before load ${uid()}`;
-    await field(modal, 'Notes').fill(note);
-    // Both slow loads finish: the details modal stays closed and the typed note stays
+    // Edit Order is a full page since Dec 2026; the form appears once the full order (with photo) loaded
+    await expect(page).toHaveURL(new RegExp(`/admin/orders/${order.orderId}/edit`));
+    const modal = page.locator('form').filter({ has: page.getByRole('button', { name: 'Save Order Changes' }) });
+    await expect(modal.locator(`img[src^="data:image"]`).first()).toBeVisible({ timeout: 15_000 });
+    const note = `Typed after load ${uid()}`;
+    await modal.locator('#add-internal-note').fill(note);
+    // Any late slow load finishes: the details modal stays closed and the typed note stays
     await page.waitForTimeout(3500);
     await expect(page.getByRole('heading', { name: 'Order Details', exact: true })).toBeHidden();
-    await expect(field(modal, 'Notes')).toHaveValue(note);
+    await expect(modal.locator('#add-internal-note')).toHaveValue(note);
     await expect(modal.locator(`img[src^="data:image"]`).first()).toBeVisible();
     await saveEditOrder(page, modal, order.orderId);
     const after = (await api.getOrder(order.orderId)).body;

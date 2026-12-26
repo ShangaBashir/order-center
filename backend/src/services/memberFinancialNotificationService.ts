@@ -1,3 +1,4 @@
+import { isFeatureOn } from '../utils/featureFlags';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -359,6 +360,11 @@ async function dispatchMemberFinancialNotification(params: {
   triggeredBy?: string;
 }): Promise<MemberFinancialWhatsAppResult> {
   const eventKey = buildFinancialEventKey(params.messageType, params.transactionId, params.memberId);
+
+  // Switch: whatsappMessaging (off: no message, no log row)
+  if (!(await isFeatureOn('whatsappMessaging'))) {
+    return { triggered: false, messageType: params.messageType, status: 'skipped', eventKey, errorCode: 'FEATURE_DISABLED' };
+  }
 
   if (inFlightFinancialEvents.has(eventKey)) {
     return {

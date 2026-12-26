@@ -146,8 +146,9 @@ test.describe.serial('Download all data', () => {
     const imgDir = path.join(root, 'images', 'orders', order.orderId);
     expect(fs.existsSync(imgDir), `images/orders/${order.orderId}/`).toBe(true);
     const img = fs.readdirSync(imgDir);
-    expect(img).toEqual(['1.png']);
-    expect(fs.readFileSync(path.join(imgDir, '1.png')).equals(PNG)).toBe(true);
+    // Since Dec 2026 an order also keeps its photo on items[0], so the same photo can appear twice
+    expect(img).toContain('1.png');
+    for (const f of img) expect(fs.readFileSync(path.join(imgDir, f)).equals(PNG), f).toBe(true);
 
     // Manifest: counts per collection, and sha256 + size of every file in the ZIP
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));

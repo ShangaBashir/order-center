@@ -20,6 +20,17 @@ function adminRoutes(orderId: string, customerId: string) {
     { method: 'GET', url: '/api/website-content/history', optional: true },
     { method: 'GET', url: '/api/backup' },
     { method: 'GET', url: '/api/backup/download' },
+    // Dec 2026: invoices, WhatsApp, customer account details
+    { method: 'GET', url: '/api/invoices' },
+    { method: 'POST', url: '/api/invoices', data: { customerName: 'X', items: [] } },
+    { method: 'PUT', url: '/api/invoices/000000000000000000000000', data: { customerName: 'Hacked' } },
+    { method: 'POST', url: '/api/invoices/000000000000000000000000/refunds', data: { amountUsd: 1 } },
+    { method: 'POST', url: '/api/invoices/000000000000000000000000/send-whatsapp', data: {} },
+    { method: 'DELETE', url: '/api/invoices/000000000000000000000000' },
+    { method: 'GET', url: '/api/whatsapp/status' },
+    { method: 'POST', url: '/api/whatsapp/connect', data: { mode: 'qr' } },
+    { method: 'POST', url: '/api/whatsapp/disconnect', data: {} },
+    { method: 'POST', url: `/api/customers/${customerId}/send-whatsapp`, data: {} },
   ] as { method: string; url: string; data?: any; optional?: boolean }[];
 }
 
@@ -115,5 +126,32 @@ test.describe('Security', () => {
     await page.locator('form button[type="submit"]').click();
     await expect(page.getByText(/already exists|not allowed|reserved|cannot be used/i).first()).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('ordercenter_user_token'))).toBeNull();
+  });
+
+  test('WhatsApp webhook: posts without a valid Meta signature are refused; new switches refuse with 403 FEATURE_DISABLED', async ({ api }) => {
+    const statusUpdate = { entry: [{ changes: [{ value: { statuses: [{ id: 'wamid.FAKE', status: 'read' }] } }] }] };
+    const noSig = await api.call('POST', '/api/whatsapp/webhook', { data: statusUpdate });
+    expect(noSig.status).toBe(401);
+    const badSig = await api.call('POST', '/api/whatsapp/webhook', { data: statusUpdate, headers: { 'X-Hub-Signature-256': 'sha256=' + 'a'.repeat(64) } });
+    expect(badSig.status).toBe(401);
+    const verify = await api.call('GET', '/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=guess&hub.challenge=1');
+    expect(verify.status).toBe(403);
+
+    const setFlags = (f: Record<string, boolean>) => api.admin('PUT', '/api/settings', { featureFlags: f });
+    try {
+      expect((await setFlags({ adminInvoices: false, whatsappMessaging: false, membersFinancials: false })).status).toBe(200);
+      const inv = await api.admin('GET', '/api/invoices');
+      expect(inv.status).toBe(403);
+      expect(inv.body.code).toBe('FEATURE_DISABLED');
+      const wa = await api.admin('POST', '/api/whatsapp/connect', { mode: 'qr' });
+      expect(wa.status).toBe(403);
+      expect(wa.body.code).toBe('FEATURE_DISABLED');
+      const gift = await api.admin('POST', '/api/member-orders/members/nobody/gift', { amount: 1 });
+      expect(gift.status).toBe(403);
+      expect(gift.body.code).toBe('FEATURE_DISABLED');
+    } finally {
+      await setFlags({ adminInvoices: true, whatsappMessaging: true, membersFinancials: true });
+    }
+    expect((await api.admin('GET', '/api/invoices')).status).toBe(200);
   });
 });

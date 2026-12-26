@@ -15,35 +15,30 @@ import mongoose from 'mongoose';
 import { phoneKey } from '../utils/orderAccess';
 import { createLinkRequest, linkApprovalEnabled } from './linkRequests';
 import { isFeatureOn, sendFeatureDisabled, FLAGS, FEATURE_FLAG_DEFAULTS } from '../utils/featureFlags';
-import { decryptCustomerPassword, encryptCustomerPassword } from '../utils/passwordVault';
 
-// Keeps any matching Customer record's accountPassword in sync with the customer's own login password
-async function syncPasswordToMatchingCustomers(opts: { email?: string; customerId?: string; plainPassword: string }) {
-  const plain = String(opts.plainPassword || '').trim();
-  if (!plain) return;
+// After a customer sets their own password, the admin-issued password shown on the Customer record
+// is no longer valid: clear it (the customer's own password is never stored in a readable form).
+async function clearIssuedPasswordOnMatchingCustomers(opts: { email?: string; customerId?: string }) {
   const cleanEmail = String(opts.email || '').trim().toLowerCase();
   const cleanCid = String(opts.customerId || '').trim().toLowerCase();
   if (!cleanEmail && !cleanCid) return;
-
   try {
     if (mongoose.connection.readyState === 1) {
+      const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const clauses: any[] = [];
-      if (cleanCid) clauses.push({ customerId: new RegExp(`^${cleanCid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
-      if (cleanEmail) clauses.push({ email: new RegExp(`^${cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
-      if (clauses.length > 0) {
-        await Customer.updateMany({ $or: clauses }, { $set: { accountPassword: plain } });
-      }
+      if (cleanCid) clauses.push({ customerId: new RegExp(`^${esc(cleanCid)}$`, 'i') });
+      if (cleanEmail) clauses.push({ email: new RegExp(`^${esc(cleanEmail)}$`, 'i') });
+      await Customer.updateMany({ $or: clauses, accountPassword: { $nin: ['', null] } }, { $set: { accountPassword: '' } });
     }
-    const allCusts = memoryStore.getAllCustomers();
-    for (const c of allCusts) {
+    for (const c of memoryStore.getAllCustomers()) {
       const cEmail = String(c.email || '').trim().toLowerCase();
       const cCid = String(c.customerId || '').trim().toLowerCase();
       if ((cleanCid && cCid === cleanCid) || (cleanEmail && cEmail === cleanEmail)) {
-        memoryStore.updateCustomer(c.customerId || c._id, { accountPassword: plain });
+        memoryStore.updateCustomer(c.customerId || c._id, { accountPassword: '' });
       }
     }
   } catch (err) {
-    console.error('Failed to sync password to matching customer records:', err);
+    console.error('Failed to clear issued password on matching customer records:', err);
   }
 }
 
@@ -246,26 +241,8 @@ router.post('/login', async (req: Request, res: Response) => {
       return res.status(400).json({ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' });
     }
 
-    // For customer/user accounts: preserve their own password in encrypted vault & sync to matching Customer
-    // so WhatsApp account detail templates always show their real password.
-    const userRoleLower = String(user.role || 'user').toLowerCase();
-    if (!['admin', 'staff', 'member'].includes(userRoleLower) && !user.savedPasswordEnc) {
-      const enc = encryptCustomerPassword(matchedPlain);
-      if (enc) {
-        if (dbConnected) {
-          try {
-            await User.findByIdAndUpdate(user._id, { $set: { savedPasswordEnc: enc } });
-          } catch {}
-        } else {
-          memoryStore.updateUser(user._id || cleanEmail, { savedPasswordEnc: enc });
-        }
-      }
-      await syncPasswordToMatchingCustomers({
-        email: cleanEmail,
-        customerId: user.customerId || '',
-        plainPassword: matchedPlain,
-      });
-    }
+    // A customer's own password is never stored in a readable form (only the bcrypt hash).
+    void matchedPlain;
 
     loginFailuresByIp.clear(ip, cleanEmail);
     loginFailuresByEmail.clear(cleanEmail, ip);
@@ -357,10 +334,10 @@ router.post('/register', async (req: Request, res: Response) => {
       return res.status(400).json({ code: 'EMAIL_TAKEN', message: 'An account with this email address already exists' });
     }
 
-    // Hash password + store encrypted copy for customer welcome WhatsApp templates
+    // Hash password (a self-chosen password is never stored in a readable form)
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
-    const savedPasswordEnc = encryptCustomerPassword(password);
+    const savedPasswordEnc = '';
 
     // Public sign-up never creates admin accounts
     const userRole = isCustomer ? 'customer' : 'user';
@@ -401,12 +378,6 @@ router.post('/register', async (req: Request, res: Response) => {
       });
     }
 
-    // If a Customer record with this email already exists, keep its WhatsApp password synced to the customer's own password
-    await syncPasswordToMatchingCustomers({
-      email: cleanEmail,
-      customerId: cleanCustomerId,
-      plainPassword: password,
-    });
 
     const userId = createdUser._id || createdUser.id;
     const token = jwt.sign(
@@ -808,15 +779,6 @@ router.post('/link-customer', async (req: Request, res: Response) => {
 
     if (!updatedUser) updatedUser = memUser;
 
-    // Sync the account's own password (if saved) onto the newly linked Customer record
-    const linkedOwnPassword = decryptCustomerPassword(updatedUser?.savedPasswordEnc || account?.savedPasswordEnc);
-    if (linkedOwnPassword && decoded.role !== 'admin') {
-      await syncPasswordToMatchingCustomers({
-        email: updatedUser?.email || decoded.email,
-        customerId: customer.customerId,
-        plainPassword: linkedOwnPassword,
-      });
-    }
 
     const finalUserId = updatedUser?._id || updatedUser?.id || decoded.id;
     const finalName = updatedUser?.name || decoded.name;
@@ -1093,10 +1055,10 @@ router.post('/reset-password', async (req: Request, res: Response) => {
       return res.status(400).json({ code: 'CODE_EXPIRED', message: 'Verification code has expired. Please request a new one.' });
     }
 
-    // Hash new password + update encrypted vault copy
+    // Hash new password. The customer chose it, so any admin-issued readable copy is cleared.
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(newPassword, salt);
-    const savedPasswordEnc = encryptCustomerPassword(newPassword);
+    const savedPasswordEnc = '';
 
     // Update in MongoDB
     try {
@@ -1119,11 +1081,7 @@ router.post('/reset-password', async (req: Request, res: Response) => {
       resetPasswordExpires: undefined
     });
 
-    await syncPasswordToMatchingCustomers({
-      email: cleanEmail,
-      customerId: user.customerId || '',
-      plainPassword: newPassword,
-    });
+    await clearIssuedPasswordOnMatchingCustomers({ email: cleanEmail, customerId: user.customerId || '' });
 
     return res.json({
       code: 'PASSWORD_RESET',

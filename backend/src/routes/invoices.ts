@@ -15,7 +15,7 @@ import Customer from '../models/Customer';
 import { memoryStore } from '../memoryStore';
 import { adminOnly, authMiddleware, AuthRequest } from '../middleware/auth';
 import { loadAccount, normId, phoneKey } from '../utils/orderAccess';
-import { getSettings } from '../utils/featureFlags';
+import { getSettings, isFeatureOn, sendFeatureDisabled } from '../utils/featureFlags';
 import { getOrGenerateInvoicePdf } from '../services/invoicePdfService';
 import { renderHtmlToA4PdfBuffer } from '../services/chromiumPdfService';
 import {
@@ -279,16 +279,12 @@ export async function syncCustomerAcrossInvoices(
     [cleanPhoneTail(prevCust?.phone), cleanPhoneTail(prevCust?.secondaryPhone), cleanPhoneTail(nextCust.phone)]
       .filter((k) => k.length >= 7)
   );
-  const oldNameLower = String(prevCust?.name || '').trim().toLowerCase();
-
   const matchesInvoice = (inv: any): boolean => {
     const invCid = String(inv?.customerId || '').trim().toLowerCase();
     if (invCid) return idSetLower.has(invCid);
+    // Invoices without a Customer ID are matched by phone only (never by name: different people can share a name)
     const invPhone = cleanPhoneTail(inv?.customerPhone);
-    if (invPhone.length >= 7 && oldPhones.has(invPhone)) return true;
-    const invName = String(inv?.customerName || '').trim().toLowerCase();
-    if (oldNameLower && invName === oldNameLower) return true;
-    return false;
+    return invPhone.length >= 7 && oldPhones.has(invPhone);
   };
 
   let updatedCount = 0;
@@ -361,7 +357,8 @@ async function hydrateInvoicesWithLiveCustomers(list: any[]): Promise<any[]> {
       if (!inv) return inv;
       const invCid = String(inv?.customerId || '').trim().toLowerCase();
       let cust = invCid ? byCid.get(invCid) : null;
-      if (!cust && !invCid) {
+      // Never guess the customer by name (different people share names); Customer ID only
+      if (false && !cust && !invCid) {
         const nk = String(inv?.customerName || '').trim().toLowerCase();
         if (nk && byNameCount.get(nk) === 1) {
           cust = byName.get(nk);
@@ -734,7 +731,14 @@ router.get('/public/:token/:filename?', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/invoices/render-pdf - Unified Chromium HarfBuzz vector A4 PDF renderer (embedded Noto Sans Arabic + Inter)
+// Switch: Admin -> Settings -> Website sections -> adminInvoices (the public PDF link above keeps working
+// for PDFs that were already sent to customers)
+router.use(async (_req, res, next) => {
+  if (!(await isFeatureOn('adminInvoices'))) return sendFeatureDisabled(res, 'adminInvoices');
+  next();
+});
+
+// POST /api/invoices/render-pdf - Unified Chromium HarfBuzz vector A4 PDF renderer (embedded NRT + Noto Sans Arabic + Inter)
 // Used by Invoice Preview download, Invoice row download, Financial Report PDF export, and WhatsApp attachments.
 router.post('/render-pdf', adminOnly, async (req: AuthRequest, res: Response) => {
   try {
@@ -1600,6 +1604,8 @@ async function generateNextRefundRef(dateIso?: string): Promise<string> {
 // POST /api/invoices/:id/refunds - Record a customer refund against an existing invoice (Admin ONLY)
 // Preserves original payment records, does NOT treat refund as unpaid balance, and reduces net retained & profit once.
 router.post('/:id/refunds', adminOnly, async (req: AuthRequest, res: Response) => {
+  // Switch: Admin -> Settings -> Website sections -> invoiceRefunds
+  if (!(await isFeatureOn('invoiceRefunds'))) return sendFeatureDisabled(res, 'invoiceRefunds');
   const rawId = req.params.id.trim();
   const body = req.body || {};
 
@@ -1786,6 +1792,8 @@ router.post('/:id/refunds', adminOnly, async (req: AuthRequest, res: Response) =
 // 4. Sends PDF document (or approved template) via official WhatsApp Messages API
 // 5. Persists full delivery log (invoice ID, customer ID, wamid, status, timestamp)
 router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Response) => {
+  // Switch: Admin -> Settings -> Website sections -> whatsappMessaging
+  if (!(await isFeatureOn('whatsappMessaging'))) return sendFeatureDisabled(res, 'whatsappMessaging');
   const rawId = req.params.id.trim();
   const forceRetry = Boolean(req.body?.forceRetry);
 

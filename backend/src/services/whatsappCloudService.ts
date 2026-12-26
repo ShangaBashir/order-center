@@ -1,3 +1,4 @@
+import { isFeatureOn } from '../utils/featureFlags';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -231,6 +232,10 @@ export async function sendWhatsAppPdfDocument(params: {
       requiresTemplate?: boolean;
     }
 > {
+  // Switch: whatsappMessaging (off: nothing is sent)
+  if (!(await isFeatureOn('whatsappMessaging'))) {
+    return { ok: false, code: 'FEATURE_DISABLED', message: 'WhatsApp messages are switched off.' };
+  }
   const cfg = getWhatsAppCloudConfig();
   if (!cfg.accessToken || !cfg.phoneNumberId) {
     return {
@@ -393,7 +398,8 @@ export async function sendWhatsAppPdfDocument(params: {
  */
 export function verifyMetaWebhookSignature(rawBody: Buffer | undefined, signatureHeader?: string): boolean {
   const { appSecret } = getWhatsAppCloudConfig();
-  if (!appSecret) return true; // Signature verification enabled when WHATSAPP_APP_SECRET is set
+  // Without WHATSAPP_APP_SECRET no delivery can be verified, so every webhook POST is refused
+  if (!appSecret) return false;
   if (!rawBody || !signatureHeader || !signatureHeader.startsWith('sha256=')) return false;
   const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
   const a = Buffer.from(expected, 'utf8');

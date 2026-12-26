@@ -1,3 +1,4 @@
+import { isFeatureOn } from '../utils/featureFlags';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -425,6 +426,10 @@ export async function notifyCustomerOnOrderStatusChange(params: {
   explicitEventId?: string;
 }): Promise<OrderStatusNotificationResult> {
   try {
+    // Switch: whatsappMessaging (off: no message, no log row)
+    if (!(await isFeatureOn('whatsappMessaging'))) {
+      return { triggered: false, status: 'skipped', reason: 'FEATURE_DISABLED' };
+    }
     const order = params.order;
     const orderId = String(order?.orderId || '').trim();
     if (!order || !orderId) {
