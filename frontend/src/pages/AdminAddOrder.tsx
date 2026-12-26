@@ -1,13 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import { useNavigate, useParams, useLocation, useSearchParams } from 'react-router-dom';
 import {
-  PlusCircle, Plus, Trash2, CheckCircle2, Copy, RefreshCw, User, Package, Truck, ArrowLeft, UserCheck, Hash, Settings2, MessageSquare, Lock, Save
+  PlusCircle, Plus, Trash2, CheckCircle2, Copy, RefreshCw, User, Package, Truck, ArrowLeft, UserCheck, Hash, Settings2, MessageSquare, Lock, Save, AlertTriangle, Phone, Mail, MapPin
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ProductPhotoInput } from '../components/ProductPhotoInput';
 import {
   DualCurrencyPriceInput,
-  ShippingFeeGroup,
   MonetarySectionState,
   createMonetaryState,
   parseMonetaryNumber,
@@ -260,12 +259,18 @@ const computeItemTotals = (item: ProductOrderItem) => {
 export const AdminAddOrder: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const { orderId: editOrderIdParam } = useParams<{ orderId?: string }>();
   const isEditMode = Boolean(editOrderIdParam);
+  const urlCustomerId = !isEditMode ? (searchParams.get('customerId') || '').trim() : '';
+  const isCustomerContext = Boolean(urlCustomerId);
   const { usdToIqdRate, shippingMethods, refreshShippingMethods } = useSettings();
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
+  const [lockedCustomer, setLockedCustomer] = useState<Customer | null>(null);
+  const [loadingLockedCustomer, setLoadingLockedCustomer] = useState<boolean>(isCustomerContext);
+  const [lockedCustomerError, setLockedCustomerError] = useState<string>('');
   const [manageShippingOpen, setManageShippingOpen] = useState(false);
   const [pendingRemoveProduct, setPendingRemoveProduct] = useState<{ id: string; index: number; name: string } | null>(null);
 
@@ -430,18 +435,23 @@ export const AdminAddOrder: React.FC = () => {
       item.discountSection.usd
   );
 
+  const [redirectingAfterCreate, setRedirectingAfterCreate] = useState(false);
   const currentEditSnapshot = isEditMode ? JSON.stringify({ formData, productItems }) : '';
-  const hasUnsavedChanges = isEditMode
-    ? !createdResult && !loadingOrder && !!editInitialSnapshot && currentEditSnapshot !== editInitialSnapshot
-    : !createdResult &&
-      !!(
-        formData.customerName ||
-        formData.phone ||
-        formData.address ||
-        formData.customerNote ||
-        formData.internalNote ||
-        hasAnyProductInput
-      );
+  const hasUnsavedChanges = redirectingAfterCreate
+    ? false
+    : isEditMode
+      ? !createdResult && !loadingOrder && !!editInitialSnapshot && currentEditSnapshot !== editInitialSnapshot
+      : isCustomerContext
+        ? !createdResult && !!(formData.customerNote || formData.internalNote || hasAnyProductInput)
+        : !createdResult &&
+          !!(
+            formData.customerName ||
+            formData.phone ||
+            formData.address ||
+            formData.customerNote ||
+            formData.internalNote ||
+            hasAnyProductInput
+          );
 
   // Unsaved typed data (used if the admin session expires while filling in the form)
   useUnsavedChangesCheck(hasUnsavedChanges);
@@ -466,7 +476,60 @@ export const AdminAddOrder: React.FC = () => {
     fetchData();
   }, [refreshShippingMethods]);
 
+  // Customer-specific context: retrieve & validate the exact customer directly from the database
+  // Preserves context across page reloads because customerId stays in the URL query string.
+  useEffect(() => {
+    let cancelled = false;
+    if (!isCustomerContext || !urlCustomerId) {
+      setLockedCustomer(null);
+      setLoadingLockedCustomer(false);
+      setLockedCustomerError('');
+      return;
+    }
+
+    setLoadingLockedCustomer(true);
+    setLockedCustomerError('');
+    setLockedCustomer(null);
+
+    customerApi
+      .getCustomerById(urlCustomerId)
+      .then((cust) => {
+        if (cancelled) return;
+        setLockedCustomer(cust);
+        setSelectedCustomerId(cust.customerId);
+        setFormData((prev) => ({
+          ...prev,
+          customerId: cust.customerId,
+          customerName: cust.name || '',
+          phone: formatPhoneNumber(cust.phone || ''),
+          email: cust.email || '',
+          address: cust.address || '',
+        }));
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setLockedCustomer(null);
+        setSelectedCustomerId('');
+        setLockedCustomerError(
+          err?.message || `Customer ID "${urlCustomerId}" was not found or has been deleted.`
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLockedCustomer(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isCustomerContext, urlCustomerId]);
+
+  const backToOrdersUrl =
+    isCustomerContext && lockedCustomer
+      ? `/admin/orders?customerId=${encodeURIComponent(lockedCustomer.customerId)}`
+      : '/admin/orders';
+
   const handleSelectCustomer = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    if (isCustomerContext) return; // Never allow accidental reassignment in customer-specific mode
     const custId = e.target.value;
     setSelectedCustomerId(custId);
     if (!custId) {
@@ -608,30 +671,10 @@ export const AdminAddOrder: React.FC = () => {
         setErrorMsg(sellingErr);
         return;
       }
-      if (item.shippingWeightKg.trim() !== '') {
-        const w = Number(item.shippingWeightKg.trim());
-        if (!Number.isFinite(w) || w < 0) {
-          setErrorMsg(`${prefix}Shipping Quantity (kg) must be a valid non-negative number.`);
-          return;
-        }
-      }
-      const costShipErr = validateMonetarySection(`${prefix}Cost Shipping Fee`, item.costShippingSection, false);
-      if (costShipErr) {
-        setErrorMsg(costShipErr);
-        return;
-      }
-      const sellShipErr = validateMonetarySection(`${prefix}Sell Shipping Fee`, item.sellShippingSection, false);
-      if (sellShipErr) {
-        setErrorMsg(sellShipErr);
-        return;
-      }
-      const discountErr = validateMonetarySection(`${prefix}Discount`, item.discountSection, false);
-      if (discountErr) {
-        setErrorMsg(discountErr);
-        return;
-      }
-      if (calc.discountUsd > calc.grossTotalUsd + 0.01) {
-        setErrorMsg(`${prefix}Discount cannot exceed the order total (Selling Subtotal + Shipping Fee).`);
+      // Historical orders in Edit Mode preserve any existing shipping/discount values;
+      // new orders no longer collect or require separate shipping fee or discount fields.
+      if (isEditMode && calc.discountUsd > calc.grossTotalUsd + 0.01) {
+        setErrorMsg(`${prefix}Discount cannot exceed the order total.`);
         return;
       }
     }
@@ -643,16 +686,19 @@ export const AdminAddOrder: React.FC = () => {
         const calc = itemCalculations[idx];
         const costRate = parseValidRate(item.costSection.exchangeRate) || usdToIqdRate;
         const sellingRate = parseValidRate(item.sellingSection.exchangeRate) || usdToIqdRate;
-        const costShippingRate = parseValidRate(item.costShippingSection.exchangeRate) || usdToIqdRate;
-        const sellShippingRate = parseValidRate(item.sellShippingSection.exchangeRate) || usdToIqdRate;
-        const discountRate = parseValidRate(item.discountSection.exchangeRate) || usdToIqdRate;
+        // Preserve existing historical shipping/discount values when editing historical orders;
+        // for new orders, always set separate shipping fee and discount to 0 (shipping is entered as a regular product line item).
+        const preserveLegacy = isEditMode;
+        const costShippingRate = preserveLegacy ? (parseValidRate(item.costShippingSection.exchangeRate) || usdToIqdRate) : sellingRate;
+        const sellShippingRate = preserveLegacy ? (parseValidRate(item.sellShippingSection.exchangeRate) || usdToIqdRate) : sellingRate;
+        const discountRate = preserveLegacy ? (parseValidRate(item.discountSection.exchangeRate) || usdToIqdRate) : sellingRate;
 
         return {
           productName: item.productName.trim(),
           productUrl: item.productUrl.trim(),
           productImage: item.productImage?.trim() || '',
           quantity: calc.qty,
-          shippingWeightKg: calc.weightKg,
+          shippingWeightKg: preserveLegacy ? calc.weightKg : 0,
           costPriceUsd: calc.costUnitUsd,
           costPriceIqd: calc.costUnitIqd,
           costExchangeRate: costRate,
@@ -661,32 +707,37 @@ export const AdminAddOrder: React.FC = () => {
           sellingPriceIqd: calc.sellingUnitIqd,
           sellingExchangeRate: sellingRate,
           sellingSourceCurrency: item.sellingSection.sourceCurrency,
-          costShippingFeeUsd: calc.costShippingUnitUsd,
-          costShippingFeeIqd: calc.costShippingUnitIqd,
+          costShippingFeeUsd: preserveLegacy ? calc.costShippingUnitUsd : 0,
+          costShippingFeeIqd: preserveLegacy ? calc.costShippingUnitIqd : 0,
           costShippingExchangeRate: costShippingRate,
-          costShippingSourceCurrency: item.costShippingSection.sourceCurrency,
-          sellShippingFeeUsd: calc.sellShippingUnitUsd,
-          sellShippingFeeIqd: calc.sellShippingUnitIqd,
+          costShippingSourceCurrency: preserveLegacy ? item.costShippingSection.sourceCurrency : 'USD',
+          sellShippingFeeUsd: preserveLegacy ? calc.sellShippingUnitUsd : 0,
+          sellShippingFeeIqd: preserveLegacy ? calc.sellShippingUnitIqd : 0,
           sellShippingExchangeRate: sellShippingRate,
-          sellShippingSourceCurrency: item.sellShippingSection.sourceCurrency,
-          shippingFee: calc.shippingTotalUsd,
-          shippingFeeIqd: calc.shippingTotalIqd,
-          discountUsd: calc.discountUsd,
-          discountIqd: calc.discountIqd,
+          sellShippingSourceCurrency: preserveLegacy ? item.sellShippingSection.sourceCurrency : 'USD',
+          shippingFee: preserveLegacy ? calc.shippingTotalUsd : 0,
+          shippingFeeIqd: preserveLegacy ? calc.shippingTotalIqd : 0,
+          discountUsd: preserveLegacy ? calc.discountUsd : 0,
+          discountIqd: preserveLegacy ? calc.discountIqd : 0,
           discountExchangeRate: discountRate,
-          discountSourceCurrency: item.discountSection.sourceCurrency,
-          totalPrice: calc.totalPriceUsd,
-          totalPriceIqd: calc.totalPriceIqd,
+          discountSourceCurrency: preserveLegacy ? item.discountSection.sourceCurrency : 'USD',
+          totalPrice: preserveLegacy ? calc.totalPriceUsd : calc.sellingTotalUsd,
+          totalPriceIqd: preserveLegacy ? calc.totalPriceIqd : calc.sellingTotalIqd,
         };
       });
 
+      if (isCustomerContext && !lockedCustomer) {
+        setErrorMsg(lockedCustomerError || 'Selected customer could not be validated. Please return to Customers and try again.');
+        return;
+      }
+
       const firstItem = serializedItems[0];
       const payload: Record<string, any> = {
-        customerId: selectedCustomerId || formData.customerId || '',
-        customerName: formData.customerName,
-        phone: formData.phone,
-        email: formData.email,
-        address: formData.address,
+        customerId: isCustomerContext && lockedCustomer ? lockedCustomer.customerId : (selectedCustomerId || formData.customerId || ''),
+        customerName: isCustomerContext && lockedCustomer ? lockedCustomer.name : formData.customerName,
+        phone: isCustomerContext && lockedCustomer ? formatPhoneNumber(lockedCustomer.phone || '') : formData.phone,
+        email: isCustomerContext && lockedCustomer ? (lockedCustomer.email || '') : formData.email,
+        address: isCustomerContext && lockedCustomer ? (lockedCustomer.address || '') : formData.address,
         items: serializedItems,
         productName: serializedItems.map((it) => it.productName).join(', '),
         productUrl: serializedItems.find((it) => it.productUrl)?.productUrl || '',
@@ -775,6 +826,26 @@ export const AdminAddOrder: React.FC = () => {
       payload.clientRequestId = requestIdRef.current;
       const res = await orderApi.createOrder(payload as any);
       requestIdRef.current = newRequestId();
+      broadcastLocalOrderEvent({
+        type: 'ORDER_CREATED',
+        orderId: res.orderId,
+        status: res.order?.status || formData.status,
+      });
+
+      if (isCustomerContext && lockedCustomer) {
+        const canonicalCustId = (res.order?.customerId || lockedCustomer.customerId || '').trim();
+        setRedirectingAfterCreate(true);
+        navigate(`/admin/orders?customerId=${encodeURIComponent(canonicalCustId)}`, {
+          replace: true,
+          state: {
+            createdOrderId: res.orderId,
+            updatedOrderId: res.orderId,
+            createdCustomerName: lockedCustomer.name,
+          },
+        });
+        return;
+      }
+
       setCreatedResult({
         orders: [
           {
@@ -832,13 +903,53 @@ export const AdminAddOrder: React.FC = () => {
             </p>
           </div>
           <button
-            onClick={() => navigate('/admin/orders')}
+            onClick={() => navigate(backToOrdersUrl)}
             className="px-3.5 py-2 rounded-md bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 transition self-start sm:self-auto"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Back to Orders</span>
+            <span>{isCustomerContext && lockedCustomer ? `Back to ${lockedCustomer.name}'s Orders` : 'Back to Orders'}</span>
           </button>
         </div>
+
+        {/* Loading state for Customer-Specific Context */}
+        {isCustomerContext && loadingLockedCustomer && (
+          <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-10 flex flex-col items-center justify-center gap-3 text-slate-500">
+            <RefreshCw className="w-6 h-6 animate-spin text-[#711612]" />
+            <span className="text-sm font-semibold">Loading customer {urlCustomerId} from database...</span>
+          </div>
+        )}
+
+        {/* Graceful error state for Invalid or Deleted Customer ID */}
+        {isCustomerContext && !loadingLockedCustomer && lockedCustomerError && (
+          <div role="alert" className="bg-red-50 border border-red-300 rounded-xl p-6 text-red-900 space-y-4 shadow-sm">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-6 h-6 text-red-600 flex-shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-bold text-red-900">Invalid or Deleted Customer</h3>
+                <p className="text-xs sm:text-sm text-red-800 mt-1">{lockedCustomerError}</p>
+                <p className="text-xs text-red-700 mt-1">
+                  Order creation is blocked to prevent assigning an order to the wrong customer.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => navigate('/admin/customers')}
+                className="px-4 py-2 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-lg shadow-sm"
+              >
+                Back to Customers
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/admin/add-order', { replace: true })}
+                className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold rounded-lg"
+              >
+                Open Global Add Order
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Loading state in Edit Mode */}
         {isEditMode && loadingOrder && (
@@ -961,7 +1072,7 @@ export const AdminAddOrder: React.FC = () => {
         )}
 
         {/* Create / Edit Order Form */}
-        {!createdResult && !loadingOrder && !loadOrderError && (
+        {!createdResult && !loadingOrder && !loadOrderError && (!isCustomerContext || (!loadingLockedCustomer && !lockedCustomerError && !!lockedCustomer)) && (
           <form onSubmit={handleSubmit} autoComplete="off" className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden divide-y divide-slate-200">
             
             {errorMsg && (
@@ -978,29 +1089,98 @@ export const AdminAddOrder: React.FC = () => {
                   <span>CUSTOMER INFORMATION</span>
                 </div>
                 <div className="text-xs text-slate-500 flex items-center gap-1">
-                  <UserCheck className="w-3.5 h-3.5 text-[#711612]" />
-                  <span>Select existing customer or enter details manually</span>
+                  {isCustomerContext && lockedCustomer ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5 text-[#711612]" />
+                      <span className="font-semibold text-[#711612]">Locked to selected customer profile</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserCheck className="w-3.5 h-3.5 text-[#711612]" />
+                      <span>Select existing customer or enter details manually</span>
+                    </>
+                  )}
                 </div>
               </div>
 
-              {/* Customer Dropdown Selection */}
-              <div className="bg-amber-50/70 p-3.5 rounded-xl border border-[#D4AF37]/40 space-y-1.5">
-                <label className="block text-xs font-bold text-[#711612] uppercase tracking-wider">
-                  Select Customer from Directory
-                </label>
-                <select
-                  value={selectedCustomerId}
-                  onChange={handleSelectCustomer}
-                  className="w-full text-sm border border-slate-300 rounded-lg py-2 px-3 focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 bg-white font-medium text-slate-800 shadow-sm"
-                >
-                  <option value="">Select Customer</option>
-                  {customers.map(c => (
-                    <option key={c._id || c.customerId} value={c.customerId || c._id}>
-                      {c.name} ({c.customerId}) - {formatPhoneNumber(c.phone)}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {isCustomerContext && lockedCustomer ? (
+                /* Customer-Specific Profile Banner (Auto-selected & verified from DB) */
+                <div className="bg-amber-50/80 p-4 rounded-xl border border-[#D4AF37]/50 space-y-3 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-lg bg-[#711612] text-[#D4AF37] flex items-center justify-center font-bold text-sm flex-shrink-0">
+                        {lockedCustomer.name.charAt(0).toUpperCase()}
+                      </div>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-extrabold text-slate-900">{lockedCustomer.name}</span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-[#D4AF37]/50 text-[#711612] text-xs font-mono font-bold">
+                            <Hash className="w-3 h-3 text-[#D4AF37]" />
+                            {lockedCustomer.customerId}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Customer details pre-filled from profile — you can immediately add products below.
+                        </p>
+                      </div>
+                    </div>
+                    {typeof lockedCustomer.totalOrders === 'number' && (
+                      <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700">
+                        {lockedCustomer.totalOrders} Existing {lockedCustomer.totalOrders === 1 ? 'Order' : 'Orders'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#D4AF37]/30 text-xs">
+                    <div className="flex items-center gap-2 bg-white/80 px-3 py-2 rounded-lg border border-slate-200/80">
+                      <Phone className="w-3.5 h-3.5 text-[#711612] flex-shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Phone</span>
+                        <span className="font-mono font-bold text-slate-800 block truncate">
+                          {formatPhoneNumber(lockedCustomer.phone)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 bg-white/80 px-3 py-2 rounded-lg border border-slate-200/80">
+                      <Mail className="w-3.5 h-3.5 text-[#711612] flex-shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Email</span>
+                        <span className="font-semibold text-slate-800 block truncate">
+                          {lockedCustomer.email || 'Not provided'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 bg-white/80 px-3 py-2 rounded-lg border border-slate-200/80">
+                      <MapPin className="w-3.5 h-3.5 text-[#711612] flex-shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Address</span>
+                        <span className="font-semibold text-slate-800 block truncate">
+                          {lockedCustomer.address || 'Not provided'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Global Add Order: Existing Manual Customer Dropdown Selection */
+                <div className="bg-amber-50/70 p-3.5 rounded-xl border border-[#D4AF37]/40 space-y-1.5">
+                  <label className="block text-xs font-bold text-[#711612] uppercase tracking-wider">
+                    Select Customer from Directory
+                  </label>
+                  <select
+                    value={selectedCustomerId}
+                    onChange={handleSelectCustomer}
+                    className="w-full text-sm border border-slate-300 rounded-lg py-2 px-3 focus:border-[#711612] focus:ring-2 focus:ring-[#711612]/20 bg-white font-medium text-slate-800 shadow-sm"
+                  >
+                    <option value="">Select Customer</option>
+                    {customers.map(c => (
+                      <option key={c._id || c.customerId} value={c.customerId || c._id}>
+                        {c.name} ({c.customerId}) - {formatPhoneNumber(c.phone)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                 <div>
@@ -1211,110 +1391,79 @@ export const AdminAddOrder: React.FC = () => {
                       accentClass="border-[#D4AF37]/50 bg-amber-50/30"
                     />
 
-                    {/* 2C. Shipping Fee (Quantity in kg + Cost Shipping Fee $/IQD + Sell Shipping Fee $/IQD) */}
-                    <ShippingFeeGroup
-                      idPrefix={`add-shipping-fee-${idx}`}
-                      weightKg={item.shippingWeightKg}
-                      onWeightKgChange={(shippingWeightKg) =>
-                        updateProductItem(item.id, prev => ({ ...prev, shippingWeightKg }))
-                      }
-                      costShipping={item.costShippingSection}
-                      onCostShippingChange={(next) =>
-                        updateProductItem(item.id, prev => ({
-                          ...prev,
-                          costShippingSection: next,
-                          ratesTouched: { ...prev.ratesTouched, costShipping: true },
-                        }))
-                      }
-                      sellShipping={item.sellShippingSection}
-                      onSellShippingChange={(next) =>
-                        updateProductItem(item.id, prev => ({
-                          ...prev,
-                          sellShippingSection: next,
-                          ratesTouched: { ...prev.ratesTouched, sellShipping: true },
-                        }))
-                      }
-                    />
-
-                    {/* 2D. Discount */}
-                    <DualCurrencyPriceInput
-                      idPrefix={`add-discount-${idx}`}
-                      sectionTitle="Discount"
-                      usdLabel="Discount ($)"
-                      iqdLabel="Discount (IQD)"
-                      value={item.discountSection}
-                      onChange={(next) =>
-                        updateProductItem(item.id, prev => ({
-                          ...prev,
-                          discountSection: next,
-                          ratesTouched: { ...prev.ratesTouched, discount: true },
-                        }))
-                      }
-                      accentClass="border-emerald-200/80 bg-emerald-50/30"
-                    />
-
                     {/* Calculated Price Summary for this Product */}
-                    <div className="sm:col-span-2 p-4 bg-[#EBEAE8]/80 border border-[#D4AF37]/50 rounded-md space-y-3 shadow-sm">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-300/60 pb-2">
-                        <div>
-                          <span className="text-xs font-bold text-slate-700 block">
-                            Calculated Price Summary{isMultiple ? ` (Product #${idx + 1})` : ''}
-                          </span>
-                          <span className="text-[10px] text-slate-500 block">
-                            Rates — Cost: {parseValidRate(item.costSection.exchangeRate).toLocaleString()} · Selling: {parseValidRate(item.sellingSection.exchangeRate).toLocaleString()} · Ship Cost: {parseValidRate(item.costShippingSection.exchangeRate).toLocaleString()} · Ship Sell: {parseValidRate(item.sellShippingSection.exchangeRate).toLocaleString()} · Discount: {parseValidRate(item.discountSection.exchangeRate).toLocaleString()} IQD/USD
-                          </span>
-                        </div>
-                      </div>
+                    {(() => {
+                      const hasHistoricalShip = isEditMode && (calc.shippingTotalUsd > 0 || calc.costShippingTotalUsd > 0 || calc.weightKg > 0);
+                      const hasHistoricalDisc = isEditMode && calc.discountUsd > 0;
+                      const showLegacyExtras = hasHistoricalShip || hasHistoricalDisc;
+                      return (
+                        <div className="sm:col-span-2 p-4 bg-[#EBEAE8]/80 border border-[#D4AF37]/50 rounded-md space-y-3 shadow-sm">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-300/60 pb-2">
+                            <div>
+                              <span className="text-xs font-bold text-slate-700 block">
+                                Calculated Price Summary{isMultiple ? ` (Product #${idx + 1})` : ''}
+                              </span>
+                              <span className="text-[10px] text-slate-500 block">
+                                Rates — Cost: {parseValidRate(item.costSection.exchangeRate).toLocaleString()} · Selling: {parseValidRate(item.sellingSection.exchangeRate).toLocaleString()} IQD/USD
+                              </span>
+                            </div>
+                          </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
-                        <div className="bg-white/70 p-2.5 rounded border border-slate-200">
-                          <span className="text-slate-500 block text-[11px] font-medium">Cost Subtotal ({calc.qty}x)</span>
-                          <span className="font-bold text-slate-700 text-xs block font-mono">
-                            ${calc.costTotalUsd.toFixed(2)} ({calc.costTotalIqd.toLocaleString()} IQD)
-                          </span>
-                        </div>
+                          <div className={`grid grid-cols-1 sm:grid-cols-2 ${showLegacyExtras ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-2 text-xs`}>
+                            <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                              <span className="text-slate-500 block text-[11px] font-medium">Cost Subtotal ({calc.qty}x)</span>
+                              <span className="font-bold text-slate-700 text-xs block font-mono">
+                                ${calc.costTotalUsd.toFixed(2)} ({calc.costTotalIqd.toLocaleString()} IQD)
+                              </span>
+                            </div>
 
-                        <div className="bg-white/70 p-2.5 rounded border border-slate-200">
-                          <span className="text-slate-500 block text-[11px] font-medium">Selling Subtotal ({calc.qty}x)</span>
-                          <span className="font-bold text-slate-800 text-xs block font-mono">
-                            ${calc.sellingTotalUsd.toFixed(2)} ({calc.sellingTotalIqd.toLocaleString()} IQD)
-                          </span>
-                        </div>
+                            <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                              <span className="text-slate-500 block text-[11px] font-medium">Selling Subtotal ({calc.qty}x)</span>
+                              <span className="font-bold text-slate-800 text-xs block font-mono">
+                                ${calc.sellingTotalUsd.toFixed(2)} ({calc.sellingTotalIqd.toLocaleString()} IQD)
+                              </span>
+                            </div>
 
-                        <div className="bg-white/70 p-2.5 rounded border border-slate-200">
-                          <span className="text-slate-500 block text-[11px] font-medium">
-                            Shipping Fee{calc.weightKg > 0 ? ` (${calc.weightKg} kg)` : ''}
-                          </span>
-                          <span className="font-bold text-slate-800 text-xs block font-mono">
-                            Sell: ${calc.shippingTotalUsd.toFixed(2)} ({calc.shippingTotalIqd.toLocaleString()} IQD)
-                          </span>
-                          <span className="text-[10px] text-slate-500 block font-mono">
-                            Cost: ${calc.costShippingTotalUsd.toFixed(2)} ({calc.costShippingTotalIqd.toLocaleString()} IQD)
-                          </span>
-                        </div>
+                            {hasHistoricalShip && (
+                              <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                                <span className="text-slate-500 block text-[11px] font-medium">
+                                  Historical Shipping{calc.weightKg > 0 ? ` (${calc.weightKg} kg)` : ''}
+                                </span>
+                                <span className="font-bold text-slate-800 text-xs block font-mono">
+                                  Sell: ${calc.shippingTotalUsd.toFixed(2)} ({calc.shippingTotalIqd.toLocaleString()} IQD)
+                                </span>
+                                <span className="text-[10px] text-slate-500 block font-mono">
+                                  Cost: ${calc.costShippingTotalUsd.toFixed(2)} ({calc.costShippingTotalIqd.toLocaleString()} IQD)
+                                </span>
+                              </div>
+                            )}
 
-                        <div className="bg-white/70 p-2.5 rounded border border-emerald-200">
-                          <span className="text-emerald-700 block text-[11px] font-medium">Discount</span>
-                          <span className="font-bold text-emerald-700 text-xs block font-mono">
-                            -${calc.discountUsd.toFixed(2)} (-{calc.discountIqd.toLocaleString()} IQD)
-                          </span>
-                        </div>
+                            {hasHistoricalDisc && (
+                              <div className="bg-white/70 p-2.5 rounded border border-emerald-200">
+                                <span className="text-emerald-700 block text-[11px] font-medium">Historical Discount</span>
+                                <span className="font-bold text-emerald-700 text-xs block font-mono">
+                                  -${calc.discountUsd.toFixed(2)} (-{calc.discountIqd.toLocaleString()} IQD)
+                                </span>
+                              </div>
+                            )}
 
-                        <div className="bg-white/70 p-2.5 rounded border border-slate-200">
-                          <span className="text-slate-500 block text-[11px] font-medium">Estimated Profit</span>
-                          <span className={`font-bold text-xs block font-mono ${calc.profitUsd >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                            {calc.profitUsd >= 0 ? '+' : ''}${calc.profitUsd.toFixed(2)} ({calc.profitIqd >= 0 ? '+' : ''}{calc.profitIqd.toLocaleString()} IQD)
-                          </span>
-                        </div>
+                            <div className="bg-white/70 p-2.5 rounded border border-slate-200">
+                              <span className="text-slate-500 block text-[11px] font-medium">Estimated Profit</span>
+                              <span className={`font-bold text-xs block font-mono ${calc.profitUsd >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                                {calc.profitUsd >= 0 ? '+' : ''}${calc.profitUsd.toFixed(2)} ({calc.profitIqd >= 0 ? '+' : ''}{calc.profitIqd.toLocaleString()} IQD)
+                              </span>
+                            </div>
 
-                        <div className="bg-white/95 p-2.5 rounded border border-[#D4AF37]">
-                          <span className="text-slate-600 block text-[11px] font-bold">Grand Total</span>
-                          <span className="font-extrabold text-[#711612] text-sm block font-mono">
-                            ${calc.totalPriceUsd.toFixed(2)} ({calc.totalPriceIqd.toLocaleString()} IQD)
-                          </span>
+                            <div className="bg-white/95 p-2.5 rounded border border-[#D4AF37]">
+                              <span className="text-slate-600 block text-[11px] font-bold">Grand Total</span>
+                              <span className="font-extrabold text-[#711612] text-sm block font-mono">
+                                ${calc.totalPriceUsd.toFixed(2)} ({calc.totalPriceIqd.toLocaleString()} IQD)
+                              </span>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
+                      );
+                    })()}
                   </div>
                 </div>
               );
@@ -1332,7 +1481,7 @@ export const AdminAddOrder: React.FC = () => {
                       Total: ${combinedTotals.totalUsd.toFixed(2)} ({combinedTotals.totalIqd.toLocaleString()} IQD)
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className={`grid grid-cols-1 sm:grid-cols-3 ${isEditMode && (combinedTotals.shippingUsd > 0 || combinedTotals.discountUsd > 0) ? 'lg:grid-cols-4' : ''} gap-2 text-xs`}>
                     <div className="bg-slate-50 p-2 rounded border border-slate-200">
                       <span className="text-slate-500 block text-[10px] font-medium">Total Cost</span>
                       <span className="font-bold text-slate-800 font-mono">
@@ -1345,12 +1494,14 @@ export const AdminAddOrder: React.FC = () => {
                         ${combinedTotals.sellingUsd.toFixed(2)} ({combinedTotals.sellingIqd.toLocaleString()} IQD)
                       </span>
                     </div>
-                    <div className="bg-slate-50 p-2 rounded border border-slate-200">
-                      <span className="text-slate-500 block text-[10px] font-medium">Total Shipping &amp; Discount</span>
-                      <span className="font-bold text-slate-800 font-mono">
-                        +${combinedTotals.shippingUsd.toFixed(2)} / -${combinedTotals.discountUsd.toFixed(2)}
-                      </span>
-                    </div>
+                    {isEditMode && (combinedTotals.shippingUsd > 0 || combinedTotals.discountUsd > 0) && (
+                      <div className="bg-slate-50 p-2 rounded border border-slate-200">
+                        <span className="text-slate-500 block text-[10px] font-medium">Historical Shipping &amp; Discount</span>
+                        <span className="font-bold text-slate-800 font-mono">
+                          +${combinedTotals.shippingUsd.toFixed(2)} / -${combinedTotals.discountUsd.toFixed(2)}
+                        </span>
+                      </div>
+                    )}
                     <div className="bg-slate-50 p-2 rounded border border-slate-200">
                       <span className="text-slate-500 block text-[10px] font-medium">Total Profit</span>
                       <span className={`font-bold font-mono ${combinedTotals.profitUsd >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
@@ -1540,7 +1691,7 @@ export const AdminAddOrder: React.FC = () => {
             <div className="p-6 bg-slate-50 flex items-center justify-end gap-3">
               <button
                 type="button"
-                onClick={() => navigate('/admin/orders')}
+                onClick={() => navigate(backToOrdersUrl)}
                 className="px-5 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-200 rounded-md"
               >
                 Cancel

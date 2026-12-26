@@ -8,11 +8,14 @@ export interface MonetarySectionState {
   sourceCurrency: 'USD' | 'IQD';
 }
 
-export const roundUsd = (val: number): number => Math.round(val * 100) / 100;
+export const roundUsd = (val: number, precision = 2): number => {
+  const factor = Math.pow(10, precision);
+  return Math.round(val * factor) / factor;
+};
 
-export const formatUsdValue = (val: number): string => {
+export const formatUsdValue = (val: number, precision = 2): string => {
   if (!Number.isFinite(val) || val <= 0) return val === 0 ? '0' : '';
-  const rounded = roundUsd(val);
+  const rounded = roundUsd(val, precision);
   return String(rounded);
 };
 
@@ -32,7 +35,8 @@ export const createMonetaryState = (
   usd: number | undefined,
   iqd: number | undefined,
   exchangeRate: number,
-  sourceCurrency: 'USD' | 'IQD' = 'USD'
+  sourceCurrency: 'USD' | 'IQD' = 'USD',
+  usdPrecision = 2
 ): MonetarySectionState => {
   const safeRate = Number.isFinite(exchangeRate) && exchangeRate >= 1 ? exchangeRate : 1500;
   const hasUsd = usd !== undefined && usd !== null && Number.isFinite(Number(usd)) && Number(usd) > 0;
@@ -42,14 +46,14 @@ export const createMonetaryState = (
   let iqdStr = '';
 
   if (hasUsd && hasIqd) {
-    usdStr = formatUsdValue(Number(usd));
+    usdStr = formatUsdValue(Number(usd), usdPrecision);
     iqdStr = String(Math.round(Number(iqd)));
   } else if (hasUsd) {
-    usdStr = formatUsdValue(Number(usd));
+    usdStr = formatUsdValue(Number(usd), usdPrecision);
     iqdStr = String(Math.round(Number(usd) * safeRate));
   } else if (hasIqd) {
     iqdStr = String(Math.round(Number(iqd)));
-    usdStr = formatUsdValue(Number(iqd) / safeRate);
+    usdStr = formatUsdValue(Number(iqd) / safeRate, usdPrecision);
   }
 
   return {
@@ -106,6 +110,7 @@ interface DualCurrencyPriceInputProps {
   onChange: (next: MonetarySectionState) => void;
   required?: boolean;
   accentClass?: string;
+  usdPrecision?: number;
 }
 
 export const DualCurrencyPriceInput: React.FC<DualCurrencyPriceInputProps> = ({
@@ -117,6 +122,7 @@ export const DualCurrencyPriceInput: React.FC<DualCurrencyPriceInputProps> = ({
   onChange,
   required = false,
   accentClass = 'border-slate-200 bg-slate-50/60',
+  usdPrecision = 2,
 }) => {
   const rate = parseValidRate(value.exchangeRate);
   const rateInvalid = !rate;
@@ -158,7 +164,7 @@ export const DualCurrencyPriceInput: React.FC<DualCurrencyPriceInputProps> = ({
     }
 
     const num = Number(clean);
-    const nextUsd = Number.isFinite(num) && rate > 0 ? formatUsdValue(num / rate) : value.usd;
+    const nextUsd = Number.isFinite(num) && rate > 0 ? formatUsdValue(num / rate, usdPrecision) : value.usd;
     onChange({
       ...value,
       usd: nextUsd,
@@ -182,7 +188,7 @@ export const DualCurrencyPriceInput: React.FC<DualCurrencyPriceInputProps> = ({
       const nextIqd = value.usd.trim() !== '' ? String(Math.round(parseMonetaryNumber(value.usd) * newRate)) : '';
       onChange({ ...value, exchangeRate: clean, iqd: nextIqd });
     } else {
-      const nextUsd = value.iqd.trim() !== '' ? formatUsdValue(parseMonetaryNumber(value.iqd) / newRate) : '';
+      const nextUsd = value.iqd.trim() !== '' ? formatUsdValue(parseMonetaryNumber(value.iqd) / newRate, usdPrecision) : '';
       onChange({ ...value, exchangeRate: clean, usd: nextUsd });
     }
   };

@@ -617,3 +617,237 @@ export async function notifyActiveMembersOnNewOrder(params: {
     };
   }
 }
+
+export interface MemberOrderUpdateNotificationResult {
+  triggered: boolean;
+  sent: boolean;
+  duplicate?: boolean;
+  channel: MemberOrderNotificationChannel;
+  recipientPhone?: string;
+  messagePreview: string;
+  error?: string;
+}
+
+async function sendSingleUpdateWhatsAppMessage(params: {
+  eventKey: string;
+  orderId: string;
+  orderCode: string;
+  recipientId: string;
+  recipientName: string;
+  recipientPhoneRaw?: string;
+  messageText: string;
+}): Promise<MemberOrderUpdateNotificationResult> {
+  const phoneCheck = formatMemberWhatsAppPhone(params.recipientPhoneRaw);
+  const nowIso = new Date().toISOString();
+
+  if (!phoneCheck.ok) {
+    return {
+      triggered: false,
+      sent: false,
+      channel: 'none',
+      messagePreview: params.messageText,
+      error: phoneCheck.message,
+    };
+  }
+
+  const linkedStatusForSender = getLinkedWhatsAppStatus();
+  const senderPhone =
+    String(linkedStatusForSender.connectedPhone || '').trim() ||
+    String(linkedStatusForSender.defaultSenderPhone || '').trim();
+
+  const created = await createPendingLog({
+    eventKey: params.eventKey,
+    orderId: params.orderId,
+    orderCode: params.orderCode,
+    memberId: params.recipientId,
+    memberName: params.recipientName,
+    recipientPhone: phoneCheck.e164Digits,
+    channel: 'none',
+    status: 'pending',
+    whatsappMessageId: '',
+    senderPhone,
+    templateName: '',
+    errorCode: '',
+    errorMessage: '',
+    triggeredBy: 'order_edit_update',
+    sentAt: '',
+  });
+
+  if (!created.created) {
+    return {
+      triggered: true,
+      sent: false,
+      duplicate: true,
+      channel: 'none',
+      recipientPhone: phoneCheck.e164Digits,
+      messagePreview: params.messageText,
+    };
+  }
+
+  try {
+    if (isLinkedWhatsAppConnected()) {
+      const linkedRes = await withTimeout(
+        sendTextMessageViaLinkedWhatsApp({
+          recipientPhone: phoneCheck.e164Digits,
+          text: params.messageText,
+        }),
+        SEND_TIMEOUT_MS,
+        {
+          ok: false as const,
+          code: 'WHATSAPP_SEND_TIMEOUT',
+          message: 'Linked WhatsApp notification timed out.',
+        }
+      );
+
+      if (linkedRes.ok) {
+        await updateLog(params.eventKey, {
+          channel: 'linked_whatsapp',
+          status: 'sent',
+          whatsappMessageId: linkedRes.whatsappMessageId,
+          sentAt: new Date().toISOString(),
+          errorCode: '',
+          errorMessage: '',
+        });
+        return {
+          triggered: true,
+          sent: true,
+          channel: 'linked_whatsapp',
+          recipientPhone: phoneCheck.e164Digits,
+          messagePreview: params.messageText,
+        };
+      }
+
+      await updateLog(params.eventKey, {
+        channel: 'linked_whatsapp',
+        status: 'failed',
+        errorCode: linkedRes.code,
+        errorMessage: linkedRes.message,
+      });
+      return {
+        triggered: true,
+        sent: false,
+        channel: 'linked_whatsapp',
+        recipientPhone: phoneCheck.e164Digits,
+        messagePreview: params.messageText,
+        error: linkedRes.message,
+      };
+    }
+
+    const linkedStatus = getLinkedWhatsAppStatus();
+    const msg = `WhatsApp (${linkedStatus.defaultSenderPhone}) is currently disconnected (state: ${linkedStatus.state}).`;
+    await updateLog(params.eventKey, {
+      channel: 'none',
+      status: 'failed',
+      errorCode: 'WHATSAPP_NOT_CONNECTED',
+      errorMessage: msg,
+    });
+    return {
+      triggered: true,
+      sent: false,
+      channel: 'none',
+      recipientPhone: phoneCheck.e164Digits,
+      messagePreview: params.messageText,
+      error: msg,
+    };
+  } catch (err: any) {
+    await updateLog(params.eventKey, {
+      channel: 'none',
+      status: 'failed',
+      errorCode: 'UNEXPECTED_ERROR',
+      errorMessage: err?.message || 'Unexpected notification error.',
+      sentAt: nowIso,
+    });
+    return {
+      triggered: true,
+      sent: false,
+      channel: 'none',
+      recipientPhone: phoneCheck.e164Digits,
+      messagePreview: params.messageText,
+      error: err?.message || 'Unexpected notification error.',
+    };
+  }
+}
+
+/**
+ * Notifies the assigned member when the original order creator / Super Admin materially updates an accepted order request.
+ * Idempotent per (orderId, editVersion) to prevent duplicate notifications.
+ */
+export async function notifyAssignedMemberOnOrderRequestUpdated(params: {
+  orderId: string;
+  orderCode: string;
+  editVersion: number;
+  memberId: string;
+  memberName: string;
+  memberPhone?: string;
+  modifiedFields: string[];
+  memberOrderUrl: string;
+}): Promise<MemberOrderUpdateNotificationResult> {
+  const eventKey = `mreq_${crypto
+    .createHash('sha256')
+    .update(`${params.orderId}|${params.memberId}|v${params.editVersion}`)
+    .digest('hex')
+    .slice(0, 22)}`;
+
+  const fieldsSummary = params.modifiedFields.length > 0 ? params.modifiedFields.join(', ') : 'request details';
+  const messageText = [
+    `Order ${params.orderCode} has been updated. Please review the latest request details.`,
+    '',
+    `📋 Updated fields: ${fieldsSummary}`,
+    `🔗 ${params.memberOrderUrl}`,
+  ].join('\n');
+
+  return sendSingleUpdateWhatsAppMessage({
+    eventKey,
+    orderId: params.orderId,
+    orderCode: params.orderCode,
+    recipientId: params.memberId,
+    recipientName: params.memberName,
+    recipientPhoneRaw: params.memberPhone,
+    messageText,
+  });
+}
+
+/**
+ * Notifies the Super Admin when a member or staff user edits their previously submitted order form.
+ * Idempotent per (orderId, editVersion) to prevent duplicate notifications.
+ */
+export async function notifyAdminOnMemberSubmissionUpdated(params: {
+  orderId: string;
+  orderCode: string;
+  editVersion: number;
+  memberName: string;
+  adminPhone?: string;
+  modifiedFields: string[];
+  memberOrderUrl: string;
+}): Promise<MemberOrderUpdateNotificationResult> {
+  const linkedStatus = getLinkedWhatsAppStatus();
+  const targetAdminPhone =
+    String(params.adminPhone || '').trim() ||
+    String(linkedStatus.connectedPhone || '').trim() ||
+    String(linkedStatus.defaultSenderPhone || '').trim();
+
+  const eventKey = `msub_${crypto
+    .createHash('sha256')
+    .update(`${params.orderId}|admin|v${params.editVersion}`)
+    .digest('hex')
+    .slice(0, 22)}`;
+
+  const fieldsSummary = params.modifiedFields.length > 0 ? params.modifiedFields.join(', ') : 'submission details';
+  const messageText = [
+    `Member submission for ${params.orderCode} has been updated. Please review the revised information.`,
+    '',
+    `👤 Updated by: ${params.memberName}`,
+    `📋 Updated fields: ${fieldsSummary}`,
+    `🔗 ${params.memberOrderUrl}`,
+  ].join('\n');
+
+  return sendSingleUpdateWhatsAppMessage({
+    eventKey,
+    orderId: params.orderId,
+    orderCode: params.orderCode,
+    recipientId: 'admin_1',
+    recipientName: 'Super Admin',
+    recipientPhoneRaw: targetAdminPhone,
+    messageText,
+  });
+}

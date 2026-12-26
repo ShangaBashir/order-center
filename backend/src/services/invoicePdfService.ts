@@ -6,6 +6,10 @@ import { IInvoice } from '../models/Invoice';
 import WebsiteContent from '../models/WebsiteContent';
 import mongoose from 'mongoose';
 import { memoryStore } from '../memoryStore';
+import {
+  findChromiumExecutable,
+  generateInvoicePdfWithChromium,
+} from './chromiumPdfService';
 
 const A4_W = 595.28; // 210mm in PDF points
 const A4_H = 841.89; // 297mm in PDF points
@@ -144,7 +148,7 @@ export function buildSafeInvoiceFilename(invoice: Pick<IInvoice, 'invoiceId' | '
 
 function computeInvoiceRevisionHash(invoice: IInvoice): string {
   const digestInput = JSON.stringify({
-    layoutVersion: 9,
+    layoutVersion: 11,
     invoiceId: invoice.invoiceId,
     invoiceDate: invoice.invoiceDate,
     customerName: invoice.customerName,
@@ -167,6 +171,16 @@ function computeInvoiceRevisionHash(invoice: IInvoice): string {
       refundedAt: r.refundedAt,
     })),
     notes: invoice.notes,
+    approval: invoice.approval
+      ? {
+          stampApplied: Boolean(invoice.approval.stampApplied),
+          signatureApplied: Boolean(invoice.approval.signatureApplied),
+          stampVersionId: invoice.approval.stampVersionId || null,
+          signatureVersionId: invoice.approval.signatureVersionId || null,
+          stampPlacement: invoice.approval.stampPlacement || null,
+          signaturePlacement: invoice.approval.signaturePlacement || null,
+        }
+      : null,
   });
   return crypto.createHash('sha256').update(digestInput).digest('hex').slice(0, 16);
 }
@@ -178,6 +192,17 @@ function computeInvoiceRevisionHash(invoice: IInvoice): string {
  */
 export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffer> {
   const biz = await loadBusinessInfo();
+
+  // Primary engine: Headless Chromium + HarfBuzz + embedded Noto Sans Arabic TTF
+  // Guarantees full Unicode Kurdish Sorani shaping, true UBA BiDi, and vector embedded fonts.
+  if (findChromiumExecutable()) {
+    try {
+      return await generateInvoicePdfWithChromium(invoice, biz);
+    } catch (chromiumErr) {
+      console.error('[InvoicePDF] Chromium PDF render failed; falling back to PDFKit:', chromiumErr);
+    }
+  }
+
   const hasNrtFont = fs.existsSync(FONT_NRT_PATH);
   const hasBgImg = fs.existsSync(BG_IMG_PATH);
   const hasLogoImg = fs.existsSync(LOGO_IMG_PATH);

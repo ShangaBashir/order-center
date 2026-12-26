@@ -58,6 +58,50 @@ export interface IInvoiceRefundEntry {
   clientRequestId?: string;
 }
 
+export interface IInvoiceApprovalPlacement {
+  widthPx: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface IInvoiceApproval {
+  stampApplied: boolean;
+  signatureApplied: boolean;
+  stampVersionId: string | null;
+  signatureVersionId: string | null;
+  stampAppliedBy?: string;
+  stampAppliedByName?: string;
+  stampAppliedAt?: string | null;
+  signatureAppliedBy?: string;
+  signatureAppliedByName?: string;
+  signatureAppliedAt?: string | null;
+  revisionId?: string;
+  stampPlacement?: IInvoiceApprovalPlacement;
+  signaturePlacement?: IInvoiceApprovalPlacement;
+  invalidatedDueToModification?: boolean;
+  invalidatedAt?: string | null;
+  invalidatedReason?: string;
+  previousRevisionId?: string;
+}
+
+export interface IInvoiceApprovalHistoryEntry {
+  id: string;
+  action:
+    | 'apply_stamp'
+    | 'remove_stamp'
+    | 'apply_signature'
+    | 'remove_signature'
+    | 'auto_invalidated_on_edit';
+  revisionId: string;
+  previousRevisionId?: string;
+  stampVersionId?: string | null;
+  signatureVersionId?: string | null;
+  performedBy: string;
+  performedByName: string;
+  performedAt: string;
+  note?: string;
+}
+
 export interface IInvoice {
   _id?: string;
   invoiceId: string; // 6 digits: YYMM + sequential invoice number starting from 01 (e.g. 261201, 261202)
@@ -83,6 +127,9 @@ export interface IInvoice {
   totalRefundedIqd?: number;
   pdfShareToken?: string;
   notes: string;
+  revisionId?: string;
+  approval?: IInvoiceApproval;
+  approvalHistory?: IInvoiceApprovalHistoryEntry[];
   createdAt?: Date | string;
   updatedAt?: Date | string;
 }
@@ -179,6 +226,54 @@ const invoiceSchema = new mongoose.Schema(
     totalRefundedIqd: { type: Number, default: 0, min: 0 },
     pdfShareToken: { type: String, default: '', index: true },
     notes: { type: String, default: '' },
+    revisionId: { type: String, default: '' },
+    approval: {
+      stampApplied: { type: Boolean, default: false },
+      signatureApplied: { type: Boolean, default: false },
+      stampVersionId: { type: String, default: null },
+      signatureVersionId: { type: String, default: null },
+      stampAppliedBy: { type: String, default: '' },
+      stampAppliedByName: { type: String, default: '' },
+      stampAppliedAt: { type: String, default: null },
+      signatureAppliedBy: { type: String, default: '' },
+      signatureAppliedByName: { type: String, default: '' },
+      signatureAppliedAt: { type: String, default: null },
+      revisionId: { type: String, default: '' },
+      stampPlacement: {
+        widthPx: { type: Number },
+        offsetX: { type: Number },
+        offsetY: { type: Number },
+      },
+      signaturePlacement: {
+        widthPx: { type: Number },
+        offsetX: { type: Number },
+        offsetY: { type: Number },
+      },
+      invalidatedDueToModification: { type: Boolean, default: false },
+      invalidatedAt: { type: String, default: null },
+      invalidatedReason: { type: String, default: '' },
+      previousRevisionId: { type: String, default: '' },
+    },
+    approvalHistory: {
+      type: [
+        new mongoose.Schema(
+          {
+            id: { type: String, required: true },
+            action: { type: String, required: true },
+            revisionId: { type: String, default: '' },
+            previousRevisionId: { type: String, default: '' },
+            stampVersionId: { type: String, default: null },
+            signatureVersionId: { type: String, default: null },
+            performedBy: { type: String, default: '' },
+            performedByName: { type: String, default: '' },
+            performedAt: { type: String, required: true },
+            note: { type: String, default: '' },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
   },
   { timestamps: true }
 );

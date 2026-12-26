@@ -1,6 +1,16 @@
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400;1,600&display=swap');
 
+/* ============================================================================
+ * CENTRALIZED GLOBAL KURDISH & ARABIC TYPOGRAPHY (NRT-Reg.ttf)
+ * - 'NRT Kurdish' is scoped via unicode-range to Arabic & Kurdish Unicode blocks
+ *   so ALL Kurdish and Arabic characters anywhere in the app automatically use
+ *   NRT-Reg.ttf regardless of page language, while English & Latin digits stay
+ *   in Inter / Playfair Display / monospace.
+ * - 'Noto Sans Arabic' sits AFTER English fonts purely as a glyph-level safety
+ *   fallback for the 7 extended Persian digits (U+06F0-06F3, U+06F7-06F9) not
+ *   present in NRT-Reg.ttf.
+ * ============================================================================ */
 @font-face {
   font-family: 'NRT';
   src: url('/fonts/NRT-Reg.ttf') format('truetype');
@@ -9,7 +19,6 @@
   font-display: swap;
 }
 
-/* Scoped to Kurdish/Arabic Unicode blocks so ALL Kurdish text anywhere (website, dashboard, forms, invoices) uses NRT-Reg.ttf while English & Latin digits stay in Inter/Playfair */
 @font-face {
   font-family: 'NRT Kurdish';
   src: url('/fonts/NRT-Reg.ttf') format('truetype');
@@ -17,6 +26,37 @@
   font-style: normal;
   font-display: swap;
   unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+@font-face {
+  font-family: 'Noto Sans Arabic';
+  src: url('/fonts/NotoSansArabic-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Noto Sans Arabic';
+  src: url('/fonts/NotoSansArabic-SemiBold.ttf') format('truetype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Noto Sans Arabic';
+  src: url('/fonts/NotoSansArabic-Bold.ttf') format('truetype');
+  font-weight: 700 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-sans: 'NRT Kurdish', 'Inter', 'Noto Sans Arabic', system-ui, -apple-system, sans-serif;
+  --font-display: 'NRT Kurdish', 'Playfair Display', 'Noto Sans Arabic', Georgia, serif;
+  --font-mono: 'NRT Kurdish', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Noto Sans Arabic', monospace;
+  --font-kurdish: 'NRT Kurdish', 'NRT', 'Inter', 'Noto Sans Arabic', sans-serif;
 }
 
 @tailwind base;
@@ -42,12 +82,20 @@
 
   body {
     @apply bg-bg text-charcoal antialiased;
-    font-family: 'NRT Kurdish', 'Inter', system-ui, sans-serif;
+    font-family: var(--font-sans);
     line-height: 1.6;
     overflow-x: clip;
     overscroll-behavior-x: none !important;
     touch-action: pan-y pinch-zoom;
     -webkit-overflow-scrolling: touch;
+  }
+
+  input,
+  textarea,
+  select,
+  option,
+  button {
+    font-family: inherit;
   }
 
   #root {
@@ -57,17 +105,25 @@
   [dir="rtl"],
   [lang="ku"],
   [lang="ckb"],
+  [lang="ar"],
   html[lang="ku"] body,
+  html[lang="ckb"] body,
+  html[lang="ar"] body,
   html[lang="ku"] input,
   html[lang="ku"] textarea,
   html[lang="ku"] select,
-  html[lang="ku"] button {
-    font-family: 'NRT Kurdish', 'NRT', 'Inter', 'Segoe UI', Tahoma, sans-serif;
+  html[lang="ku"] button,
+  html[lang="ar"] input,
+  html[lang="ar"] textarea,
+  html[lang="ar"] select,
+  html[lang="ar"] button {
+    font-family: var(--font-kurdish);
+    letter-spacing: 0;
   }
 
   h1, h2, h3, h4, h5, h6 {
-    font-family: 'NRT Kurdish', 'Playfair Display', Georgia, serif;
-    line-height: 1.2;
+    font-family: var(--font-display);
+    line-height: 1.25;
   }
 
   html[lang="ku"] h1,
@@ -76,12 +132,23 @@
   html[lang="ku"] h4,
   html[lang="ku"] h5,
   html[lang="ku"] h6,
+  html[lang="ar"] h1,
+  html[lang="ar"] h2,
+  html[lang="ar"] h3,
+  html[lang="ar"] h4,
+  html[lang="ar"] h5,
+  html[lang="ar"] h6,
   [lang="ckb"] h1,
   [lang="ckb"] h2,
   [lang="ckb"] h3,
-  [lang="ckb"] h4 {
-    font-family: 'NRT Kurdish', 'NRT', 'Inter', sans-serif;
-    line-height: 1.35;
+  [lang="ckb"] h4,
+  [lang="ar"] h1,
+  [lang="ar"] h2,
+  [lang="ar"] h3,
+  [lang="ar"] h4 {
+    font-family: var(--font-kurdish);
+    line-height: 1.4;
+    letter-spacing: 0;
   }
 
   /* Prevent iOS Safari / mobile browsers from auto-zooming when focusing inputs, selects, or textareas */

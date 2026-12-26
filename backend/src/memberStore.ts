@@ -19,6 +19,25 @@ export interface MemberOrderSubmittedForm {
   deliveryAddress?: string;
   completionNotes?: string;
   proofImage?: string;
+  supplierName?: string;
+  supplierLink?: string;
+  shippingInfo?: string;
+  specifications?: string;
+}
+
+export interface MemberOrderEditHistoryEntry {
+  id: string;
+  target: 'request' | 'submission';
+  orderId: string;
+  orderCode: string;
+  editedById: string;
+  editedByName: string;
+  editedByRole: string;
+  modifiedFields: string[];
+  previousValues: Record<string, any>;
+  updatedValues: Record<string, any>;
+  editedAt: string;
+  note?: string;
 }
 
 export interface MemberOrderActivity {
@@ -35,6 +54,10 @@ export interface MemberOrderData {
   _id: string;
   orderCode: string;
   photo: string;
+  additionalPhotos?: string[];
+  productName?: string;
+  specifications?: string;
+  quantity?: number;
   link: string;
   note: string;
   contactName?: string;
@@ -81,6 +104,17 @@ export interface MemberOrderData {
   rewardAmount: number;
   rewardGranted: boolean;
   rewardMonth: string;
+  editVersion?: number;
+  lastEditedAt?: string;
+  lastEditedById?: string;
+  lastEditedByName?: string;
+  lastEditedByRole?: string;
+  lastEditedTarget?: 'request' | 'submission' | '';
+  requestUpdatedFlag?: boolean;
+  requestUpdatedAt?: string;
+  submissionUpdatedFlag?: boolean;
+  submissionUpdatedAt?: string;
+  editHistory?: MemberOrderEditHistoryEntry[];
   activityLog: MemberOrderActivity[];
   createdAt: string;
   updatedAt: string;

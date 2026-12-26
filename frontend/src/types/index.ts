@@ -35,6 +35,34 @@ export interface StatusHistoryItem {
   note?: string;
 }
 
+export interface OrderAdditionalExpense {
+  id: string;
+  orderId: string;
+  amountUsd: number;
+  amountIqd: number;
+  exchangeRate: number;
+  sourceCurrency: 'USD' | 'IQD';
+  note?: string;
+  clientRequestId?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderExpenseAuditEntry {
+  id: string;
+  action: 'created' | 'updated' | 'deleted';
+  expenseId: string;
+  orderId: string;
+  amountUsd: number;
+  amountIqd: number;
+  exchangeRate: number;
+  sourceCurrency: 'USD' | 'IQD';
+  note?: string;
+  performedBy: string;
+  performedAt: string;
+}
+
 export interface OrderProductItem {
   productName: string;
   productUrl?: string;
@@ -132,6 +160,9 @@ export interface AdminOrder {
   exchangeRate?: number;
   // Set by the admin order list when the uploaded photo was left out (load the full order to see it)
   productImageOmitted?: boolean;
+  // Admin-only Additional Expenses (excluded from customer views/invoices)
+  additionalExpenses?: OrderAdditionalExpense[];
+  additionalExpensesAudit?: OrderExpenseAuditEntry[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -203,6 +234,25 @@ export interface MemberOrderSubmittedForm {
   deliveryAddress?: string;
   completionNotes?: string;
   proofImage?: string;
+  supplierName?: string;
+  supplierLink?: string;
+  shippingInfo?: string;
+  specifications?: string;
+}
+
+export interface MemberOrderEditHistoryEntry {
+  id: string;
+  target: 'request' | 'submission';
+  orderId: string;
+  orderCode: string;
+  editedById: string;
+  editedByName: string;
+  editedByRole: string;
+  modifiedFields: string[];
+  previousValues: Record<string, any>;
+  updatedValues: Record<string, any>;
+  editedAt: string;
+  note?: string;
 }
 
 export interface MemberOrderActivity {
@@ -239,6 +289,10 @@ export interface MemberOrder {
   _id: string;
   orderCode: string;
   photo: string;
+  additionalPhotos?: string[];
+  productName?: string;
+  specifications?: string;
+  quantity?: number;
   link: string;
   note: string;
   contactName?: string;
@@ -277,6 +331,17 @@ export interface MemberOrder {
   reclaimedFromMemberId?: string;
   reclaimedFromMemberName?: string;
   reclaimNote?: string;
+  editVersion?: number;
+  lastEditedAt?: string;
+  lastEditedById?: string;
+  lastEditedByName?: string;
+  lastEditedByRole?: string;
+  lastEditedTarget?: 'request' | 'submission' | '';
+  requestUpdatedFlag?: boolean;
+  requestUpdatedAt?: string;
+  submissionUpdatedFlag?: boolean;
+  submissionUpdatedAt?: string;
+  editHistory?: MemberOrderEditHistoryEntry[];
   isSold?: boolean;
   soldAt?: string;
   soldById?: string;
@@ -581,6 +646,100 @@ export interface WhatsAppSendLog {
   }>;
 }
 
+export interface InvoiceApprovalPlacement {
+  widthPx: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface InvoiceApproval {
+  stampApplied: boolean;
+  signatureApplied: boolean;
+  stampVersionId: string | null;
+  signatureVersionId: string | null;
+  stampAppliedBy?: string;
+  stampAppliedByName?: string;
+  stampAppliedAt?: string | null;
+  signatureAppliedBy?: string;
+  signatureAppliedByName?: string;
+  signatureAppliedAt?: string | null;
+  revisionId?: string;
+  stampPlacement?: InvoiceApprovalPlacement;
+  signaturePlacement?: InvoiceApprovalPlacement;
+  invalidatedDueToModification?: boolean;
+  invalidatedAt?: string | null;
+  invalidatedReason?: string;
+  previousRevisionId?: string;
+}
+
+export interface InvoiceApprovalHistoryEntry {
+  id: string;
+  action:
+    | 'apply_stamp'
+    | 'remove_stamp'
+    | 'apply_signature'
+    | 'remove_signature'
+    | 'auto_invalidated_on_edit';
+  revisionId: string;
+  previousRevisionId?: string;
+  stampVersionId?: string | null;
+  signatureVersionId?: string | null;
+  performedBy: string;
+  performedByName: string;
+  performedAt: string;
+  note?: string;
+}
+
+export interface ResolvedInvoiceApprovalAssets {
+  stampDataUri: string | null;
+  signatureDataUri: string | null;
+  stampPlacement: InvoiceApprovalPlacement;
+  signaturePlacement: InvoiceApprovalPlacement;
+}
+
+export interface StampSignatureAssetInfo {
+  versionId: string;
+  assetType: 'stamp' | 'signature';
+  mimeType: 'image/png' | 'image/webp';
+  originalFilename: string;
+  sizeBytes: number;
+  widthPx: number;
+  heightPx: number;
+  sha256: string;
+  uploadedBy: string;
+  uploadedByName: string;
+  uploadedAt: string;
+  isActive: boolean;
+  dataUri: string;
+}
+
+export interface StampSignatureAuditEntry {
+  id: string;
+  action: string;
+  invoiceId?: string;
+  revisionId?: string;
+  assetType?: 'stamp' | 'signature';
+  versionId?: string | null;
+  performedBy: string;
+  performedByName: string;
+  performedAt: string;
+  details: string;
+}
+
+export interface StampSignatureSettingsView {
+  config: {
+    activeStampVersionId: string | null;
+    activeSignatureVersionId: string | null;
+    stampConfig: InvoiceApprovalPlacement;
+    signatureConfig: InvoiceApprovalPlacement;
+    updatedBy: string;
+    updatedAt: string;
+  };
+  stamp: StampSignatureAssetInfo | null;
+  signature: StampSignatureAssetInfo | null;
+  auditLog: StampSignatureAuditEntry[];
+}
+
 export interface AdminInvoice {
   _id?: string;
   invoiceId: string; // 6-digit YYMMNN
@@ -605,12 +764,18 @@ export interface AdminInvoice {
   totalRefundedUsd?: number;
   totalRefundedIqd?: number;
   notes: string;
+  revisionId?: string;
+  approval?: InvoiceApproval;
+  approvalHistory?: InvoiceApprovalHistoryEntry[];
   lastWhatsAppStatus?: WhatsAppDeliveryStatus;
   lastWhatsAppSentAt?: string;
   lastWhatsAppMessageId?: string;
   lastWhatsAppError?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** Transient client hint when PUT /api/invoices/:id invalidated previous approval */
+  _approvalInvalidated?: boolean;
+  _serverMessage?: string;
 }
 
 // Legacy Tracking types

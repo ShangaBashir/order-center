@@ -622,6 +622,97 @@ export const orderApi = {
     }
   },
 
+  // Internal Admin Only: Order Additional Expenses (Dual-Currency + Manual Independent Exchange Rate)
+  async getOrderExpenses(orderId: string): Promise<{
+    orderId: string;
+    expenses: any[];
+    auditHistory: any[];
+    totals: { totalUsd: number; totalUsdDisplay: number; totalIqd: number; count: number };
+  }> {
+    try {
+      const res = await api.get(`/orders/${encodeURIComponent(orderId)}/expenses`);
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Failed to load additional expenses.');
+    }
+  },
+  async addOrderExpense(
+    orderId: string,
+    payload: {
+      amountUsd: number;
+      amountIqd: number;
+      exchangeRate: number;
+      sourceCurrency: 'USD' | 'IQD';
+      note?: string;
+      clientRequestId?: string;
+    }
+  ): Promise<{
+    message: string;
+    duplicate?: boolean;
+    expense: any;
+    order: AdminOrder;
+    expenses: any[];
+    auditHistory: any[];
+    totals: { totalUsd: number; totalUsdDisplay: number; totalIqd: number; count: number };
+  }> {
+    try {
+      const res = await api.post(`/orders/${encodeURIComponent(orderId)}/expenses`, payload);
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Failed to save additional expense.');
+    }
+  },
+
+  async updateOrderExpense(
+    orderId: string,
+    expenseId: string,
+    payload: {
+      amountUsd: number;
+      amountIqd: number;
+      exchangeRate: number;
+      sourceCurrency: 'USD' | 'IQD';
+      note?: string;
+    }
+  ): Promise<{
+    message: string;
+    expense: any;
+    order: AdminOrder;
+    expenses: any[];
+    auditHistory: any[];
+    totals: { totalUsd: number; totalUsdDisplay: number; totalIqd: number; count: number };
+  }> {
+    try {
+      const res = await api.put(
+        `/orders/${encodeURIComponent(orderId)}/expenses/${encodeURIComponent(expenseId)}`,
+        payload
+      );
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Failed to update additional expense.');
+    }
+  },
+
+  async deleteOrderExpense(
+    orderId: string,
+    expenseId: string
+  ): Promise<{
+    message: string;
+    deletedExpenseId: string;
+    order: AdminOrder;
+    expenses: any[];
+    auditHistory: any[];
+    totals: { totalUsd: number; totalUsdDisplay: number; totalIqd: number; count: number };
+  }> {
+    try {
+      const res = await api.delete(
+        `/orders/${encodeURIComponent(orderId)}/expenses/${encodeURIComponent(expenseId)}`
+      );
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Failed to delete additional expense.');
+    }
+  },
+
   // Get Next Auto Order ID
   async getNextOrderId(): Promise<string> {
     try {
@@ -787,6 +878,24 @@ export const customerApi = {
 
     localCustomersStore = deduplicated;
     return deduplicated;
+  },
+
+  async getCustomerById(id: string): Promise<Customer> {
+    const cleaned = id.trim();
+    if (!cleaned) throw new Error('Customer ID is required.');
+    try {
+      const res = await api.get(`/customers/${encodeURIComponent(cleaned)}`);
+      return res.data;
+    } catch (err: any) {
+      if (err?.response?.data?.message || !useDemoFallback(err)) {
+        throw apiError(err, `Customer "${cleaned}" was not found or has been deleted.`);
+      }
+      const match = localCustomersStore.find(
+        c => (c.customerId || '').toLowerCase() === cleaned.toLowerCase() || c._id === cleaned
+      );
+      if (!match) throw new Error(`Customer "${cleaned}" was not found or has been deleted.`);
+      return match;
+    }
   },
 
   async createCustomer(custData: Partial<Customer>): Promise<{ message: string; customer: Customer; customerId: string; accountPassword?: string }> {
@@ -2680,9 +2789,87 @@ export const invoiceApi = {
   async updateInvoice(id: string, payload: Partial<AdminInvoice>): Promise<AdminInvoice> {
     try {
       const res = await api.put(`/invoices/${encodeURIComponent(id)}`, payload);
-      return res.data.invoice || res.data;
+      const inv: AdminInvoice = res.data.invoice || res.data;
+      if (res.data?.approvalInvalidated) {
+        return {
+          ...inv,
+          _approvalInvalidated: true,
+          _serverMessage: res.data.message || '',
+        };
+      }
+      return inv;
     } catch (err) {
       throw apiError(err, 'Could not update invoice.');
+    }
+  },
+  async toggleInvoiceApproval(
+    id: string,
+    action: 'apply_stamp' | 'remove_stamp' | 'apply_signature' | 'remove_signature'
+  ): Promise<{
+    message: string;
+    invoice: AdminInvoice;
+    approvalAssets: {
+      stampDataUri: string | null;
+      signatureDataUri: string | null;
+      stampPlacement: { widthPx: number; offsetX: number; offsetY: number };
+      signaturePlacement: { widthPx: number; offsetX: number; offsetY: number };
+    };
+  }> {
+    try {
+      const res = await api.post(`/invoices/${encodeURIComponent(id)}/approval`, { action });
+      return res.data;
+    } catch (err: any) {
+      const wrapped: any = apiError(err, 'Could not update invoice stamp or signature.');
+      wrapped.code = err?.response?.data?.code || '';
+      throw wrapped;
+    }
+  },
+  async getInvoiceApprovalAssets(id: string): Promise<{
+    invoiceId: string;
+    approval: AdminInvoice['approval'] | null;
+    approvalAssets: {
+      stampDataUri: string | null;
+      signatureDataUri: string | null;
+      stampPlacement: { widthPx: number; offsetX: number; offsetY: number };
+      signaturePlacement: { widthPx: number; offsetX: number; offsetY: number };
+    };
+  }> {
+    try {
+      const res = await api.get(`/invoices/${encodeURIComponent(id)}/approval-assets`);
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not load invoice stamp/signature assets.');
+    }
+  },
+  async getMyInvoices(): Promise<AdminInvoice[]> {
+    try {
+      const res = await api.get('/invoices/my');
+      return Array.isArray(res.data) ? res.data : [];
+    } catch (err) {
+      throw apiError(err, 'Could not load your invoices.');
+    }
+  },
+  async downloadMyInvoicePdf(id: string, invoiceIdLabel?: string): Promise<void> {
+    try {
+      const res = await api.get(`/invoices/my/${encodeURIComponent(id)}/pdf`, {
+        responseType: 'blob',
+      });
+      const blob = new Blob([res.data], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Invoice_${invoiceIdLabel || id}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+    } catch (err: any) {
+      if (err?.response?.status === 401) {
+        const e: Error & { status?: number } = new Error('Your session has expired. Please sign in again to download your invoice PDF.');
+        e.status = 401;
+        throw e;
+      }
+      throw apiError(err, 'Could not download your invoice PDF.');
     }
   },
   async updateInvoicePayments(
@@ -2715,9 +2902,33 @@ export const invoiceApi = {
       throw apiError(err, 'Could not record customer refund.');
     }
   },
+  async renderPdfFromHtml(options: {
+    html: string;
+    filename: string;
+    title?: string;
+  }): Promise<{ ok: boolean; filename: string; sizeBytes: number; pdfBase64: string }> {
+    try {
+      const res = await api.post('/invoices/render-pdf', {
+        html: options.html,
+        filename: options.filename,
+        title: options.title,
+      });
+      return res.data;
+    } catch (err: any) {
+      if (err?.response?.status === 401) {
+        const e: Error & { status?: number } = new Error(
+          'Your administrator session has expired. Please log in again to download PDFs.'
+        );
+        e.status = 401;
+        throw e;
+      }
+      throw apiError(err, 'Failed to generate vector PDF.');
+    }
+  },
+
   async sendInvoiceWhatsApp(
     id: string,
-    options?: { forceRetry?: boolean; pdfBase64?: string; filename?: string }
+    options?: { forceRetry?: boolean; html?: string; pdfBase64?: string; filename?: string }
   ): Promise<{
     ok: boolean;
     message: string;
@@ -2731,6 +2942,7 @@ export const invoiceApi = {
     try {
       const res = await api.post(`/invoices/${encodeURIComponent(id)}/send-whatsapp`, {
         forceRetry: Boolean(options?.forceRetry),
+        ...(options?.html ? { html: options.html } : {}),
         ...(options?.pdfBase64 ? { pdfBase64: options.pdfBase64 } : {}),
         ...(options?.filename ? { filename: options.filename } : {}),
       });
@@ -2769,6 +2981,54 @@ export const invoiceApi = {
       await api.delete(`/invoices/${encodeURIComponent(id)}`);
     } catch (err) {
       throw apiError(err, 'Could not delete invoice.');
+    }
+  },
+};
+
+export const stampSignatureApi = {
+  async getSettings(): Promise<import('../types').StampSignatureSettingsView> {
+    try {
+      const res = await api.get('/settings/stamp-signature');
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not load Company Stamp & Signature settings.');
+    }
+  },
+  async uploadAsset(
+    assetType: 'stamp' | 'signature',
+    dataUrl: string,
+    filename?: string
+  ): Promise<import('../types').StampSignatureSettingsView & { message: string }> {
+    try {
+      const res = await api.post('/settings/stamp-signature/upload', {
+        assetType,
+        dataUrl,
+        filename,
+      });
+      return res.data;
+    } catch (err) {
+      throw apiError(err, `Could not upload ${assetType === 'stamp' ? 'Company Stamp' : 'Authorized Signature'}.`);
+    }
+  },
+  async removeAsset(
+    assetType: 'stamp' | 'signature'
+  ): Promise<import('../types').StampSignatureSettingsView & { message: string }> {
+    try {
+      const res = await api.delete(`/settings/stamp-signature/${assetType}`);
+      return res.data;
+    } catch (err) {
+      throw apiError(err, `Could not remove ${assetType === 'stamp' ? 'Company Stamp' : 'Authorized Signature'}.`);
+    }
+  },
+  async updateLayout(payload: {
+    stampConfig: { widthPx: number; offsetX: number; offsetY: number };
+    signatureConfig: { widthPx: number; offsetX: number; offsetY: number };
+  }): Promise<import('../types').StampSignatureSettingsView & { message: string }> {
+    try {
+      const res = await api.put('/settings/stamp-signature/layout', payload);
+      return res.data;
+    } catch (err) {
+      throw apiError(err, 'Could not save stamp & signature positioning.');
     }
   },
 };

@@ -208,6 +208,10 @@ export const membersApi = {
 
   async createOrder(payload: {
     photo: string;
+    additionalPhotos?: string[];
+    productName?: string;
+    specifications?: string;
+    quantity?: number;
     link?: string;
     note: string;
     contactName?: string;
@@ -220,6 +224,89 @@ export const membersApi = {
       return res.data;
     } catch (err) {
       throw extractError(err, 'Failed to create order');
+    }
+  },
+
+  async editOrderRequest(
+    id: string,
+    payload: {
+      photo?: string;
+      additionalPhotos?: string[];
+      productName?: string;
+      specifications?: string;
+      quantity?: number;
+      link?: string;
+      note?: string;
+      contactName?: string;
+      contactPhone?: string;
+      socialMediaLink?: string;
+      expectedVersion?: number;
+      controlledCorrection?: boolean;
+    }
+  ): Promise<{
+    message: string;
+    noChanges?: boolean;
+    modifiedFields?: string[];
+    order: MemberOrder;
+    notification?: any;
+  }> {
+    try {
+      const res = await memberHttp.put(`/member-orders/${encodeURIComponent(id)}/request`, payload);
+      return res.data;
+    } catch (err: any) {
+      const e: any = extractError(err, 'Failed to update order request');
+      e.code = err?.response?.data?.code || '';
+      e.status = err?.response?.status;
+      throw e;
+    }
+  },
+
+  async editMemberSubmission(
+    id: string,
+    payload: {
+      price: number | string;
+      weight: number | string;
+      cbm: number | string;
+      note?: string;
+      supplierName?: string;
+      supplierLink?: string;
+      shippingInfo?: string;
+      specifications?: string;
+      proofImage?: string;
+      expectedVersion?: number;
+      controlledCorrection?: boolean;
+    }
+  ): Promise<{
+    message: string;
+    noChanges?: boolean;
+    modifiedFields?: string[];
+    order: MemberOrder;
+    notification?: any;
+  }> {
+    try {
+      const res = await memberHttp.put(`/member-orders/${encodeURIComponent(id)}/submission`, payload);
+      return res.data;
+    } catch (err: any) {
+      const e: any = extractError(err, 'Failed to update member submission');
+      e.code = err?.response?.data?.code || '';
+      e.status = err?.response?.status;
+      throw e;
+    }
+  },
+
+  async getOrderEditHistory(id: string): Promise<{
+    orderId: string;
+    orderCode: string;
+    editVersion: number;
+    lastEditedAt: string | null;
+    lastEditedByName: string;
+    editHistory: import('../types').MemberOrderEditHistoryEntry[];
+  }> {
+    try {
+      const res = await memberHttp.get(`/member-orders/${encodeURIComponent(id)}/edit-history`);
+      return res.data;
+    } catch (err) {
+      throw extractError(err, 'Failed to load order edit history');
     }
   },
 

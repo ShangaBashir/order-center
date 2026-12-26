@@ -1,6 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { adminOnly, AuthRequest } from '../middleware/auth';
 import { FEATURE_FLAG_DEFAULTS, getSettings, saveSettings, normalizeShippingMethods } from '../utils/featureFlags';
+import {
+  getAdminStampSignatureSettingsView,
+  getStampSignatureAssetByVersion,
+  removeActiveStampSignatureAsset,
+  updateStampSignatureLayout,
+  uploadStampSignatureAsset,
+} from '../services/stampSignatureService';
 
 const router = Router();
 
@@ -155,6 +162,124 @@ router.put('/', adminOnly, async (req: AuthRequest, res: Response) => {
   } catch (err: any) {
     console.error('Settings save failed:', err?.message || err);
     return res.status(500).json({ message: 'Settings could not be saved. Please try again.' });
+  }
+});
+
+// =========================================================================
+// COMPANY STAMP & AUTHORIZED SIGNATURE SETTINGS (MAIN / SUPER ADMIN ONLY)
+// Raw images are stored privately on the server and NEVER exposed publicly.
+// =========================================================================
+
+// GET /api/settings/stamp-signature - Admin-only active stamp, signature, layout & audit history
+router.get('/stamp-signature', adminOnly, async (_req: AuthRequest, res: Response) => {
+  try {
+    const data = await getAdminStampSignatureSettingsView();
+    res.set('Cache-Control', 'no-store');
+    return res.json(data);
+  } catch (err: any) {
+    console.error('Failed to load stamp/signature settings:', err);
+    return res.status(500).json({ message: 'Could not load company stamp & signature settings.' });
+  }
+});
+
+// POST /api/settings/stamp-signature/upload - Admin-only PNG/WebP upload (preserves transparency & historical versions)
+router.post('/stamp-signature/upload', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const assetType = req.body?.assetType;
+    if (assetType !== 'stamp' && assetType !== 'signature') {
+      return res.status(400).json({ message: 'assetType must be "stamp" or "signature".' });
+    }
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+    const originalFilename = typeof req.body?.filename === 'string' ? req.body.filename : '';
+
+    const result = await uploadStampSignatureAsset({
+      assetType,
+      dataUrl,
+      originalFilename,
+      actorId: req.user?.id || req.user?.email || 'admin_1',
+      actorName: req.user?.name || req.user?.email || 'Super Admin',
+    });
+
+    if (!result.ok) {
+      return res.status(400).json({ message: result.message });
+    }
+
+    const view = await getAdminStampSignatureSettingsView();
+    return res.status(201).json({
+      message: `${assetType === 'stamp' ? 'Company Stamp' : 'Authorized Signature'} ${result.replacedPrevious ? 'replaced' : 'uploaded'} successfully.`,
+      asset: result.asset,
+      ...view,
+    });
+  } catch (err: any) {
+    console.error('Failed to upload stamp/signature image:', err);
+    return res.status(500).json({ message: 'Could not save uploaded image.' });
+  }
+});
+
+// DELETE /api/settings/stamp-signature/:assetType - Admin-only deactivate active default (keeps historical versions intact)
+router.delete('/stamp-signature/:assetType', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const assetType = req.params.assetType;
+    if (assetType !== 'stamp' && assetType !== 'signature') {
+      return res.status(400).json({ message: 'assetType must be "stamp" or "signature".' });
+    }
+
+    await removeActiveStampSignatureAsset({
+      assetType,
+      actorId: req.user?.id || req.user?.email || 'admin_1',
+      actorName: req.user?.name || req.user?.email || 'Super Admin',
+    });
+
+    const view = await getAdminStampSignatureSettingsView();
+    return res.json({
+      message: `${assetType === 'stamp' ? 'Company Stamp' : 'Authorized Signature'} removed from active defaults. Previously issued invoices remain unchanged.`,
+      ...view,
+    });
+  } catch (err: any) {
+    console.error('Failed to remove stamp/signature asset:', err);
+    return res.status(500).json({ message: 'Could not remove active image.' });
+  }
+});
+
+// PUT /api/settings/stamp-signature/layout - Admin-only default size & position configuration
+router.put('/stamp-signature/layout', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await updateStampSignatureLayout({
+      stampConfig: req.body?.stampConfig,
+      signatureConfig: req.body?.signatureConfig,
+      actorId: req.user?.id || req.user?.email || 'admin_1',
+      actorName: req.user?.name || req.user?.email || 'Super Admin',
+    });
+    if (!result.ok) {
+      return res.status(400).json({ message: result.message });
+    }
+    const view = await getAdminStampSignatureSettingsView();
+    return res.json({
+      message: 'Stamp & signature size and positioning saved.',
+      ...view,
+    });
+  } catch (err: any) {
+    console.error('Failed to save stamp/signature layout:', err);
+    return res.status(500).json({ message: 'Could not save layout configuration.' });
+  }
+});
+
+// GET /api/settings/stamp-signature/asset/:versionId - Admin-only versioned asset lookup for historical invoice previews
+router.get('/stamp-signature/asset/:versionId', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const versionId = String(req.params.versionId || '').trim();
+    if (!/^(stamp|signature)_[a-z0-9_]+$/i.test(versionId)) {
+      return res.status(400).json({ message: 'Invalid asset version ID.' });
+    }
+    const asset = await getStampSignatureAssetByVersion(versionId);
+    if (!asset) {
+      return res.status(404).json({ message: 'Asset version not found.' });
+    }
+    res.set('Cache-Control', 'private, max-age=300');
+    return res.json({ asset });
+  } catch (err: any) {
+    console.error('Failed to fetch stamp/signature asset version:', err);
+    return res.status(500).json({ message: 'Could not load asset version.' });
   }
 });
 

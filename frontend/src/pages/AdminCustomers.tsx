@@ -449,7 +449,7 @@ export const AdminCustomers: React.FC = () => {
                         onClick={() => {
                           const keys = customerPhoneKeys(cust);
                           const phones = keys.length ? `&phones=${encodeURIComponent(keys.join(','))}` : '';
-                          navigate(`/admin/orders?search=${encodeURIComponent(cust.customerId || cust.name)}${phones}`);
+                          navigate(`/admin/orders?customerId=${encodeURIComponent(cust.customerId)}${phones}`);
                         }}
                         className="min-h-[40px] px-3 rounded-lg bg-slate-100 text-slate-900 text-xs font-mono font-bold border border-slate-200 inline-flex items-center gap-1.5"
                         title="Click to view all orders for this customer"
@@ -578,7 +578,7 @@ export const AdminCustomers: React.FC = () => {
                               onClick={() => {
                                 const keys = customerPhoneKeys(cust);
                                 const phones = keys.length ? `&phones=${encodeURIComponent(keys.join(','))}` : '';
-                                navigate(`/admin/orders?search=${encodeURIComponent(cust.customerId || cust.name)}${phones}`);
+                                navigate(`/admin/orders?customerId=${encodeURIComponent(cust.customerId)}${phones}`);
                               }}
                               className="whitespace-nowrap min-h-[40px] px-3 py-1 rounded-lg bg-slate-100 hover:bg-[#711612]/10 hover:border-[#711612]/30 text-slate-900 hover:text-[#711612] text-xs font-mono font-bold border border-slate-200 transition inline-flex items-center gap-1.5 group cursor-pointer"
                               title="Click to view all orders for this customer"
@@ -796,9 +796,11 @@ export const AdminCustomers: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
-                          const targetName = viewCustomer.name || viewCustomer.customerId;
+                          const cid = viewCustomer.customerId || viewCustomer._id || '';
+                          const keys = customerPhoneKeys(viewCustomer);
+                          const phones = keys.length ? `&phones=${encodeURIComponent(keys.join(','))}` : '';
                           setViewCustomer(null);
-                          navigate(`/admin/orders?search=${encodeURIComponent(targetName)}`);
+                          navigate(`/admin/orders?customerId=${encodeURIComponent(cid)}${phones}`);
                         }}
                         className="bg-slate-50 hover:bg-amber-50/70 p-3.5 rounded-xl border border-slate-200 hover:border-[#711612]/40 text-center transition group shadow-sm hover:shadow cursor-pointer block w-full text-left sm:text-center"
                         title="Click to view all orders for this customer in Orders page"
@@ -839,9 +841,11 @@ export const AdminCustomers: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
-                              const targetName = viewCustomer.name || viewCustomer.customerId;
+                              const cid = viewCustomer.customerId || viewCustomer._id || '';
+                              const keys = customerPhoneKeys(viewCustomer);
+                              const phones = keys.length ? `&phones=${encodeURIComponent(keys.join(','))}` : '';
                               setViewCustomer(null);
-                              navigate(`/admin/orders?search=${encodeURIComponent(targetName)}`);
+                              navigate(`/admin/orders?customerId=${encodeURIComponent(cid)}${phones}`);
                             }}
                             className="text-xs font-bold text-[#711612] hover:underline flex items-center gap-1"
                           >
@@ -903,8 +907,9 @@ export const AdminCustomers: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
+                              const cid = viewCustomer.customerId || viewCustomer._id || '';
                               setViewCustomer(null);
-                              navigate(`/admin/add-order`);
+                              navigate(`/admin/add-order?customerId=${encodeURIComponent(cid)}`);
                             }}
                             className="text-xs font-bold text-[#711612] hover:underline"
                           >
@@ -920,6 +925,18 @@ export const AdminCustomers: React.FC = () => {
 
             {/* Modal Footer */}
             <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const cid = viewCustomer.customerId || viewCustomer._id || '';
+                  setViewCustomer(null);
+                  navigate(`/admin/add-order?customerId=${encodeURIComponent(cid)}`);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#711612] hover:bg-[#57100d] transition inline-flex items-center gap-1.5 shadow-sm border border-[#D4AF37]/30"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>Add New Order</span>
+              </button>
               <button
                 type="button"
                 disabled={!!sendingWhatsAppIds[viewCustomer._id || viewCustomer.customerId]}

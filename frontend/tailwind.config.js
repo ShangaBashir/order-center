@@ -44,9 +44,10 @@ export default {
         },
       },
       fontFamily: {
-        sans: ['NRT Kurdish', 'Inter', 'system-ui', 'sans-serif'],
-        display: ['NRT Kurdish', 'Playfair Display', 'Georgia', 'serif'],
-        kurdish: ['NRT Kurdish', 'NRT', 'Inter', 'sans-serif'],
+        sans: ['NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'system-ui', 'sans-serif'],
+        display: ['NRT Kurdish', 'Playfair Display', 'Noto Sans Arabic', 'Georgia', 'serif'],
+        mono: ['NRT Kurdish', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'Noto Sans Arabic', 'monospace'],
+        kurdish: ['NRT Kurdish', 'NRT', 'Inter', 'Noto Sans Arabic', 'sans-serif'],
       },
       animation: {
         'fade-in': 'fadeIn 0.5s ease-out',

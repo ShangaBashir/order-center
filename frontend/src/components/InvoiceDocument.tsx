@@ -1,5 +1,5 @@
 import React from 'react';
-import { AdminInvoice, InvoiceItem } from '../types';
+import { AdminInvoice, InvoiceItem, ResolvedInvoiceApprovalAssets } from '../types';
 
 export interface InvoiceBusinessInfo {
   companyNameEn: string;
@@ -24,6 +24,7 @@ export const DEFAULT_INVOICE_BUSINESS_INFO: InvoiceBusinessInfo = {
 interface InvoiceDocumentProps {
   invoice: AdminInvoice;
   businessInfo?: Partial<InvoiceBusinessInfo>;
+  approvalAssets?: ResolvedInvoiceApprovalAssets | null;
 }
 
 interface InvoicePageSlice {
@@ -68,45 +69,16 @@ const formatPhoneWithDashes = (phone: string): string =>
 
 const hasRtlChars = (text: string): boolean => /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text || '');
 
-// Wrap long paragraphs into clean visual lines so notes paginate smoothly without clipping
-const wrapNoteLines = (rawNotes: string, maxCharsPerLine = 82): string[] => {
-  const paragraphs = rawNotes.replace(/\r\n/g, '\n').split('\n');
-  const lines: string[] = [];
+// Preserve the user's exact paragraphs without slicing words mid-sentence;
+// estimate visual line count per paragraph for clean A4 pagination while letting
+// Chromium/HarfBuzz wrap RTL Kurdish lines naturally.
+const splitNoteParagraphs = (rawNotes: string): string[] =>
+  rawNotes.replace(/\r\n/g, '\n').split('\n');
 
-  for (const para of paragraphs) {
-    if (para.length <= maxCharsPerLine) {
-      lines.push(para);
-      continue;
-    }
-    const words = para.split(' ');
-    let current = '';
-    for (const word of words) {
-      if (!current) {
-        if (word.length <= maxCharsPerLine) {
-          current = word;
-        } else {
-          for (let i = 0; i < word.length; i += maxCharsPerLine) {
-            lines.push(word.slice(i, i + maxCharsPerLine));
-          }
-        }
-      } else if (current.length + 1 + word.length <= maxCharsPerLine) {
-        current = `${current} ${word}`;
-      } else {
-        lines.push(current);
-        if (word.length <= maxCharsPerLine) {
-          current = word;
-        } else {
-          for (let i = 0; i < word.length; i += maxCharsPerLine) {
-            lines.push(word.slice(i, i + maxCharsPerLine));
-          }
-          current = '';
-        }
-      }
-    }
-    if (current) lines.push(current);
-  }
-
-  return lines;
+const estimateNoteParagraphLines = (para: string, maxCharsPerLine = 68): number => {
+  const trimmed = para.trim();
+  if (!trimmed) return 1;
+  return Math.max(1, Math.ceil(trimmed.length / maxCharsPerLine));
 };
 
 const estimateItemRowHeight = (item: InvoiceItem): number => {
@@ -199,15 +171,21 @@ const paginateInvoice = (
 
     // 3. Place Payment Trail Card — ALWAYS kept together on the same page with Notes
     const trimmedNotes = (rawNotes || '').trim();
-    const allNoteLines = trimmedNotes.length > 0 ? wrapNoteLines(trimmedNotes) : [];
+    const allNoteParagraphs = trimmedNotes.length > 0 ? splitNoteParagraphs(trimmedNotes) : [];
+    const totalEstimatedLines = allNoteParagraphs.reduce(
+      (sum, p) => sum + estimateNoteParagraphLines(p),
+      0
+    );
     const totalNotesHeight =
-      allNoteLines.length > 0 ? NOTES_OVERHEAD_H + allNoteLines.length * NOTE_LINE_H : 0;
+      allNoteParagraphs.length > 0
+        ? NOTES_OVERHEAD_H + totalEstimatedLines * (NOTE_LINE_H + 3) + allNoteParagraphs.length * 4
+        : 0;
     const requiredNotesHeightForPair =
-      allNoteLines.length === 0
+      allNoteParagraphs.length === 0
         ? 0
         : PAYMENT_TRAIL_H + totalNotesHeight <= PAGE_NEXT_WITH_FOOTER
           ? totalNotesHeight
-          : NOTES_OVERHEAD_H + Math.min(allNoteLines.length, 2) * NOTE_LINE_H;
+          : NOTES_OVERHEAD_H + Math.min(totalEstimatedLines, 2) * (NOTE_LINE_H + 3);
 
     if (
       currentPage.usedHeight + PAYMENT_TRAIL_H + requiredNotesHeightForPair > maxForCurrent() &&
@@ -218,28 +196,36 @@ const paginateInvoice = (
     currentPage.showPaymentTrail = true;
     currentPage.usedHeight += PAYMENT_TRAIL_H;
 
-    // 4. Paginate Notes Lines across pages cleanly (always starting on the same page as Payment Trail)
-    if (allNoteLines.length > 0) {
-      let lineIdx = 0;
+    // 4. Paginate Notes paragraphs across pages cleanly without breaking sentences mid-line
+    if (allNoteParagraphs.length > 0) {
+      let paraIdx = 0;
       let firstNotesChunk = true;
 
-      while (lineIdx < allNoteLines.length) {
+      while (paraIdx < allNoteParagraphs.length) {
         const available = maxForCurrent() - currentPage.usedHeight - NOTES_OVERHEAD_H;
-        const linesFit = Math.floor(available / NOTE_LINE_H);
+        const firstParaH = estimateNoteParagraphLines(allNoteParagraphs[paraIdx]) * (NOTE_LINE_H + 3) + 4;
 
-        if (linesFit < 1 && currentPage.usedHeight > 0 && !firstNotesChunk) {
+        if (available < firstParaH && currentPage.usedHeight > 0 && !firstNotesChunk) {
           pushAndStartNextPage();
           continue;
         }
 
-        const takeCount = Math.max(1, linesFit);
-        currentPage.noteLines = allNoteLines.slice(lineIdx, lineIdx + takeCount);
+        const chunk: string[] = [];
+        let chunkH = 0;
+        while (paraIdx < allNoteParagraphs.length) {
+          const pH = estimateNoteParagraphLines(allNoteParagraphs[paraIdx]) * (NOTE_LINE_H + 3) + 4;
+          if (chunk.length > 0 && chunkH + pH > available) break;
+          chunk.push(allNoteParagraphs[paraIdx]);
+          chunkH += pH;
+          paraIdx += 1;
+        }
+
+        currentPage.noteLines = chunk;
         currentPage.isContinuedNotes = !firstNotesChunk;
-        currentPage.usedHeight += NOTES_OVERHEAD_H + currentPage.noteLines.length * NOTE_LINE_H;
-        lineIdx += takeCount;
+        currentPage.usedHeight += NOTES_OVERHEAD_H + chunkH;
         firstNotesChunk = false;
 
-        if (lineIdx < allNoteLines.length) {
+        if (paraIdx < allNoteParagraphs.length) {
           pushAndStartNextPage();
         }
       }
@@ -272,7 +258,7 @@ const paginateInvoice = (
 };
 
 export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentProps>(
-  ({ invoice, businessInfo }, ref) => {
+  ({ invoice, businessInfo, approvalAssets }, ref) => {
     const biz: InvoiceBusinessInfo = {
       ...DEFAULT_INVOICE_BUSINESS_INFO,
       ...businessInfo,
@@ -427,7 +413,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 maxHeight: '1123px',
                 backgroundColor: '#ffffff',
                 color: '#2b2b2b',
-                fontFamily: "'NRT Kurdish', 'NRT', 'Inter', 'Segoe UI', Tahoma, sans-serif",
+                fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Tahoma, sans-serif",
                 position: 'relative',
                 overflow: 'hidden',
                 boxSizing: 'border-box',
@@ -493,7 +479,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                         color: '#2d2d2d',
                         lineHeight: 1.12,
                         letterSpacing: '-0.2px',
-                        fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                        fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                         whiteSpace: 'nowrap',
                       }}
                     >
@@ -521,7 +507,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                         fontSize: '13.5px',
                         fontWeight: 700,
                         color: '#222222',
-                        fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                        fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                         whiteSpace: 'nowrap',
                         letterSpacing: '0.2px',
                       }}
@@ -563,7 +549,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             fontSize: '14px',
                             fontWeight: 700,
                             color: '#2b2b2b',
-                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                            fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                           }}
                         >
                           Name:
@@ -599,7 +585,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             fontWeight: 700,
                             lineHeight: '1.3',
                             color: '#2b2b2b',
-                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                            fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                           }}
                         >
                           Date:
@@ -617,7 +603,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             fontWeight: 500,
                             lineHeight: '1.35',
                             color: '#333333',
-                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                            fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                           }}
                         >
                           {displayDate}
@@ -634,7 +620,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             fontWeight: 700,
                             lineHeight: '1.3',
                             color: '#2b2b2b',
-                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                            fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                           }}
                         >
                           Phone:
@@ -652,7 +638,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             fontWeight: 700,
                             lineHeight: '1.35',
                             color: '#222222',
-                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                            fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                           }}
                         >
                           {invoice.customerPhone || '—'}
@@ -669,7 +655,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                             fontWeight: 700,
                             lineHeight: '1.3',
                             color: '#2b2b2b',
-                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                            fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                           }}
                         >
                           Address:
@@ -703,7 +689,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                         fontSize: '13.5px',
                         fontWeight: 700,
                         color: '#222222',
-                        fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                        fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                         whiteSpace: 'nowrap',
                       }}
                     >
@@ -846,7 +832,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                     verticalAlign: 'middle',
                                     lineHeight: '1.4',
                                     fontWeight: 500,
-                                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                                    fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                                     borderLeft: '1px solid #dedede',
                                   }}
                                 >
@@ -859,7 +845,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                     verticalAlign: 'middle',
                                     lineHeight: '1.4',
                                     fontWeight: 500,
-                                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                                    fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                                     borderLeft: '1px solid #dedede',
                                     whiteSpace: 'nowrap',
                                   }}
@@ -873,7 +859,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                     verticalAlign: 'middle',
                                     lineHeight: '1.4',
                                     fontWeight: 500,
-                                    fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                                    fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                                     whiteSpace: 'nowrap',
                                   }}
                                 >
@@ -930,7 +916,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           dir="ltr"
                           style={{
                             fontWeight: 600,
-                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                            fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                           }}
                         >
                           {fmtUsdClean(subtotalUsd)}
@@ -957,7 +943,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           dir="ltr"
                           style={{
                             fontWeight: 600,
-                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                            fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                           }}
                         >
                           {fmtUsdClean(discountUsd)}
@@ -984,7 +970,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           dir="ltr"
                           style={{
                             fontWeight: 600,
-                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                            fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                           }}
                         >
                           {fmtUsdClean(advanceUsd)}
@@ -1011,7 +997,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                           dir="ltr"
                           style={{
                             fontWeight: 600,
-                            fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                            fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                           }}
                         >
                           {fmtUsdClean(remainingUsd)}
@@ -1031,7 +1017,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                       border: '1px solid #dedede',
                       borderLeft: '3.5px solid #7a1c24',
                       padding: '15px 20px',
-                      fontFamily: "'Inter', 'Segoe UI', Arial, sans-serif",
+                      fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
                     }}
                   >
                     {/* Payment Trail Header Row */}
@@ -1331,7 +1317,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                   </div>
                 )}
 
-                {/* F. NOTES SECTION (Cleanly paginated across pages) */}
+                {/* F. NOTES SECTION (Cleanly paginated across pages; full Unicode Kurdish Sorani RTL & BiDi) */}
                 {slice.noteLines.length > 0 && (() => {
                   const notesText = slice.noteLines.join('\n');
                   const notesIsRtl = hasRtlChars(notesText);
@@ -1342,30 +1328,41 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                         marginTop: '14px',
                         backgroundColor: '#f7f7f7',
                         border: '1px solid #e5e5e5',
+                        borderRadius: '4px',
                         padding: '12px 16px',
+                        fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', sans-serif",
+                        letterSpacing: 0,
                       }}
                     >
                       <div
                         style={{
-                          fontSize: '12.5px',
+                          fontSize: '13px',
                           fontWeight: 700,
-                          lineHeight: '1.4',
-                          color: '#333333',
+                          lineHeight: '1.5',
+                          color: '#222222',
                           marginBottom: '6px',
                           textAlign: 'right',
+                          letterSpacing: 0,
+                          fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', sans-serif",
                         }}
                       >
                         {slice.isContinuedNotes ? 'تێبینی (بەردەوامی):' : 'تێبینی:'}
                       </div>
                       <div
+                        data-kurdish-notes="true"
                         dir={notesIsRtl ? 'rtl' : 'ltr'}
                         style={{
-                          fontSize: '12px',
-                          color: '#4b5563',
-                          lineHeight: '1.65',
+                          fontSize: '12.5px',
+                          color: '#374151',
+                          lineHeight: '1.85',
                           textAlign: notesIsRtl ? 'right' : 'left',
                           whiteSpace: 'pre-wrap',
                           wordBreak: 'break-word',
+                          overflowWrap: 'break-word',
+                          unicodeBidi: 'plaintext',
+                          letterSpacing: 0,
+                          fontFeatureSettings: '"kern" 1, "liga" 1, "calt" 1',
+                          fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', sans-serif",
                         }}
                       >
                         {notesText}
@@ -1389,15 +1386,52 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     justifyContent: 'flex-end',
                   }}
                 >
-                  {/* Bottom-Left Signature Line + Name (Handwritten scribble removed; line and name remain) */}
+                  {/* Bottom-Left Signature Line + Name + Authorized Electronic Signature & Company Stamp (Final Page Only) */}
                   <div
                     dir="ltr"
                     style={{
+                      position: 'relative',
                       paddingLeft: '78px',
                       paddingBottom: '16px',
                     }}
                   >
-                    <div style={{ width: '150px', textAlign: 'center' }}>
+                    <div style={{ position: 'relative', width: '150px', textAlign: 'center' }}>
+                      {invoice.approval?.signatureApplied && approvalAssets?.signatureDataUri && (
+                        <img
+                          data-invoice-signature="true"
+                          src={approvalAssets.signatureDataUri}
+                          alt="Authorized Signature"
+                          style={{
+                            position: 'absolute',
+                            left: `${approvalAssets.signaturePlacement?.offsetX ?? invoice.approval?.signaturePlacement?.offsetX ?? 0}px`,
+                            bottom: `${38 - (approvalAssets.signaturePlacement?.offsetY ?? invoice.approval?.signaturePlacement?.offsetY ?? 0)}px`,
+                            width: `${approvalAssets.signaturePlacement?.widthPx ?? invoice.approval?.signaturePlacement?.widthPx ?? 140}px`,
+                            maxHeight: '110px',
+                            height: 'auto',
+                            objectFit: 'contain',
+                            pointerEvents: 'none',
+                            zIndex: 2,
+                          }}
+                        />
+                      )}
+                      {invoice.approval?.stampApplied && approvalAssets?.stampDataUri && (
+                        <img
+                          data-invoice-stamp="true"
+                          src={approvalAssets.stampDataUri}
+                          alt="Company Stamp"
+                          style={{
+                            position: 'absolute',
+                            left: `${approvalAssets.stampPlacement?.offsetX ?? invoice.approval?.stampPlacement?.offsetX ?? 168}px`,
+                            bottom: `${16 - (approvalAssets.stampPlacement?.offsetY ?? invoice.approval?.stampPlacement?.offsetY ?? -8)}px`,
+                            width: `${approvalAssets.stampPlacement?.widthPx ?? invoice.approval?.stampPlacement?.widthPx ?? 120}px`,
+                            maxHeight: '140px',
+                            height: 'auto',
+                            objectFit: 'contain',
+                            pointerEvents: 'none',
+                            zIndex: 2,
+                          }}
+                        />
+                      )}
                       <div style={{ height: '32px' }} />
                       <div
                         style={{

@@ -3,11 +3,11 @@ import React, { useState, useEffect } from 'react';
 import { phoneKey } from '../utils/phoneKey';
 import { Link, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import {
-  Search, PlusCircle, Eye, Edit, Trash2, Filter, ArrowUpDown, ChevronLeft, ChevronRight, ExternalLink
+  Search, PlusCircle, Eye, Edit, Trash2, Filter, ArrowUpDown, ChevronLeft, ChevronRight, ExternalLink, UserCheck, X, CheckCircle2, AlertTriangle
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
-import { orderApi } from '../api';
-import { AdminOrder, OrderStatus } from '../types';
+import { orderApi, customerApi } from '../api';
+import { AdminOrder, Customer, OrderStatus } from '../types';
 import { OrderDetailsModal } from '../components/OrderDetailsModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useSettings } from '../context/SettingsContext';
@@ -36,6 +36,12 @@ export const AdminOrders: React.FC = () => {
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'price_desc' | 'price_asc'>('date_desc');
   const [currentPage, setCurrentPage] = useState(1);
   const [highlightedOrderId, setHighlightedOrderId] = useState<string | null>(null);
+  const [createdNotice, setCreatedNotice] = useState<string | null>(null);
+
+  // Customer-specific context when opened from a customer's profile or filtered link (?customerId=...)
+  const activeCustomerIdParam = (searchParams.get('customerId') || '').trim();
+  const [activeCustomer, setActiveCustomer] = useState<Customer | null>(null);
+  const [activeCustomerError, setActiveCustomerError] = useState<string | null>(null);
 
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
   const [deleteFirstConfirm, setDeleteFirstConfirm] = useState<AdminOrder | null>(null);
@@ -94,7 +100,37 @@ export const AdminOrders: React.FC = () => {
   // Reset pagination on filter/sort change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, statusFilter, sortBy]);
+  }, [searchQuery, statusFilter, sortBy, activeCustomerIdParam]);
+
+  // Retrieve & validate customer context directly from database when ?customerId=... is present
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeCustomerIdParam) {
+      setActiveCustomer(null);
+      setActiveCustomerError(null);
+      return;
+    }
+    setActiveCustomerError(null);
+    customerApi
+      .getCustomerById(activeCustomerIdParam)
+      .then((cust) => {
+        if (!cancelled) {
+          setActiveCustomer(cust);
+          setActiveCustomerError(null);
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setActiveCustomer(null);
+          setActiveCustomerError(
+            err?.message || `Customer ID "${activeCustomerIdParam}" was not found or has been deleted.`
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCustomerIdParam]);
 
   // Synchronize URL query params (for jumping to customer orders or specific order)
   useEffect(() => {
@@ -113,20 +149,30 @@ export const AdminOrders: React.FC = () => {
     }
   }, [searchParams, orders]);
 
-  // Highlight and scroll to an order right after returning from the Edit Order page
+  // Highlight and scroll to an order right after returning from Edit Order or customer-specific Add Order
   useEffect(() => {
-    const state = location.state as { updatedOrderId?: string } | null;
-    const updatedId = state?.updatedOrderId;
-    if (!updatedId) return;
+    const state = location.state as {
+      updatedOrderId?: string;
+      createdOrderId?: string;
+      createdCustomerName?: string;
+    } | null;
+    const targetId = state?.createdOrderId || state?.updatedOrderId;
+    if (!targetId) return;
 
     setCurrentPage(1);
-    setHighlightedOrderId(updatedId);
+    setHighlightedOrderId(targetId);
+    if (state?.createdOrderId) {
+      setCreatedNotice(
+        `Order ${state.createdOrderId} created successfully${state.createdCustomerName ? ` for ${state.createdCustomerName}` : ''}.`
+      );
+      setTimeout(() => setCreatedNotice(null), 6000);
+    }
     loadOrders(true);
     navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
 
     const scrollTimer = setTimeout(() => {
-      const row = document.getElementById(`order-row-${updatedId}`);
-      const el = row && row.offsetParent ? row : document.getElementById(`order-card-${updatedId}`);
+      const row = document.getElementById(`order-row-${targetId}`);
+      const el = row && row.offsetParent ? row : document.getElementById(`order-card-${targetId}`);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
@@ -189,10 +235,25 @@ export const AdminOrders: React.FC = () => {
   };
 
   // Filter & Sort logic
-  // From Customers > "N Orders": unattached orders with the customer's phone belong to them too
-  const customerPhoneKeys = (searchParams.get('phones') || '').split(',').map(k => k.trim()).filter(k => k.length >= 7);
+  // From Customers > "N Orders" or Profile: filter strictly by unique customerId (plus legacy unattached phone matches)
+  const customerPhoneKeys = Array.from(
+    new Set([
+      ...(searchParams.get('phones') || '').split(',').map(k => k.trim()).filter(k => k.length >= 7),
+      ...[activeCustomer?.phone, activeCustomer?.secondaryPhone].map(p => phoneKey(p || '')).filter(k => k.length >= 7),
+    ])
+  );
   const customerSearch = (searchParams.get('search') || '').toLowerCase().trim();
+  const normalizedActiveCustomerId = (activeCustomer?.customerId || activeCustomerIdParam).trim().toUpperCase();
+
   const filteredOrders = orders.filter(o => {
+    if (normalizedActiveCustomerId) {
+      const ordCustId = (o.customerId || '').trim().toUpperCase();
+      const matchesCustomer =
+        ordCustId === normalizedActiveCustomerId ||
+        (!ordCustId && customerPhoneKeys.length > 0 && customerPhoneKeys.includes(phoneKey(o.phone)));
+      if (!matchesCustomer) return false;
+    }
+
     const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
       !q ||
@@ -208,6 +269,20 @@ export const AdminOrders: React.FC = () => {
     const matchesStatus = statusFilter === 'ALL' || o.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
+
+  const clearCustomerContextFilter = () => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('customerId');
+    nextParams.delete('phones');
+    setSearchParams(nextParams, { replace: true });
+    setActiveCustomer(null);
+    setActiveCustomerError(null);
+  };
+
+  const addOrderTargetUrl =
+    activeCustomerIdParam && !activeCustomerError
+      ? `/admin/add-order?customerId=${encodeURIComponent(activeCustomer?.customerId || activeCustomerIdParam)}`
+      : '/admin/add-order';
 
   const getOrderActivityTime = (ord: AdminOrder) => {
     const tUpdate = ord.updatedAt ? new Date(ord.updatedAt).getTime() : 0;
@@ -239,13 +314,23 @@ export const AdminOrders: React.FC = () => {
         {/* Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-bold text-slate-800">All Customer Orders ({firstLoad ? <Skeleton inline className="h-4 w-8 align-[-2px]" /> : loadError && orders.length === 0 ? '—' : orders.length})</h2>
-            <p className="text-xs text-slate-500 mt-0.5">Manage, update status, and track order lifecycles.</p>
+            <h2 className="text-xl font-bold text-slate-800">
+              {activeCustomer ? (
+                <>Orders for {activeCustomer.name} ({totalOrders})</>
+              ) : (
+                <>All Customer Orders ({firstLoad ? <Skeleton inline className="h-4 w-8 align-[-2px]" /> : loadError && orders.length === 0 ? '—' : orders.length})</>
+              )}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {activeCustomer
+                ? `Filtered by Customer ID ${activeCustomer.customerId} • ${activeCustomer.phone}`
+                : 'Manage, update status, and track order lifecycles.'}
+            </p>
           </div>
 
           <div className="flex items-center gap-3">
             <Link
-              to="/admin/add-order"
+              to={addOrderTargetUrl}
               className="px-4 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold uppercase tracking-wider rounded-md shadow flex items-center gap-2 border border-[#D4AF37]/30 transition"
             >
               <PlusCircle className="w-4 h-4" />
@@ -253,6 +338,66 @@ export const AdminOrders: React.FC = () => {
             </Link>
           </div>
         </div>
+
+        {/* Active Customer Filter Context Banner */}
+        {activeCustomer && (
+          <div className="p-3.5 rounded-xl bg-amber-50/80 border border-[#D4AF37]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-lg bg-[#711612] text-[#D4AF37] flex items-center justify-center flex-shrink-0">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-bold text-slate-900 truncate">{activeCustomer.name}</span>
+                  <span className="px-2 py-0.5 rounded-md bg-white border border-[#D4AF37]/50 text-[#711612] text-[11px] font-mono font-bold">
+                    {activeCustomer.customerId}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-600 truncate">
+                  {activeCustomer.phone}{activeCustomer.address ? ` • ${activeCustomer.address}` : ''}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={clearCustomerContextFilter}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold transition"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Show All Orders</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeCustomerError && (
+          <div role="alert" className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs sm:text-sm flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0" />
+              <span className="font-semibold">{activeCustomerError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={clearCustomerContextFilter}
+              className="text-xs font-bold underline flex-shrink-0"
+            >
+              Show All Orders
+            </button>
+          </div>
+        )}
+
+        {createdNotice && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 shadow-sm">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+              <span>{createdNotice}</span>
+            </div>
+            <button type="button" onClick={() => setCreatedNotice(null)} className="text-xs font-bold underline">
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {loadError && <LoadErrorBanner message={loadError} onRetry={retryLoad} retrying={retrying || loading} />}
         {actionError && (

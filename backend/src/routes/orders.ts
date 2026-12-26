@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
+import crypto from 'crypto';
 import mongoose from 'mongoose';
-import Order from '../models/Order';
+import Order, { IOrderAdditionalExpense, IOrderExpenseAuditEntry } from '../models/Order';
 import User from '../models/User';
 import Customer from '../models/Customer';
 import { authMiddleware, adminOnly, AuthRequest } from '../middleware/auth';
@@ -69,6 +70,8 @@ const forCustomer = (order: any) => {
     costShippingFeeIqd,
     costShippingExchangeRate,
     costShippingSourceCurrency,
+    additionalExpenses,
+    additionalExpensesAudit,
     ...rest
   } = order;
   if (Array.isArray(rest.items)) {
@@ -303,12 +306,31 @@ async function resolveExchangeRate(sent: any): Promise<number> {
   }
 }
 
-async function customerExists(customerId: string): Promise<boolean> {
+async function findCustomerRecordById(rawCustomerId: string): Promise<any | null> {
+  const cleaned = String(rawCustomerId || '').trim();
+  if (!cleaned) return null;
   if (isDbConnected()) {
-    const exact = new RegExp(`^${escapeRegex(customerId)}$`, 'i');
-    if (await Customer.exists({ customerId: exact })) return true;
+    const exact = new RegExp(`^${escapeRegex(cleaned)}$`, 'i');
+    const orClauses: any[] = [{ customerId: exact }];
+    if (mongoose.Types.ObjectId.isValid(cleaned)) {
+      orClauses.push({ _id: cleaned });
+    }
+    const found = await Customer.findOne({ $or: orClauses }).lean();
+    return found || null;
   }
-  return !!memoryStore.findCustomerById(customerId);
+  const all = memoryStore.getAllCustomers();
+  const targetLower = cleaned.toLowerCase();
+  return (
+    all.find(
+      (c: any) =>
+        String(c.customerId || '').trim().toLowerCase() === targetLower ||
+        String(c._id || '').trim().toLowerCase() === targetLower
+    ) || null
+  );
+}
+
+async function customerExists(customerId: string): Promise<boolean> {
+  return !!(await findCustomerRecordById(customerId));
 }
 
 
@@ -420,7 +442,26 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       }
     }
 
-    if (!customerName?.trim() || !phone?.trim() || !address?.trim()) {
+    // Validate any explicitly provided customerId directly against the database first
+    // so orders can never be linked to an invalid/deleted customer or misassigned to another account.
+    const requestedCustomerId = String(customerId || req.body.selectedCustomerId || '').trim();
+    let verifiedCustomer: any = null;
+    if (requestedCustomerId) {
+      verifiedCustomer = await findCustomerRecordById(requestedCustomerId);
+      if (!verifiedCustomer) {
+        return res.status(404).json({
+          code: 'CUSTOMER_NOT_FOUND',
+          message: `Customer ID "${requestedCustomerId}" was not found or has been deleted.`,
+        });
+      }
+    }
+
+    const effectiveCustomerName = verifiedCustomer ? String(verifiedCustomer.name || customerName || '').trim() : String(customerName || '').trim();
+    const effectivePhone = verifiedCustomer ? String(verifiedCustomer.phone || phone || '').trim() : String(phone || '').trim();
+    const effectiveEmail = verifiedCustomer ? String(verifiedCustomer.email || email || '').trim() : String(email || '').trim();
+    const effectiveAddress = verifiedCustomer ? String(verifiedCustomer.address || address || '').trim() : String(address || '').trim();
+
+    if (!effectiveCustomerName || !effectivePhone || !effectiveAddress) {
       return res.status(400).json({
         message: 'Customer Name, Phone, and Address are required.'
       });
@@ -507,13 +548,10 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
     const initialStatus = status || 'Purchased';
     const now = new Date();
 
-    // Customer ID chosen by the admin, otherwise the one directory customer with this phone or email
-    let finalCustomerId = normId(customerId || req.body.selectedCustomerId);
-    if (finalCustomerId && !(await customerExists(finalCustomerId))) {
-      return res.status(400).json({ message: `Customer ID ${finalCustomerId} is not in the Customers Directory.` });
-    }
+    // Customer ID verified from database, otherwise the single directory customer with this phone or email
+    let finalCustomerId = verifiedCustomer ? normId(verifiedCustomer.customerId) : '';
     if (!finalCustomerId) {
-      finalCustomerId = await matchCustomerId(phone, email);
+      finalCustomerId = await matchCustomerId(effectivePhone, effectiveEmail);
     }
 
     const statusHistory = [
@@ -534,10 +572,10 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
 
     const orderFields = {
       customerId: finalCustomerId,
-      customerName,
-      phone,
-      email: email || '',
-      address,
+      customerName: effectiveCustomerName,
+      phone: effectivePhone,
+      email: effectiveEmail,
+      address: effectiveAddress,
       ...summary,
       ...(parsedTotalIqd !== null && !hasItemsArray ? { totalPriceIqd: Math.round(parsedTotalIqd) } : {}),
       currency: currency || 'USD',
@@ -828,7 +866,7 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
 
     // Fields the server owns: never overwritten from the edit form (writing _id or statusHistory
     // together with the $push below made MongoDB reject the whole update)
-    for (const key of ['_id', 'id', '__v', 'orderId', 'createdAt', 'updatedAt', 'statusHistory', 'clientRequestId', 'statusEventId']) {
+    for (const key of ['_id', 'id', '__v', 'orderId', 'createdAt', 'updatedAt', 'statusHistory', 'clientRequestId', 'statusEventId', 'additionalExpenses', 'additionalExpensesAudit']) {
       delete updates[key];
     }
 
@@ -1275,6 +1313,371 @@ router.delete('/:orderId', adminOnly, async (req: AuthRequest, res: Response) =>
     return res.json({ message: 'Order deleted successfully.' });
   } catch (err: any) {
     return res.status(500).json({ message: 'Server error deleting order.' });
+  }
+});
+
+// ─── INTERNAL ADMIN ONLY: Order Additional Expenses (Dual-Currency + Independent Manual Rate) ───
+// Completely excluded from customer invoices, customer PDFs, WhatsApp attachments, and customer APIs.
+
+const round6 = (n: number) => Math.round(n * 1_000_000) / 1_000_000;
+
+function computeExpenseTotals(expenses: IOrderAdditionalExpense[]) {
+  const totalUsd = round6(expenses.reduce((s, e) => s + (Number(e.amountUsd) || 0), 0));
+  const totalIqd = Math.round(expenses.reduce((s, e) => s + (Number(e.amountIqd) || 0), 0));
+  return {
+    totalUsd,
+    totalUsdDisplay: round2(totalUsd),
+    totalIqd,
+    count: expenses.length,
+  };
+}
+
+function validateAndNormalizeExpensePayload(body: any):
+  | {
+      ok: true;
+      amountUsd: number;
+      amountIqd: number;
+      exchangeRate: number;
+      sourceCurrency: 'USD' | 'IQD';
+      note: string;
+    }
+  | { ok: false; message: string } {
+  const rawRate = body?.exchangeRate;
+  const exchangeRate = Number(rawRate);
+  if (!Number.isFinite(exchangeRate) || exchangeRate <= 0 || exchangeRate > 1_000_000) {
+    return {
+      ok: false,
+      message: 'Please enter a valid positive exchange rate (between 1 and 1,000,000 IQD per USD).',
+    };
+  }
+
+  const sourceCurrency: 'USD' | 'IQD' =
+    String(body?.sourceCurrency || 'USD').toUpperCase() === 'IQD' ? 'IQD' : 'USD';
+
+  const hasUsd = body?.amountUsd !== undefined && body?.amountUsd !== null && String(body.amountUsd).trim() !== '';
+  const hasIqd = body?.amountIqd !== undefined && body?.amountIqd !== null && String(body.amountIqd).trim() !== '';
+
+  const parsedUsd = hasUsd ? Number(body.amountUsd) : NaN;
+  const parsedIqd = hasIqd ? Number(body.amountIqd) : NaN;
+
+  if (hasUsd && (!Number.isFinite(parsedUsd) || parsedUsd < 0)) {
+    return { ok: false, message: 'Expense ($) must be a valid non-negative number.' };
+  }
+  if (hasIqd && (!Number.isFinite(parsedIqd) || parsedIqd < 0)) {
+    return { ok: false, message: 'Expense (IQD) must be a valid non-negative number.' };
+  }
+
+  let amountUsd = 0;
+  let amountIqd = 0;
+
+  // Authoritative derivation based on last manually entered currency so USD and IQD always represent
+  // the exact same expense at this expense's independent manual exchange rate (never double-counted).
+  if (sourceCurrency === 'IQD' && hasIqd && parsedIqd > 0) {
+    amountIqd = Math.round(parsedIqd);
+    amountUsd = round6(amountIqd / exchangeRate);
+  } else if (hasUsd && parsedUsd > 0) {
+    amountUsd = round6(parsedUsd);
+    amountIqd = Math.round(amountUsd * exchangeRate);
+  } else if (hasIqd && parsedIqd > 0) {
+    amountIqd = Math.round(parsedIqd);
+    amountUsd = round6(amountIqd / exchangeRate);
+  }
+
+  if (amountUsd <= 0 && amountIqd <= 0) {
+    return { ok: false, message: 'Please enter a valid expense amount greater than 0 in USD or IQD.' };
+  }
+
+  const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 500) : '';
+  return {
+    ok: true,
+    amountUsd,
+    amountIqd,
+    exchangeRate,
+    sourceCurrency,
+    note,
+  };
+}
+
+async function persistOrderExpenses(
+  order: any,
+  nextExpenses: IOrderAdditionalExpense[],
+  nextAudit: IOrderExpenseAuditEntry[]
+): Promise<any> {
+  if (isDbConnected()) {
+    const updated = await Order.findOneAndUpdate(
+      orderIdFilter(order.orderId || String(order._id)),
+      {
+        $set: {
+          additionalExpenses: nextExpenses,
+          additionalExpensesAudit: nextAudit,
+        },
+      },
+      { new: true }
+    ).lean();
+    return updated;
+  }
+  return memoryStore.updateOrder(order.orderId || order._id, {
+    additionalExpenses: nextExpenses,
+    additionalExpensesAudit: nextAudit,
+  });
+}
+
+// GET /api/orders/:orderId/expenses (Admin-only)
+router.get('/:orderId/expenses', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = req.params.orderId.trim();
+    const order = await findOrderByAnyId(rawId);
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+    const expenses: IOrderAdditionalExpense[] = Array.isArray(order.additionalExpenses)
+      ? order.additionalExpenses
+      : [];
+    const auditHistory: IOrderExpenseAuditEntry[] = Array.isArray(order.additionalExpensesAudit)
+      ? order.additionalExpensesAudit
+      : [];
+    return res.json({
+      orderId: order.orderId,
+      expenses,
+      auditHistory,
+      totals: computeExpenseTotals(expenses),
+    });
+  } catch (err: any) {
+    console.error('Error loading order additional expenses:', err);
+    return res.status(500).json({ message: 'Failed to load additional expenses.' });
+  }
+});
+
+// POST /api/orders/:orderId/expenses (Admin-only; idempotent via clientRequestId)
+router.post('/:orderId/expenses', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = req.params.orderId.trim();
+    const order = await findOrderByAnyId(rawId);
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+
+    const existingExpenses: IOrderAdditionalExpense[] = Array.isArray(order.additionalExpenses)
+      ? [...order.additionalExpenses]
+      : [];
+    const existingAudit: IOrderExpenseAuditEntry[] = Array.isArray(order.additionalExpensesAudit)
+      ? [...order.additionalExpensesAudit]
+      : [];
+
+    // Idempotency guard: prevent duplicate expense records on double-clicks / retries
+    const clientRequestId =
+      typeof req.body?.clientRequestId === 'string' ? req.body.clientRequestId.trim().slice(0, 120) : '';
+    if (clientRequestId) {
+      const dup = existingExpenses.find((e) => e.clientRequestId && e.clientRequestId === clientRequestId);
+      if (dup) {
+        return res.status(200).json({
+          message: 'Expense already recorded.',
+          duplicate: true,
+          expense: dup,
+          order,
+          expenses: existingExpenses,
+          auditHistory: existingAudit,
+          totals: computeExpenseTotals(existingExpenses),
+        });
+      }
+    }
+
+    const validated = validateAndNormalizeExpensePayload(req.body || {});
+    if (!validated.ok) {
+      return res.status(400).json({ message: validated.message });
+    }
+
+    const nowIso = new Date().toISOString();
+    const actor = req.user?.email || req.user?.name || req.user?.id || 'admin';
+    const expenseId = `EXP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    const newExpense: IOrderAdditionalExpense = {
+      id: expenseId,
+      orderId: order.orderId,
+      amountUsd: validated.amountUsd,
+      amountIqd: validated.amountIqd,
+      exchangeRate: validated.exchangeRate,
+      sourceCurrency: validated.sourceCurrency,
+      note: validated.note,
+      ...(clientRequestId ? { clientRequestId } : {}),
+      createdBy: actor,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const auditEntry: IOrderExpenseAuditEntry = {
+      id: `EXPAUD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      action: 'created',
+      expenseId,
+      orderId: order.orderId,
+      amountUsd: newExpense.amountUsd,
+      amountIqd: newExpense.amountIqd,
+      exchangeRate: newExpense.exchangeRate,
+      sourceCurrency: newExpense.sourceCurrency,
+      note: newExpense.note,
+      performedBy: actor,
+      performedAt: nowIso,
+    };
+
+    const nextExpenses = [...existingExpenses, newExpense];
+    const nextAudit = [auditEntry, ...existingAudit].slice(0, 200);
+    const updatedOrder = await persistOrderExpenses(order, nextExpenses, nextAudit);
+
+    realtimeHub.broadcast({
+      type: 'ORDER_UPDATED',
+      orderId: order.orderId,
+      status: updatedOrder?.status || order.status,
+    });
+
+    return res.status(201).json({
+      message: 'Additional expense saved.',
+      duplicate: false,
+      expense: newExpense,
+      order: updatedOrder,
+      expenses: nextExpenses,
+      auditHistory: nextAudit,
+      totals: computeExpenseTotals(nextExpenses),
+    });
+  } catch (err: any) {
+    console.error('Error creating additional expense:', err);
+    return res.status(500).json({ message: 'Failed to save additional expense.' });
+  }
+});
+
+// PUT /api/orders/:orderId/expenses/:expenseId (Admin-only; updates only that independent expense)
+router.put('/:orderId/expenses/:expenseId', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = req.params.orderId.trim();
+    const expenseId = req.params.expenseId.trim();
+    const order = await findOrderByAnyId(rawId);
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+
+    const existingExpenses: IOrderAdditionalExpense[] = Array.isArray(order.additionalExpenses)
+      ? [...order.additionalExpenses]
+      : [];
+    const existingAudit: IOrderExpenseAuditEntry[] = Array.isArray(order.additionalExpensesAudit)
+      ? [...order.additionalExpensesAudit]
+      : [];
+
+    const idx = existingExpenses.findIndex((e) => e.id === expenseId);
+    if (idx === -1) {
+      return res.status(404).json({ message: 'Additional expense not found.' });
+    }
+
+    const validated = validateAndNormalizeExpensePayload(req.body || {});
+    if (!validated.ok) {
+      return res.status(400).json({ message: validated.message });
+    }
+
+    const nowIso = new Date().toISOString();
+    const actor = req.user?.email || req.user?.name || req.user?.id || 'admin';
+    const updatedExpense: IOrderAdditionalExpense = {
+      ...existingExpenses[idx],
+      amountUsd: validated.amountUsd,
+      amountIqd: validated.amountIqd,
+      exchangeRate: validated.exchangeRate,
+      sourceCurrency: validated.sourceCurrency,
+      note: validated.note,
+      updatedAt: nowIso,
+    };
+
+    const nextExpenses = existingExpenses.map((e, i) => (i === idx ? updatedExpense : e));
+    const auditEntry: IOrderExpenseAuditEntry = {
+      id: `EXPAUD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      action: 'updated',
+      expenseId,
+      orderId: order.orderId,
+      amountUsd: updatedExpense.amountUsd,
+      amountIqd: updatedExpense.amountIqd,
+      exchangeRate: updatedExpense.exchangeRate,
+      sourceCurrency: updatedExpense.sourceCurrency,
+      note: updatedExpense.note,
+      performedBy: actor,
+      performedAt: nowIso,
+    };
+    const nextAudit = [auditEntry, ...existingAudit].slice(0, 200);
+    const updatedOrder = await persistOrderExpenses(order, nextExpenses, nextAudit);
+
+    realtimeHub.broadcast({
+      type: 'ORDER_UPDATED',
+      orderId: order.orderId,
+      status: updatedOrder?.status || order.status,
+    });
+
+    return res.json({
+      message: 'Additional expense updated.',
+      expense: updatedExpense,
+      order: updatedOrder,
+      expenses: nextExpenses,
+      auditHistory: nextAudit,
+      totals: computeExpenseTotals(nextExpenses),
+    });
+  } catch (err: any) {
+    console.error('Error updating additional expense:', err);
+    return res.status(500).json({ message: 'Failed to update additional expense.' });
+  }
+});
+
+// DELETE /api/orders/:orderId/expenses/:expenseId (Admin-only; preserves audit trail)
+router.delete('/:orderId/expenses/:expenseId', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = req.params.orderId.trim();
+    const expenseId = req.params.expenseId.trim();
+    const order = await findOrderByAnyId(rawId);
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+
+    const existingExpenses: IOrderAdditionalExpense[] = Array.isArray(order.additionalExpenses)
+      ? [...order.additionalExpenses]
+      : [];
+    const existingAudit: IOrderExpenseAuditEntry[] = Array.isArray(order.additionalExpensesAudit)
+      ? [...order.additionalExpensesAudit]
+      : [];
+
+    const target = existingExpenses.find((e) => e.id === expenseId);
+    if (!target) {
+      return res.status(404).json({ message: 'Additional expense not found.' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const actor = req.user?.email || req.user?.name || req.user?.id || 'admin';
+    const nextExpenses = existingExpenses.filter((e) => e.id !== expenseId);
+    const auditEntry: IOrderExpenseAuditEntry = {
+      id: `EXPAUD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      action: 'deleted',
+      expenseId,
+      orderId: order.orderId,
+      amountUsd: target.amountUsd,
+      amountIqd: target.amountIqd,
+      exchangeRate: target.exchangeRate,
+      sourceCurrency: target.sourceCurrency,
+      note: target.note || '',
+      performedBy: actor,
+      performedAt: nowIso,
+    };
+    const nextAudit = [auditEntry, ...existingAudit].slice(0, 200);
+    const updatedOrder = await persistOrderExpenses(order, nextExpenses, nextAudit);
+
+    realtimeHub.broadcast({
+      type: 'ORDER_UPDATED',
+      orderId: order.orderId,
+      status: updatedOrder?.status || order.status,
+    });
+
+    return res.json({
+      message: 'Additional expense deleted.',
+      deletedExpenseId: expenseId,
+      order: updatedOrder,
+      expenses: nextExpenses,
+      auditHistory: nextAudit,
+      totals: computeExpenseTotals(nextExpenses),
+    });
+  } catch (err: any) {
+    console.error('Error deleting additional expense:', err);
+    return res.status(500).json({ message: 'Failed to delete additional expense.' });
   }
 });
 

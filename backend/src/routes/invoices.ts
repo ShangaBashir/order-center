@@ -3,12 +3,26 @@ import path from 'path';
 import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import mongoose from 'mongoose';
-import Invoice, { IInvoice, IInvoiceItem, IInvoicePaymentEntry, IInvoiceRefundEntry } from '../models/Invoice';
+import Invoice, {
+  IInvoice,
+  IInvoiceApproval,
+  IInvoiceApprovalHistoryEntry,
+  IInvoiceItem,
+  IInvoicePaymentEntry,
+  IInvoiceRefundEntry,
+} from '../models/Invoice';
 import Customer from '../models/Customer';
 import { memoryStore } from '../memoryStore';
-import { adminOnly, AuthRequest } from '../middleware/auth';
+import { adminOnly, authMiddleware, AuthRequest } from '../middleware/auth';
+import { loadAccount, normId, phoneKey } from '../utils/orderAccess';
 import { getSettings } from '../utils/featureFlags';
 import { getOrGenerateInvoicePdf } from '../services/invoicePdfService';
+import { renderHtmlToA4PdfBuffer } from '../services/chromiumPdfService';
+import {
+  getStampSignatureConfig,
+  recordStampSignatureAudit,
+  resolveInvoiceApprovalImages,
+} from '../services/stampSignatureService';
 import {
   createWhatsAppLog,
   formatCustomerWhatsAppPhone,
@@ -35,6 +49,93 @@ const recentWhatsAppSendAt = new Map<string, number>();
 const DUPLICATE_SEND_COOLDOWN_MS = 15000;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Computes a deterministic financial revision identifier for an invoice.
+ * Changes whenever products, quantities, unit/line prices, subtotal, or discount are modified.
+ * Normal payment/refund receipt updates do NOT alter this financial content fingerprint.
+ */
+export function computeInvoiceFinancialRevisionId(inv: {
+  items?: IInvoiceItem[];
+  subtotalUsd?: number;
+  discountUsd?: number;
+}): string {
+  const canonicalItems = (Array.isArray(inv?.items) ? inv.items : []).map((it) => ({
+    productName: String(it?.productName || '').trim(),
+    quantity: Math.round((Number(it?.quantity) || 0) * 1000) / 1000,
+    unitPriceUsd: round2(Number(it?.unitPriceUsd) || 0),
+    totalUsd: round2(Number(it?.totalUsd) || 0),
+  }));
+  const payload = JSON.stringify({
+    items: canonicalItems,
+    subtotalUsd: round2(Number(inv?.subtotalUsd) || 0),
+    discountUsd: round2(Number(inv?.discountUsd) || 0),
+  });
+  return `rev_${crypto.createHash('sha256').update(payload).digest('hex').slice(0, 12)}`;
+}
+
+/**
+ * Strips all internal cost, profit, admin payment notes, and private fields before returning an invoice to a customer.
+ */
+function sanitizeInvoiceForCustomer(inv: any) {
+  const safeItems = (Array.isArray(inv?.items) ? inv.items : []).map((it: any) => ({
+    sourceOrderId: it.sourceOrderId || '',
+    productName: it.productName || '',
+    quantity: Number(it.quantity) || 0,
+    unitPriceUsd: round2(Number(it.unitPriceUsd) || 0),
+    totalUsd: round2(Number(it.totalUsd) || 0),
+  }));
+  const safePayments = (Array.isArray(inv?.payments) ? inv.payments : []).map((p: any) => ({
+    id: p.id,
+    paymentType: p.paymentType,
+    amountUsd: round2(Number(p.amountUsd) || 0),
+    paidAt: p.paidAt,
+  }));
+  const safeRefunds = (Array.isArray(inv?.refunds) ? inv.refunds : []).map((r: any) => ({
+    id: r.id,
+    refundRef: r.refundRef,
+    amountUsd: round2(Number(r.amountUsd) || 0),
+    reason: r.reason,
+    refundedAt: r.refundedAt,
+  }));
+  return {
+    _id: inv._id,
+    invoiceId: inv.invoiceId,
+    invoiceDate: inv.invoiceDate,
+    customerId: inv.customerId || '',
+    customerName: inv.customerName || '',
+    customerPhone: inv.customerPhone || '',
+    customerAddress: inv.customerAddress || '',
+    items: safeItems,
+    subtotalUsd: round2(Number(inv.subtotalUsd) || 0),
+    discountUsd: round2(Number(inv.discountUsd) || 0),
+    advancePaymentUsd: round2(Number(inv.advancePaymentUsd) || 0),
+    remainingBalanceUsd: Math.max(0, round2(Number(inv.remainingBalanceUsd) || 0)),
+    paymentMode: inv.paymentMode || 'partial',
+    payments: safePayments,
+    refunds: safeRefunds,
+    totalRefundedUsd: round2(Number(inv.totalRefundedUsd) || 0),
+    notes: inv.notes || '',
+    approval: inv.approval
+      ? {
+          stampApplied: Boolean(inv.approval.stampApplied),
+          signatureApplied: Boolean(inv.approval.signatureApplied),
+          stampAppliedAt: inv.approval.stampAppliedAt || null,
+          signatureAppliedAt: inv.approval.signatureAppliedAt || null,
+        }
+      : { stampApplied: false, signatureApplied: false, stampAppliedAt: null, signatureAppliedAt: null },
+    createdAt: inv.createdAt,
+    updatedAt: inv.updatedAt,
+  };
+}
+
+function invoiceBelongsToCustomerAccount(inv: any, account: { customerId?: string; phone?: string } | null): boolean {
+  if (!account || !account.customerId) return false;
+  const invCid = normId(inv?.customerId);
+  if (invCid) return invCid === normId(account.customerId);
+  const acctPhone = phoneKey(account.phone);
+  return acctPhone.length >= 7 && phoneKey(inv?.customerPhone) === acctPhone;
+}
 
 export function getInvoiceYearMonthPrefix(dateStr?: string): string {
   const trimmed = (dateStr || '').trim();
@@ -633,6 +734,42 @@ router.get('/public/:token/:filename?', async (req: Request, res: Response) => {
   }
 });
 
+// POST /api/invoices/render-pdf - Unified Chromium HarfBuzz vector A4 PDF renderer (embedded Noto Sans Arabic + Inter)
+// Used by Invoice Preview download, Invoice row download, Financial Report PDF export, and WhatsApp attachments.
+router.post('/render-pdf', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawHtml = typeof req.body?.html === 'string' ? req.body.html : '';
+    if (!rawHtml || rawHtml.trim().length < 20) {
+      return res.status(400).json({ message: 'Valid document HTML is required to render PDF.' });
+    }
+    const rawTitle = String(req.body?.title || 'Order Center Document').slice(0, 120);
+    const requestedName = String(req.body?.filename || 'OrderCenter_Document.pdf')
+      .replace(/[^\w.\-\u0600-\u06FF]+/g, '_')
+      .slice(0, 120);
+    const filename = requestedName.toLowerCase().endsWith('.pdf') ? requestedName : `${requestedName}.pdf`;
+
+    const pdfBuffer = await renderHtmlToA4PdfBuffer(rawHtml, { title: rawTitle });
+
+    if (req.query.format === 'binary') {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
+      return res.send(pdfBuffer);
+    }
+
+    return res.json({
+      ok: true,
+      filename,
+      sizeBytes: pdfBuffer.length,
+      pdfBase64: pdfBuffer.toString('base64'),
+    });
+  } catch (err: any) {
+    console.error('Unified Chromium PDF render error:', err);
+    return res.status(500).json({
+      message: err?.message || 'Failed to render vector A4 PDF.',
+    });
+  }
+});
+
 // POST /api/invoices/:id/pdf - Store generated A4 PDF for WhatsApp sharing (and send via WhatsApp Cloud API if configured)
 router.post('/:id/pdf', adminOnly, async (req: AuthRequest, res: Response) => {
   try {
@@ -797,6 +934,304 @@ router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
   }
 });
 
+// =========================================================================
+// AUTHORIZED CUSTOMER PORTAL ("MY INVOICES") — STRICTLY SCOPED TO OWN ACCOUNT
+// Never exposes raw stamp/signature storage URLs or internal admin financial fields.
+// =========================================================================
+
+// GET /api/invoices/my - List authenticated customer's own invoices
+router.get('/my', authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const account = await loadAccount(req.user);
+    if (!account || !account.customerId) {
+      return res.json([]);
+    }
+
+    let list: any[];
+    if (isDbConnected()) {
+      list = await Invoice.find().sort({ createdAt: -1 }).lean();
+    } else {
+      list = [...readLocalInvoices()].sort(
+        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+    }
+    list = await hydrateInvoicesWithLiveCustomers(list);
+    const mine = list
+      .filter((inv) => invoiceBelongsToCustomerAccount(inv, account))
+      .map(sanitizeInvoiceForCustomer);
+    return res.json(mine);
+  } catch (err: any) {
+    console.error('Error loading customer invoices:', err);
+    return res.status(500).json({ message: 'Failed to load your invoices.' });
+  }
+});
+
+// GET /api/invoices/my/:id/pdf - Authorized customer downloads their own approved A4 invoice PDF
+// Generates server-side vector PDF with embedded approved stamp & signature directly inside the PDF.
+router.get('/my/:id/pdf', authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const account = await loadAccount(req.user);
+    if (!account || !account.customerId) {
+      return res.status(403).json({ message: 'Please link your Customer ID to download your invoices.' });
+    }
+
+    const rawId = req.params.id.trim();
+    let found: any = null;
+    if (isDbConnected()) {
+      if (mongoose.Types.ObjectId.isValid(rawId)) {
+        found = await Invoice.findById(rawId).lean();
+      }
+      if (!found) {
+        found = await Invoice.findOne({ invoiceId: rawId }).sort({ createdAt: -1 }).lean();
+      }
+    } else {
+      const list = readLocalInvoices();
+      found = list.find((inv) => inv._id === rawId || inv.invoiceId === rawId) || null;
+    }
+
+    if (!found) {
+      return res.status(404).json({ message: 'Invoice not found.' });
+    }
+
+    const [hydrated] = await hydrateInvoicesWithLiveCustomers([found]);
+    const target = hydrated || found;
+
+    if (!invoiceBelongsToCustomerAccount(target, account)) {
+      return res.status(403).json({ message: 'Access denied. You can only download your own invoices.' });
+    }
+
+    const generated = await getOrGenerateInvoicePdf(target);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(generated.filename)}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.send(generated.buffer);
+  } catch (err: any) {
+    console.error('Error generating customer invoice PDF:', err);
+    return res.status(500).json({ message: 'Failed to generate invoice PDF.' });
+  }
+});
+
+// GET /api/invoices/:id/approval-assets - Admin-only exact versioned stamp/signature data URIs for preview/export
+router.get('/:id/approval-assets', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = req.params.id.trim();
+    let found: any = null;
+    if (isDbConnected()) {
+      if (mongoose.Types.ObjectId.isValid(id)) {
+        found = await Invoice.findById(id).lean();
+      }
+      if (!found) {
+        found = await Invoice.findOne({ invoiceId: id }).sort({ createdAt: -1 }).lean();
+      }
+    } else {
+      const list = readLocalInvoices();
+      found = list.find((inv) => inv._id === id || inv.invoiceId === id) || null;
+    }
+    if (!found) {
+      return res.status(404).json({ message: 'Invoice not found.' });
+    }
+    const approvalAssets = await resolveInvoiceApprovalImages(found.approval || null);
+    res.set('Cache-Control', 'no-store');
+    return res.json({ invoiceId: found.invoiceId, approval: found.approval || null, approvalAssets });
+  } catch (err: any) {
+    console.error('Error resolving invoice approval assets:', err);
+    return res.status(500).json({ message: 'Failed to load invoice stamp/signature assets.' });
+  }
+});
+
+// POST /api/invoices/:id/approval - Super Admin-only independent Stamp / Sign toggle (apply or remove)
+router.post('/:id/approval', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const id = req.params.id.trim();
+    const action = req.body?.action;
+    if (
+      action !== 'apply_stamp' &&
+      action !== 'remove_stamp' &&
+      action !== 'apply_signature' &&
+      action !== 'remove_signature'
+    ) {
+      return res.status(400).json({
+        message: 'Invalid action. Use apply_stamp, remove_stamp, apply_signature, or remove_signature.',
+      });
+    }
+
+    let existing: any = null;
+    if (isDbConnected()) {
+      if (mongoose.Types.ObjectId.isValid(id)) {
+        existing = await Invoice.findById(id).lean();
+      }
+      if (!existing) {
+        existing = await Invoice.findOne({ invoiceId: id }).sort({ createdAt: -1 }).lean();
+      }
+    } else {
+      const list = readLocalInvoices();
+      existing = list.find((inv) => inv._id === id || inv.invoiceId === id) || null;
+    }
+
+    if (!existing) {
+      return res.status(404).json({ message: 'Invoice not found.' });
+    }
+
+    const cfg = await getStampSignatureConfig();
+    if (action === 'apply_stamp' && !cfg.activeStampVersionId) {
+      return res.status(400).json({
+        code: 'STAMP_NOT_CONFIGURED',
+        message: 'No Company Stamp image is uploaded yet. Go to Settings → Company Stamp & Signature to upload one first.',
+      });
+    }
+    if (action === 'apply_signature' && !cfg.activeSignatureVersionId) {
+      return res.status(400).json({
+        code: 'SIGNATURE_NOT_CONFIGURED',
+        message: 'No Authorized Signature image is uploaded yet. Go to Settings → Company Stamp & Signature to upload one first.',
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const actorId = String(req.user?.id || req.user?.email || 'admin_1');
+    const actorName = String(req.user?.name || req.user?.email || 'Super Admin');
+    const currentRevisionId = computeInvoiceFinancialRevisionId(existing);
+
+    const prevApproval: IInvoiceApproval = {
+      stampApplied: Boolean(existing.approval?.stampApplied),
+      signatureApplied: Boolean(existing.approval?.signatureApplied),
+      stampVersionId: existing.approval?.stampVersionId || null,
+      signatureVersionId: existing.approval?.signatureVersionId || null,
+      stampAppliedBy: existing.approval?.stampAppliedBy || '',
+      stampAppliedByName: existing.approval?.stampAppliedByName || '',
+      stampAppliedAt: existing.approval?.stampAppliedAt || null,
+      signatureAppliedBy: existing.approval?.signatureAppliedBy || '',
+      signatureAppliedByName: existing.approval?.signatureAppliedByName || '',
+      signatureAppliedAt: existing.approval?.signatureAppliedAt || null,
+      revisionId: existing.approval?.revisionId || currentRevisionId,
+      stampPlacement: existing.approval?.stampPlacement,
+      signaturePlacement: existing.approval?.signaturePlacement,
+      invalidatedDueToModification: Boolean(existing.approval?.invalidatedDueToModification),
+      invalidatedAt: existing.approval?.invalidatedAt || null,
+      invalidatedReason: existing.approval?.invalidatedReason || '',
+      previousRevisionId: existing.approval?.previousRevisionId || '',
+    };
+
+    const nextApproval: IInvoiceApproval = { ...prevApproval, revisionId: currentRevisionId };
+    let auditVersionId: string | null = null;
+    let auditAssetType: 'stamp' | 'signature' = 'stamp';
+    let auditAction: 'apply_stamp' | 'remove_invoice_stamp' | 'apply_signature' | 'remove_invoice_signature';
+    let summaryMsg = '';
+
+    if (action === 'apply_stamp') {
+      nextApproval.stampApplied = true;
+      nextApproval.stampVersionId = cfg.activeStampVersionId;
+      nextApproval.stampAppliedBy = actorId;
+      nextApproval.stampAppliedByName = actorName;
+      nextApproval.stampAppliedAt = nowIso;
+      nextApproval.stampPlacement = { ...cfg.stampConfig };
+      nextApproval.invalidatedDueToModification = false;
+      nextApproval.invalidatedReason = '';
+      auditVersionId = cfg.activeStampVersionId;
+      auditAssetType = 'stamp';
+      auditAction = 'apply_stamp';
+      summaryMsg = `Company Stamp applied to Invoice #${existing.invoiceId}.`;
+    } else if (action === 'remove_stamp') {
+      auditVersionId = prevApproval.stampVersionId;
+      nextApproval.stampApplied = false;
+      nextApproval.stampVersionId = null;
+      nextApproval.stampAppliedAt = null;
+      auditAssetType = 'stamp';
+      auditAction = 'remove_invoice_stamp';
+      summaryMsg = `Company Stamp removed from Invoice #${existing.invoiceId}.`;
+    } else if (action === 'apply_signature') {
+      nextApproval.signatureApplied = true;
+      nextApproval.signatureVersionId = cfg.activeSignatureVersionId;
+      nextApproval.signatureAppliedBy = actorId;
+      nextApproval.signatureAppliedByName = actorName;
+      nextApproval.signatureAppliedAt = nowIso;
+      nextApproval.signaturePlacement = { ...cfg.signatureConfig };
+      nextApproval.invalidatedDueToModification = false;
+      nextApproval.invalidatedReason = '';
+      auditVersionId = cfg.activeSignatureVersionId;
+      auditAssetType = 'signature';
+      auditAction = 'apply_signature';
+      summaryMsg = `Authorized Signature applied to Invoice #${existing.invoiceId}.`;
+    } else {
+      auditVersionId = prevApproval.signatureVersionId;
+      nextApproval.signatureApplied = false;
+      nextApproval.signatureVersionId = null;
+      nextApproval.signatureAppliedAt = null;
+      auditAssetType = 'signature';
+      auditAction = 'remove_invoice_signature';
+      summaryMsg = `Authorized Signature removed from Invoice #${existing.invoiceId}.`;
+    }
+
+    const historyEntry: IInvoiceApprovalHistoryEntry = {
+      id: `APPH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      action,
+      revisionId: currentRevisionId,
+      stampVersionId: nextApproval.stampVersionId,
+      signatureVersionId: nextApproval.signatureVersionId,
+      performedBy: actorId,
+      performedByName: actorName,
+      performedAt: nowIso,
+      note: summaryMsg,
+    };
+
+    const existingHistory: IInvoiceApprovalHistoryEntry[] = Array.isArray(existing.approvalHistory)
+      ? existing.approvalHistory
+      : [];
+    const nextHistory = [historyEntry, ...existingHistory].slice(0, 100);
+
+    let updated: any = null;
+    if (isDbConnected()) {
+      updated = await Invoice.findByIdAndUpdate(
+        existing._id,
+        {
+          $set: {
+            revisionId: currentRevisionId,
+            approval: nextApproval,
+            approvalHistory: nextHistory,
+          },
+        },
+        { new: true }
+      ).lean();
+    } else {
+      const list = readLocalInvoices();
+      const idx = list.findIndex((inv) => inv._id === existing._id || inv.invoiceId === existing.invoiceId);
+      if (idx !== -1) {
+        updated = {
+          ...list[idx],
+          revisionId: currentRevisionId,
+          approval: nextApproval,
+          approvalHistory: nextHistory,
+          updatedAt: nowIso,
+        };
+        const nextList = [...list];
+        nextList[idx] = updated;
+        writeLocalInvoices(nextList);
+      }
+    }
+
+    await recordStampSignatureAudit({
+      action: auditAction,
+      invoiceId: existing.invoiceId,
+      revisionId: currentRevisionId,
+      assetType: auditAssetType,
+      versionId: auditVersionId,
+      performedBy: actorId,
+      performedByName: actorName,
+      performedAt: nowIso,
+      details: summaryMsg,
+    });
+
+    const approvalAssets = await resolveInvoiceApprovalImages(nextApproval);
+    return res.json({
+      message: summaryMsg,
+      invoice: updated,
+      approvalAssets,
+    });
+  } catch (err: any) {
+    console.error('Error updating invoice stamp/signature approval:', err);
+    return res.status(500).json({ message: 'Failed to update invoice stamp/signature.' });
+  }
+});
+
 // GET /api/invoices/:id - get single invoice
 router.get('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
   try {
@@ -844,15 +1279,30 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: validated.message });
     }
 
+    const initialRevisionId = computeInvoiceFinancialRevisionId(validated.data);
+    const payloadWithRev: Omit<IInvoice, '_id' | 'createdAt' | 'updatedAt'> = {
+      ...validated.data,
+      revisionId: initialRevisionId,
+      approval: {
+        stampApplied: false,
+        signatureApplied: false,
+        stampVersionId: null,
+        signatureVersionId: null,
+        revisionId: initialRevisionId,
+        invalidatedDueToModification: false,
+      },
+      approvalHistory: [],
+    };
+
     let created: any;
     if (isDbConnected()) {
-      const doc = await new Invoice(validated.data).save();
+      const doc = await new Invoice(payloadWithRev).save();
       created = doc.toObject();
     } else {
       const now = new Date().toISOString();
       created = {
         _id: `inv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        ...validated.data,
+        ...payloadWithRev,
         createdAt: now,
         updatedAt: now,
       };
@@ -897,9 +1347,79 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ message: validated.message });
     }
 
+    // Invoice Modification Protection:
+    // If financial content (products, quantities, prices, subtotal, or discount) changed on a stamped/signed invoice,
+    // invalidate the stamp/signature approval for the new revision, preserve audit history, and notify Super Admin.
+    const prevRevisionId = existing.revisionId || computeInvoiceFinancialRevisionId(existing);
+    const nextRevisionId = computeInvoiceFinancialRevisionId(validated.data);
+    const wasApproved = Boolean(existing.approval?.stampApplied || existing.approval?.signatureApplied);
+    const financialChanged = prevRevisionId !== nextRevisionId;
+
+    let nextApproval: IInvoiceApproval | undefined = existing.approval;
+    let nextApprovalHistory: IInvoiceApprovalHistoryEntry[] = Array.isArray(existing.approvalHistory)
+      ? existing.approvalHistory
+      : [];
+    let approvalInvalidated = false;
+
+    if (wasApproved && financialChanged) {
+      approvalInvalidated = true;
+      const nowIso = new Date().toISOString();
+      const actorId = String(req.user?.id || req.user?.email || 'admin_1');
+      const actorName = String(req.user?.name || req.user?.email || 'Super Admin');
+
+      const invEntry: IInvoiceApprovalHistoryEntry = {
+        id: `APPH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+        action: 'auto_invalidated_on_edit',
+        revisionId: nextRevisionId,
+        previousRevisionId: prevRevisionId,
+        stampVersionId: existing.approval?.stampVersionId || null,
+        signatureVersionId: existing.approval?.signatureVersionId || null,
+        performedBy: actorId,
+        performedByName: actorName,
+        performedAt: nowIso,
+        note: `Financial content modified (${prevRevisionId} → ${nextRevisionId}). Stamp and signature approval invalidated; manual re-approval required.`,
+      };
+      nextApprovalHistory = [invEntry, ...nextApprovalHistory].slice(0, 100);
+      nextApproval = {
+        stampApplied: false,
+        signatureApplied: false,
+        stampVersionId: null,
+        signatureVersionId: null,
+        stampAppliedBy: '',
+        stampAppliedByName: '',
+        stampAppliedAt: null,
+        signatureAppliedBy: '',
+        signatureAppliedByName: '',
+        signatureAppliedAt: null,
+        revisionId: nextRevisionId,
+        previousRevisionId: prevRevisionId,
+        invalidatedDueToModification: true,
+        invalidatedAt: nowIso,
+        invalidatedReason: 'Invoice financial content was modified. Please review and manually reapply stamp/signature.',
+      };
+
+      await recordStampSignatureAudit({
+        action: 'auto_invalidated_on_edit',
+        invoiceId: existing.invoiceId,
+        revisionId: nextRevisionId,
+        versionId: existing.approval?.stampVersionId || existing.approval?.signatureVersionId || null,
+        performedBy: actorId,
+        performedByName: actorName,
+        performedAt: nowIso,
+        details: invEntry.note || 'Approval invalidated due to financial edit.',
+      });
+    }
+
+    const updatePayload = {
+      ...validated.data,
+      revisionId: nextRevisionId,
+      ...(nextApproval ? { approval: nextApproval } : {}),
+      approvalHistory: nextApprovalHistory,
+    };
+
     let updated: any = null;
     if (isDbConnected()) {
-      updated = await Invoice.findByIdAndUpdate(existing._id, { $set: validated.data }, { new: true, runValidators: true }).lean();
+      updated = await Invoice.findByIdAndUpdate(existing._id, { $set: updatePayload }, { new: true, runValidators: true }).lean();
     } else {
       const list = readLocalInvoices();
       const idx = list.findIndex((inv) => inv._id === existing._id || inv.invoiceId === existing.invoiceId);
@@ -907,7 +1427,7 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
         const now = new Date().toISOString();
         updated = {
           ...list[idx],
-          ...validated.data,
+          ...updatePayload,
           _id: list[idx]._id,
           createdAt: list[idx].createdAt,
           updatedAt: now,
@@ -923,7 +1443,10 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
     }
 
     return res.json({
-      message: 'Invoice updated successfully.',
+      message: approvalInvalidated
+        ? 'Invoice updated. Because financial details changed, the previous stamp/signature approval was invalidated and requires manual re-approval.'
+        : 'Invoice updated successfully.',
+      approvalInvalidated,
       invoice: updated,
     });
   } catch (err: any) {
@@ -1412,22 +1935,32 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
       });
     }
 
-    // Prefer the exact browser-rendered Kurdish A4 PDF when provided by the admin dashboard
-    // (guarantees pixel-perfect Kurdish HarfBuzz/BiDi shaping identical to Download PDF & Preview A4).
-    // Fall back to the backend PDFKit generator if no client PDF payload was sent.
+    // Unified Vector PDF pipeline (Chromium + HarfBuzz + embedded Noto Sans Arabic TTF):
+    // 1. If the frontend sent the exact preview HTML (`req.body.html`), render it via Chromium vector PDF engine.
+    // 2. Else if a valid pre-rendered PDF buffer (`req.body.pdfBase64`) was provided, use it.
+    // 3. Else generate directly via backend `getOrGenerateInvoicePdf(invoice)` (also Chromium + Noto Sans Arabic).
+    // Result: WhatsApp attachment is 100% identical in layout, shaping, and embedded fonts to Download PDF!
     let pdfBuffer: Buffer;
     let filename: string;
+    const rawHtml = typeof req.body?.html === 'string' ? req.body.html.trim() : '';
     const rawPdfBase64 = typeof req.body?.pdfBase64 === 'string' ? req.body.pdfBase64 : '';
     const cleanPdfBase64 = rawPdfBase64.replace(/^data:application\/pdf;base64,/i, '').trim();
     const clientPdfBuffer = cleanPdfBase64.length >= 100 ? Buffer.from(cleanPdfBase64, 'base64') : null;
     const hasValidClientPdf =
       Boolean(clientPdfBuffer && clientPdfBuffer.length >= 100 && clientPdfBuffer.subarray(0, 5).toString('ascii') === '%PDF-');
 
-    if (hasValidClientPdf && clientPdfBuffer) {
+    const requestedName = String(req.body?.filename || `Invoice_${invoice.invoiceId}.pdf`)
+      .replace(/[^\w.\-\u0600-\u06FF]+/g, '_');
+    const normalizedRequestedName = requestedName.toLowerCase().endsWith('.pdf')
+      ? requestedName
+      : `${requestedName}.pdf`;
+
+    if (rawHtml.length >= 20) {
+      pdfBuffer = await renderHtmlToA4PdfBuffer(rawHtml, { title: `Invoice #${invoice.invoiceId}` });
+      filename = normalizedRequestedName;
+    } else if (hasValidClientPdf && clientPdfBuffer) {
       pdfBuffer = clientPdfBuffer;
-      const requestedName = String(req.body?.filename || `Invoice_${invoice.invoiceId}.pdf`)
-        .replace(/[^\w.\-\u0600-\u06FF]+/g, '_');
-      filename = requestedName.toLowerCase().endsWith('.pdf') ? requestedName : `${requestedName}.pdf`;
+      filename = normalizedRequestedName;
     } else {
       const generated = await getOrGenerateInvoicePdf(invoice);
       pdfBuffer = generated.buffer;

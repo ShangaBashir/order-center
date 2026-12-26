@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, AlertTriangle, UserCheck, ArrowLeft, Package, ExternalLink, Wallet, FileBarChart2, RotateCcw
+  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, AlertTriangle, UserCheck, ArrowLeft, Package, ExternalLink, Wallet, FileBarChart2, RotateCcw, Stamp, PenTool
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -21,9 +21,10 @@ import {
   roundUsd,
   validateMonetarySection,
 } from '../components/DualCurrencyPriceInput';
-import { downloadInvoicePdf, generateInvoicePdfBlob, printInvoiceElement, WHATSAPP_PDF_OPTIONS } from '../utils/invoiceExport';
+import { downloadInvoicePdf, printInvoiceElement, serializeElementForPdf } from '../utils/invoiceExport';
 import { invoiceApi, customerApi, orderApi, websiteContentApi, whatsappApi, LinkedWhatsAppStatus } from '../api';
-import { AdminInvoice, AdminOrder, Customer, InvoiceItem } from '../types';
+import { AdminInvoice, AdminOrder, Customer, InvoiceItem, ResolvedInvoiceApprovalAssets } from '../types';
+import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useNavigationGuard, useUnsavedChangesCheck } from '../context/NavigationGuardContext';
 import { formatPhoneNumber } from '../utils/formatters';
@@ -339,6 +340,8 @@ interface PendingInvoiceNav {
 }
 
 export const AdminInvoices: React.FC = () => {
+  const { user } = useAuth();
+  const isSuperAdmin = (user?.role || '').toLowerCase() === 'admin';
   const { usdToIqdRate } = useSettings();
   const navigate = useNavigate();
   const { registerGuard } = useNavigationGuard();
@@ -376,8 +379,13 @@ export const AdminInvoices: React.FC = () => {
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Preview modal, refund modal & delete modal
+  // Preview modal, stamp/signature state, refund modal & delete modal
   const [previewInvoice, setPreviewInvoice] = useState<AdminInvoice | null>(null);
+  const [previewApprovalAssets, setPreviewApprovalAssets] = useState<ResolvedInvoiceApprovalAssets | null>(null);
+  const [directExportApprovalAssets, setDirectExportApprovalAssets] = useState<ResolvedInvoiceApprovalAssets | null>(null);
+  const [togglingApproval, setTogglingApproval] = useState<'stamp' | 'signature' | null>(null);
+  const [previewApprovalError, setPreviewApprovalError] = useState<string | null>(null);
+  const [previewApprovalNotice, setPreviewApprovalNotice] = useState<string | null>(null);
   const [refundTarget, setRefundTarget] = useState<AdminInvoice | null>(null);
   const [refundAmountUsd, setRefundAmountUsd] = useState('');
   const [refundAmountIqd, setRefundAmountIqd] = useState('');
@@ -475,7 +483,6 @@ export const AdminInvoices: React.FC = () => {
   const [directExportInvoice, setDirectExportInvoice] = useState<AdminInvoice | null>(null);
   const previewSheetRef = useRef<HTMLDivElement | null>(null);
   const directExportRef = useRef<HTMLDivElement | null>(null);
-  const whatsappPdfCacheRef = useRef<Map<string, { base64: string; filename: string }>>(new Map());
   const [lastAddedManualRowId, setLastAddedManualRowId] = useState<string | null>(null);
   const manualRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -1253,7 +1260,15 @@ export const AdminInvoices: React.FC = () => {
         setInvoices((prev) =>
           prev.map((inv) => (inv._id === updated._id || inv._id === editingInvoiceId ? updated : inv))
         );
-        setBannerSuccess(`Invoice #${updated.invoiceId} updated successfully.`);
+        if (updated._approvalInvalidated) {
+          setActionError(
+            updated._serverMessage ||
+              `Invoice #${updated.invoiceId} was updated. Because financial details changed, the previous stamp/signature approval was invalidated — please review and manually reapply Stamp / Sign.`
+          );
+          setBannerSuccess(null);
+        } else {
+          setBannerSuccess(`Invoice #${updated.invoiceId} updated successfully.`);
+        }
       } else {
         const created = await invoiceApi.createInvoice(payload);
         setInvoices((prev) => [created, ...prev]);
@@ -1339,6 +1354,82 @@ export const AdminInvoices: React.FC = () => {
     }
   };
 
+  // Load versioned Stamp & Signature assets whenever the Preview Modal opens an approved invoice
+  useEffect(() => {
+    setPreviewApprovalError(null);
+    setPreviewApprovalNotice(null);
+    if (!previewInvoice || !previewInvoice._id) {
+      setPreviewApprovalAssets(null);
+      return;
+    }
+    const hasApplied = Boolean(
+      previewInvoice.approval?.stampApplied || previewInvoice.approval?.signatureApplied
+    );
+    if (!hasApplied) {
+      setPreviewApprovalAssets(null);
+      return;
+    }
+    let cancelled = false;
+    invoiceApi
+      .getInvoiceApprovalAssets(previewInvoice._id || previewInvoice.invoiceId)
+      .then((res) => {
+        if (!cancelled) setPreviewApprovalAssets(res.approvalAssets || null);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewApprovalAssets(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    previewInvoice?._id,
+    previewInvoice?.invoiceId,
+    previewInvoice?.approval?.stampApplied,
+    previewInvoice?.approval?.signatureApplied,
+    previewInvoice?.approval?.stampVersionId,
+    previewInvoice?.approval?.signatureVersionId,
+  ]);
+
+  // Super Admin independent Stamp / Sign toggle with instant real-time preview update
+  const handleToggleInvoiceApproval = async (kind: 'stamp' | 'signature') => {
+    if (!isSuperAdmin || !previewInvoice || !previewInvoice._id || togglingApproval) return;
+    const isCurrentlyApplied =
+      kind === 'stamp'
+        ? Boolean(previewInvoice.approval?.stampApplied)
+        : Boolean(previewInvoice.approval?.signatureApplied);
+    const action =
+      kind === 'stamp'
+        ? isCurrentlyApplied
+          ? 'remove_stamp'
+          : 'apply_stamp'
+        : isCurrentlyApplied
+          ? 'remove_signature'
+          : 'apply_signature';
+
+    setTogglingApproval(kind);
+    setPreviewApprovalError(null);
+    setPreviewApprovalNotice(null);
+    try {
+      const res = await invoiceApi.toggleInvoiceApproval(previewInvoice._id || previewInvoice.invoiceId, action);
+      const updated = res.invoice;
+      setPreviewInvoice(updated);
+      setPreviewApprovalAssets(res.approvalAssets || null);
+      setInvoices((prev) =>
+        prev.map((inv) =>
+          (inv._id && updated._id && inv._id === updated._id) || inv.invoiceId === updated.invoiceId
+            ? { ...inv, ...updated }
+            : inv
+        )
+      );
+      setPreviewApprovalNotice(res.message);
+      setTimeout(() => setPreviewApprovalNotice((prev) => (prev === res.message ? null : prev)), 4000);
+    } catch (err: any) {
+      setPreviewApprovalError(err?.message || `Could not update invoice ${kind}.`);
+    } finally {
+      setTogglingApproval(null);
+    }
+  };
+
   // Export directly from preview modal
   const handlePreviewDownloadPdf = async () => {
     if (!previewInvoice || !previewSheetRef.current) return;
@@ -1378,69 +1469,47 @@ export const AdminInvoices: React.FC = () => {
 
     let mountedOffscreen = false;
     try {
-      // Generate (or reuse cached) compact A4 PDF with native browser Kurdish shaping & BiDi rendering
-      let pdfBase64: string | undefined;
-      let filename: string | undefined;
+      // Capture exact rendered InvoiceDocument HTML and send directly to the unified backend
+      // Chromium vector PDF engine (embedded Noto Sans Arabic + Inter, identical to Download PDF)
+      let html: string | undefined;
+      const safeCustomer = (inv.customerName || 'customer')
+        .replace(/[^\w\u0600-\u06FF-]+/g, '_')
+        .slice(0, 32);
+      const filename = `Invoice_${inv.invoiceId}_${safeCustomer}.pdf`;
       try {
-        const safeCustomer = (inv.customerName || 'customer')
-          .replace(/[^\w\u0600-\u06FF-]+/g, '_')
-          .slice(0, 32);
-        const targetFilename = `Invoice_${inv.invoiceId}_${safeCustomer}.pdf`;
-        const cacheKey = [
-          inv._id || inv.invoiceId,
-          inv.updatedAt || '',
-          inv.subtotalUsd,
-          inv.discountUsd,
-          inv.advancePaymentUsd,
-          inv.remainingBalanceUsd,
-          inv.totalRefundedUsd || 0,
-          inv.items?.length || 0,
-          inv.payments?.length || 0,
-          inv.refunds?.length || 0,
-          inv.customerName,
-          inv.customerPhone,
-        ].join('|');
-
-        const cachedPdf = whatsappPdfCacheRef.current.get(cacheKey);
-        if (cachedPdf) {
-          pdfBase64 = cachedPdf.base64;
-          filename = cachedPdf.filename;
+        let sourceEl: HTMLElement | null = null;
+        if (previewInvoice && (previewInvoice._id === inv._id || previewInvoice.invoiceId === inv.invoiceId) && previewSheetRef.current) {
+          sourceEl = previewSheetRef.current;
         } else {
-          let sourceEl: HTMLElement | null = null;
-          if (previewInvoice && (previewInvoice._id === inv._id || previewInvoice.invoiceId === inv.invoiceId) && previewSheetRef.current) {
-            sourceEl = previewSheetRef.current;
-          } else {
-            setDirectExportInvoice(inv);
-            mountedOffscreen = true;
-            // Wait only until React commits the offscreen InvoiceDocument (typically 1–2 frames ~16–32ms)
-            for (let attempt = 0; attempt < 10 && !directExportRef.current; attempt++) {
-              await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-            }
-            sourceEl = directExportRef.current;
+          let resolvedAssets: ResolvedInvoiceApprovalAssets | null = null;
+          if ((inv.approval?.stampApplied || inv.approval?.signatureApplied) && (inv._id || inv.invoiceId)) {
+            try {
+              const aRes = await invoiceApi.getInvoiceApprovalAssets(inv._id || inv.invoiceId);
+              resolvedAssets = aRes.approvalAssets || null;
+            } catch {}
           }
+          setDirectExportApprovalAssets(resolvedAssets);
+          setDirectExportInvoice(inv);
+          mountedOffscreen = true;
+          for (let attempt = 0; attempt < 10 && !directExportRef.current; attempt++) {
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          }
+          sourceEl = directExportRef.current;
+        }
 
-          if (sourceEl) {
-            const generated = await generateInvoicePdfBlob(sourceEl, targetFilename, WHATSAPP_PDF_OPTIONS);
-            pdfBase64 = generated.base64;
-            filename = generated.filename;
-            if (pdfBase64) {
-              if (whatsappPdfCacheRef.current.size >= 25) {
-                const oldestKey = whatsappPdfCacheRef.current.keys().next().value;
-                if (oldestKey) whatsappPdfCacheRef.current.delete(oldestKey);
-              }
-              whatsappPdfCacheRef.current.set(cacheKey, { base64: pdfBase64, filename });
-            }
-          }
+        if (sourceEl) {
+          html = serializeElementForPdf(sourceEl);
         }
       } catch (renderErr) {
-        console.warn('Could not pre-render client A4 PDF; falling back to backend PDF:', renderErr);
+        console.warn('Could not serialize InvoiceDocument HTML; falling back to backend Chromium invoice builder:', renderErr);
       } finally {
         if (mountedOffscreen) {
           setDirectExportInvoice(null);
+          setDirectExportApprovalAssets(null);
         }
       }
 
-      const result = await invoiceApi.sendInvoiceWhatsApp(rowKey, { forceRetry, pdfBase64, filename });
+      const result = await invoiceApi.sendInvoiceWhatsApp(rowKey, { forceRetry, html, filename });
 
       setInvoices((prev) =>
         prev.map((item) =>
@@ -1497,9 +1566,17 @@ export const AdminInvoices: React.FC = () => {
   const handleDirectRowExport = async (inv: AdminInvoice, mode: 'print' | 'pdf') => {
     const key = `${mode}-${inv._id || inv.invoiceId}`;
     setExportingKey(key);
+    let resolvedAssets: ResolvedInvoiceApprovalAssets | null = null;
+    if ((inv.approval?.stampApplied || inv.approval?.signatureApplied) && (inv._id || inv.invoiceId)) {
+      try {
+        const aRes = await invoiceApi.getInvoiceApprovalAssets(inv._id || inv.invoiceId);
+        resolvedAssets = aRes.approvalAssets || null;
+      } catch {}
+    }
+    setDirectExportApprovalAssets(resolvedAssets);
     setDirectExportInvoice(inv);
-    // Allow React to mount the off-screen InvoiceDocument
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    // Allow React to mount the off-screen InvoiceDocument with embedded stamp/signature images
+    await new Promise((resolve) => setTimeout(resolve, 140));
     try {
       if (directExportRef.current) {
         if (mode === 'pdf') {
@@ -1514,6 +1591,7 @@ export const AdminInvoices: React.FC = () => {
     } finally {
       setExportingKey(null);
       setDirectExportInvoice(null);
+      setDirectExportApprovalAssets(null);
     }
   };
 
@@ -1865,6 +1943,31 @@ export const AdminInvoices: React.FC = () => {
                                   </span>
                                 </div>
                               )}
+                              {(inv.approval?.stampApplied || inv.approval?.signatureApplied || inv.approval?.invalidatedDueToModification) && (
+                                <div className="mt-1 flex items-center gap-1 flex-wrap font-sans">
+                                  {inv.approval?.stampApplied && (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9.5px] font-bold">
+                                      <Stamp className="w-2.5 h-2.5" />
+                                      <span>Stamped</span>
+                                    </span>
+                                  )}
+                                  {inv.approval?.signatureApplied && (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[9.5px] font-bold">
+                                      <PenTool className="w-2.5 h-2.5" />
+                                      <span>Signed</span>
+                                    </span>
+                                  )}
+                                  {inv.approval?.invalidatedDueToModification && !inv.approval?.stampApplied && !inv.approval?.signatureApplied && (
+                                    <span
+                                      title={inv.approval.invalidatedReason || 'Modified after approval — re-approval required'}
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300 text-[9.5px] font-bold"
+                                    >
+                                      <AlertTriangle className="w-2.5 h-2.5" />
+                                      <span>Re-approve</span>
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </td>
                             <td className="py-3.5 px-4 max-w-[14rem]">
                               <Link
@@ -2059,6 +2162,11 @@ export const AdminInvoices: React.FC = () => {
               setActiveSubPageInvoiceKey(null);
             }}
             onOpenPayments={(inv) => openPaymentsPage(inv)}
+            onOrderUpdated={(updatedOrder) => {
+              setOrders((prev) =>
+                prev.map((o) => (o.orderId === updatedOrder.orderId ? { ...o, ...updatedOrder } : o))
+              );
+            }}
           />
         )}
 
@@ -2643,7 +2751,27 @@ export const AdminInvoices: React.FC = () => {
                 #{previewInvoice.invoiceId}
               </span>
               <div>
-                <div className="text-sm font-bold">A4 Invoice Preview</div>
+                <div className="text-sm font-bold flex items-center gap-2 flex-wrap">
+                  <span>A4 Invoice Preview</span>
+                  {previewInvoice.approval?.stampApplied && (
+                    <span
+                      data-testid="preview-stamped-badge"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 text-[10px] font-bold"
+                    >
+                      <Stamp className="w-3 h-3" />
+                      <span>Stamped</span>
+                    </span>
+                  )}
+                  {previewInvoice.approval?.signatureApplied && (
+                    <span
+                      data-testid="preview-signed-badge"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/40 text-[10px] font-bold"
+                    >
+                      <PenTool className="w-3 h-3" />
+                      <span>Signed</span>
+                    </span>
+                  )}
+                </div>
                 <div className="text-[11px] text-slate-400">
                   {previewInvoice.customerName || 'Draft Invoice'} · {previewInvoice.invoiceDate}
                 </div>
@@ -2651,6 +2779,61 @@ export const AdminInvoices: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              {/* Super Admin Independent Stamp & Sign Buttons */}
+              {isSuperAdmin && (
+                <>
+                  <button
+                    type="button"
+                    disabled={!previewInvoice._id || !!togglingApproval || !!exportingKey}
+                    onClick={() => handleToggleInvoiceApproval('stamp')}
+                    data-testid="invoice-preview-stamp-btn"
+                    title={
+                      !previewInvoice._id
+                        ? 'Save the invoice first before applying Company Stamp'
+                        : previewInvoice.approval?.stampApplied
+                          ? 'Click to remove Company Stamp from this invoice'
+                          : 'Apply Company Stamp to this invoice'
+                    }
+                    className={`px-3.5 py-2 rounded-md text-xs font-bold flex items-center gap-1.5 border shadow transition disabled:opacity-50 ${
+                      previewInvoice.approval?.stampApplied
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-400/60'
+                        : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+                    }`}
+                  >
+                    {togglingApproval === 'stamp' ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Stamp className="w-4 h-4" />
+                    )}
+                    <span>{previewInvoice.approval?.stampApplied ? 'Stamped ✓' : 'Stamp'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!previewInvoice._id || !!togglingApproval || !!exportingKey}
+                    onClick={() => handleToggleInvoiceApproval('signature')}
+                    data-testid="invoice-preview-sign-btn"
+                    title={
+                      !previewInvoice._id
+                        ? 'Save the invoice first before applying Authorized Signature'
+                        : previewInvoice.approval?.signatureApplied
+                          ? 'Click to remove Authorized Signature from this invoice'
+                          : 'Apply Authorized Signature to this invoice'
+                    }
+                    className={`px-3.5 py-2 rounded-md text-xs font-bold flex items-center gap-1.5 border shadow transition disabled:opacity-50 ${
+                      previewInvoice.approval?.signatureApplied
+                        ? 'bg-sky-600 hover:bg-sky-700 text-white border-sky-400/60'
+                        : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+                    }`}
+                  >
+                    {togglingApproval === 'signature' ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <PenTool className="w-4 h-4" />
+                    )}
+                    <span>{previewInvoice.approval?.signatureApplied ? 'Signed ✓' : 'Sign'}</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 disabled={
@@ -2714,6 +2897,51 @@ export const AdminInvoices: React.FC = () => {
             </div>
           </div>
 
+          {/* Approval status alerts inside Preview Modal (Never exported in PDF/Print) */}
+          {(previewApprovalError ||
+            previewApprovalNotice ||
+            (previewInvoice.approval?.invalidatedDueToModification &&
+              !previewInvoice.approval?.stampApplied &&
+              !previewInvoice.approval?.signatureApplied)) && (
+            <div
+              className="px-4 sm:px-6 py-2.5 bg-slate-900 border-b border-white/10 flex flex-col gap-1.5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {previewInvoice.approval?.invalidatedDueToModification &&
+                !previewInvoice.approval?.stampApplied &&
+                !previewInvoice.approval?.signatureApplied && (
+                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+                    <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                    <span>
+                      {previewInvoice.approval.invalidatedReason ||
+                        'Financial content was modified — previous stamp/signature approval was invalidated. Please review and manually reapply Stamp / Sign.'}
+                    </span>
+                  </div>
+                )}
+              {previewApprovalError && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-red-300">
+                  <span className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{previewApprovalError}</span>
+                  </span>
+                  <Link
+                    to="/admin/settings"
+                    className="underline text-amber-300 hover:text-amber-200 font-bold"
+                    onClick={() => setPreviewInvoice(null)}
+                  >
+                    Open Stamp &amp; Signature Settings →
+                  </Link>
+                </div>
+              )}
+              {previewApprovalNotice && (
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+                  <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                  <span>{previewApprovalNotice}</span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Scrollable A4 Paper Canvas */}
           <div
             className="flex-1 overflow-auto p-4 sm:p-8 flex justify-center items-start"
@@ -2724,6 +2952,7 @@ export const AdminInvoices: React.FC = () => {
                 ref={previewSheetRef}
                 invoice={previewInvoice}
                 businessInfo={businessInfo}
+                approvalAssets={previewApprovalAssets}
               />
             </div>
           </div>
@@ -2747,6 +2976,7 @@ export const AdminInvoices: React.FC = () => {
             ref={directExportRef}
             invoice={directExportInvoice}
             businessInfo={businessInfo}
+            approvalAssets={directExportApprovalAssets}
           />
         </div>
       )}

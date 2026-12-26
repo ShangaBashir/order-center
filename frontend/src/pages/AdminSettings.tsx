@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Save, CheckCircle2, DollarSign, Calculator, Database, Download, AlertCircle, RefreshCw, ToggleRight, Truck } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ShippingMethodManagerPanel } from '../components/ShippingMethodManager';
+import { CompanyStampSignatureSettings } from '../components/CompanyStampSignatureSettings';
+import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useFeatureFlags, FEATURE_FLAGS } from '../context/FeatureFlagsContext';
 import { settingsApi, AdminSiteSettings } from '../api';
@@ -12,6 +14,8 @@ import { Skeleton, SkeletonRegion } from '../components/skeleton';
 const OLD_LOCAL_RATE_KEY = 'ordercenter_setting_iqd_rate';
 
 export const AdminSettings: React.FC = () => {
+  const { user } = useAuth();
+  const isSuperAdmin = (user?.role || '').toLowerCase() === 'admin';
   const { usdToIqdRate, saveSettings, idPrefix, defaultCurrency } = useSettings();
   const { flags, apply } = useFeatureFlags();
 
@@ -255,6 +259,9 @@ export const AdminSettings: React.FC = () => {
           </div>
           <ShippingMethodManagerPanel />
         </div>
+
+        {/* COMPANY STAMP & AUTHORIZED SIGNATURE (MAIN / SUPER ADMIN ONLY) */}
+        {isSuperAdmin && <CompanyStampSignatureSettings />}
 
         {/* WEBSITE SECTIONS: owner on/off switches, no new release needed */}
         <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-6 space-y-4" data-testid="website-sections">

@@ -286,6 +286,69 @@ router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
   }
 });
 
+// 1b. GET /api/customers/:id - Retrieve & validate a single customer by unique customerId or _id
+router.get('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = decodeURIComponent(String(req.params.id || '')).trim();
+    if (!rawId) {
+      return res.status(400).json({ code: 'INVALID_CUSTOMER_ID', message: 'Customer ID is required.' });
+    }
+
+    let customer: any = null;
+    if (isDbConnected()) {
+      const escaped = rawId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const exactRegex = new RegExp(`^${escaped}$`, 'i');
+      const orClauses: any[] = [{ customerId: exactRegex }];
+      if (mongoose.Types.ObjectId.isValid(rawId)) {
+        orClauses.push({ _id: rawId });
+      }
+      customer = await Customer.findOne({ $or: orClauses }).lean();
+    } else {
+      const all = memoryStore.getAllCustomers();
+      const targetLower = rawId.toLowerCase();
+      customer =
+        all.find(
+          (c: any) =>
+            String(c.customerId || '').trim().toLowerCase() === targetLower ||
+            String(c._id || '').trim().toLowerCase() === targetLower
+        ) || null;
+    }
+
+    if (!customer) {
+      return res.status(404).json({
+        code: 'CUSTOMER_NOT_FOUND',
+        message: `Customer "${rawId}" was not found or has been deleted.`,
+      });
+    }
+
+    // Compute live order count and total spent using the same rule as GET /api/customers
+    const ordersList: any[] = isDbConnected()
+      ? await Order.find().lean()
+      : memoryStore.getAllOrders();
+    const custKey = normCustId(customer.customerId);
+    const custPhones = customerPhoneKeys(customer);
+    const custOrders = ordersList.filter((o: any) => {
+      const oCustKey = normCustId(o.customerId);
+      if (oCustKey) return oCustKey === custKey;
+      const op = phoneKey(o.phone);
+      return op.length >= 7 && custPhones.includes(op);
+    });
+    const totalOrders = custOrders.length;
+    const totalSpent = custOrders
+      .filter((o: any) => o.status !== 'Canceled')
+      .reduce((sum: number, o: any) => sum + (Number(o.totalPrice) || 0), 0);
+
+    return res.json({
+      ...customer,
+      totalOrders,
+      totalSpent,
+    });
+  } catch (err: any) {
+    console.error('Error fetching single customer:', err);
+    return res.status(500).json({ message: 'Error fetching customer record.' });
+  }
+});
+
 // 2. POST /api/customers - Create new customer
 router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
   try {

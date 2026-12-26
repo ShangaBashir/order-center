@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -9,13 +9,17 @@ import {
   ExternalLink,
   Loader2,
 } from 'lucide-react';
-import { AdminInvoice, AdminOrder, Customer, InvoiceItem, OrderProductItem } from '../types';
+import { AdminInvoice, AdminOrder, Customer, InvoiceItem, OrderAdditionalExpense, OrderProductItem } from '../types';
 import { phoneKey } from '../utils/phoneKey';
 import {
   DEFAULT_INVOICE_BUSINESS_INFO,
   InvoiceBusinessInfo,
 } from './InvoiceDocument';
 import { downloadInvoicePdf, printInvoiceElement } from '../utils/invoiceExport';
+import { AdditionalExpensesPanel } from './AdditionalExpensesPanel';
+import { useAuth } from '../context/AuthContext';
+import { useRealtimeOrders, RealtimeOrderEvent } from '../utils/realtime';
+import { orderApi } from '../api';
 
 const itemHasManualPricing = (it: InvoiceItem): boolean =>
   !it.sourceOrderId &&
@@ -34,12 +38,27 @@ interface InvoiceReportViewProps {
   businessInfo?: Partial<InvoiceBusinessInfo>;
   onBack: () => void;
   onOpenPayments: (invoice: AdminInvoice) => void;
+  onOrderUpdated?: (updatedOrder: AdminOrder) => void;
 }
 
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+const round6 = (n: number) => Math.round((Number(n) || 0) * 1_000_000) / 1_000_000;
 
-const fmtUsd = (n: number) =>
-  `$${round2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const fmtUsd = (n: number) => {
+  const num = round2(n);
+  const abs = Math.abs(num).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return num < 0 ? `-$${abs}` : `$${abs}`;
+};
+
+const fmtUsdPrecise = (n: number) => {
+  const num = Number(n) || 0;
+  const abs = Math.abs(num);
+  const s =
+    Math.abs(abs - Math.round(abs * 100) / 100) < 1e-6
+      ? abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  return num < 0 ? `-$${s}` : `$${s}`;
+};
 
 const fmtIqd = (n: number) => `${Math.round(Number(n) || 0).toLocaleString('en-US')} IQD`;
 
@@ -376,8 +395,8 @@ const estimateTextLines = (text: string, charsPerLine: number): number => {
     .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
 };
 
-const INTER_FONT = "'Inter', 'Segoe UI', Arial, sans-serif";
-const DOC_FONT = "'NRT Kurdish', 'NRT', 'Inter', 'Segoe UI', Tahoma, sans-serif";
+const INTER_FONT = "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif";
+const DOC_FONT = "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Tahoma, sans-serif";
 
 const sectionHeadingStyle: React.CSSProperties = {
   fontSize: '12px',
@@ -599,10 +618,34 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
   businessInfo,
   onBack,
   onOpenPayments,
+  onOrderUpdated,
 }) => {
+  const { user } = useAuth();
+  const isSuperAdmin = (user?.role || '').toLowerCase() === 'admin';
   const reportDocRef = useRef<HTMLDivElement>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [printingReport, setPrintingReport] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [orderOverrides, setOrderOverrides] = useState<Record<string, AdminOrder>>({});
+
+  const effectiveOrders = useMemo(
+    () => orders.map((o) => orderOverrides[o.orderId] || o),
+    [orders, orderOverrides]
+  );
+
+  const handleOrderUpdated = useCallback(
+    (updatedOrder: AdminOrder) => {
+      if (!updatedOrder?.orderId) return;
+      setOrderOverrides((prev) => ({
+        ...prev,
+        [updatedOrder.orderId]: updatedOrder,
+      }));
+      if (onOrderUpdated) {
+        onOrderUpdated(updatedOrder);
+      }
+    },
+    [onOrderUpdated]
+  );
 
   const biz: InvoiceBusinessInfo = {
     ...DEFAULT_INVOICE_BUSINESS_INFO,
@@ -643,7 +686,7 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
 
     for (const item of invoice.items || []) {
       if (item.sourceOrderId) {
-        const match = orders.find((o) => o.orderId.toLowerCase() === item.sourceOrderId!.toLowerCase());
+        const match = effectiveOrders.find((o) => o.orderId.toLowerCase() === item.sourceOrderId!.toLowerCase());
         if (match) {
           foundMap.set(match.orderId, match);
         }
@@ -654,7 +697,7 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
     const pKey = phoneKey(invoice.customerPhone || matchedCustomer?.phone);
     const nKey = (invoice.customerName || '').trim().toLowerCase();
 
-    const customerOrders = orders.filter((ord) => {
+    const customerOrders = effectiveOrders.filter((ord) => {
       const ordCid = (ord.customerId || '').trim().toLowerCase();
       if (cidKey && ordCid && ordCid === cidKey) return true;
       const ordP = phoneKey(ord.phone);
@@ -678,7 +721,32 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
     }
 
     return Array.from(foundMap.values());
-  }, [invoice, orders, matchedCustomer]);
+  }, [invoice, effectiveOrders, matchedCustomer]);
+
+  // Cross-device sync: when another Admin session adds/edits/deletes an additional expense on any linked order,
+  // re-fetch that order's expenses through the authenticated Admin-only endpoint.
+  useRealtimeOrders(
+    useCallback(
+      (event: RealtimeOrderEvent) => {
+        if (!isSuperAdmin || event.type !== 'ORDER_UPDATED' || !event.orderId) return;
+        const target = linkedOrders.find((o) => o.orderId.toLowerCase() === event.orderId.toLowerCase());
+        if (!target) return;
+        orderApi
+          .getOrderExpenses(target.orderId)
+          .then((res) => {
+            handleOrderUpdated({
+              ...target,
+              additionalExpenses: res.expenses || [],
+              additionalExpensesAudit: res.auditHistory || [],
+            });
+          })
+          .catch(() => {
+            // Ignore transient sync fetch errors
+          });
+      },
+      [isSuperAdmin, linkedOrders, handleOrderUpdated]
+    )
+  );
 
   // Normalize manually added invoice items that carry Add-Order pricing details
   const manualPricingLines = useMemo<NormalizedOrderLine[]>(() => {
@@ -784,10 +852,38 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
         ? 100
         : 0;
 
-  const hasCostBasis = linkedOrders.length > 0 || manualPricingLines.length > 0;
-  // Critical Accounting Rule: Refund reduces invoice profit ONCE (never double-subtracted)
-  const netProfitUsd = round2(invoiceNetUsd - orderFinancials.totalCostUsd - totalRefundedUsd);
-  const netProfitIqd = Math.round(invoiceNetIqd - orderFinancials.totalCostIqd - totalRefundedIqd);
+  // Aggregate Additional Expenses independently in USD & IQD using each expense's saved values
+  // (never re-converting combined totals with a single global rate, and never double-counting USD + IQD)
+  const additionalExpenseTotals = useMemo(() => {
+    let usd = 0;
+    let iqd = 0;
+    let count = 0;
+    for (const ord of linkedOrders) {
+      const list: OrderAdditionalExpense[] = Array.isArray(ord.additionalExpenses) ? ord.additionalExpenses : [];
+      for (const exp of list) {
+        usd += Number(exp.amountUsd) || 0;
+        iqd += Number(exp.amountIqd) || 0;
+        count += 1;
+      }
+    }
+    return {
+      totalUsd: round6(usd),
+      totalUsdDisplay: round2(usd),
+      totalIqd: Math.round(iqd),
+      count,
+    };
+  }, [linkedOrders]);
+
+  const actualTotalCostUsd = round6(orderFinancials.totalCostUsd + additionalExpenseTotals.totalUsd);
+  const actualTotalCostIqd = Math.round(orderFinancials.totalCostIqd + additionalExpenseTotals.totalIqd);
+
+  const hasCostBasis =
+    linkedOrders.length > 0 || manualPricingLines.length > 0 || additionalExpenseTotals.count > 0;
+  // Critical Accounting Rule:
+  // Actual Total Cost = Original Cost + Total Additional Expenses (independently in USD & IQD)
+  // Final Net Profit = Original Profit - Total Additional Expenses (minus customer refunds ONCE; supports negative profit)
+  const netProfitUsd = round6(invoiceNetUsd - actualTotalCostUsd - totalRefundedUsd);
+  const netProfitIqd = Math.round(invoiceNetIqd - actualTotalCostIqd - totalRefundedIqd);
   const adjustedRevenueUsd = Math.max(0, round2(invoiceNetUsd - totalRefundedUsd));
   const profitMarginPct =
     adjustedRevenueUsd > 0 && hasCostBasis ? Math.round((netProfitUsd / adjustedRevenueUsd) * 1000) / 10 : null;
@@ -813,11 +909,14 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
   const handleDownloadPdf = async () => {
     if (!reportDocRef.current || exportingPdf) return;
     setExportingPdf(true);
+    setExportError(null);
     try {
       const safeCustomer = (invoice.customerName || 'customer')
         .replace(/[^\w\u0600-\u06FF-]+/g, '_')
         .slice(0, 32);
       await downloadInvoicePdf(reportDocRef.current, `Report_${invoice.invoiceId}_${safeCustomer}.pdf`);
+    } catch (err: any) {
+      setExportError(err?.message || 'Failed to download report PDF.');
     } finally {
       setExportingPdf(false);
     }
@@ -867,7 +966,7 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
               </div>
             </div>
 
-            {/* Box 2: Total Cost */}
+            {/* Box 2: Actual Total Cost (Original Cost + Additional Expenses) */}
             <div
               style={{
                 backgroundColor: '#f2f2f2',
@@ -876,14 +975,20 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
               }}
             >
               <div style={{ fontSize: '10px', fontWeight: 700, color: '#555555', textTransform: 'uppercase' }}>
-                Total Cost (Orders &amp; Manual)
+                {additionalExpenseTotals.count > 0 ? 'Actual Total Cost (Incl. Add\'l Exp.)' : 'Total Cost (Orders & Manual)'}
               </div>
               <div style={{ fontSize: '15px', fontWeight: 800, color: '#7a1c24', marginTop: '3px', lineHeight: 1.2 }}>
-                {fmtUsd(orderFinancials.totalCostUsd)}
+                {fmtUsd(actualTotalCostUsd)}
               </div>
-              <div style={{ fontSize: '10.5px', color: '#555555', marginTop: '2px' }}>
-                {fmtIqd(orderFinancials.totalCostIqd)} · Prod {fmtUsd(orderFinancials.productCostUsd)} / Ship{' '}
+              <div style={{ fontSize: '10.2px', color: '#555555', marginTop: '2px', lineHeight: 1.35 }}>
+                {fmtIqd(actualTotalCostIqd)} · Prod {fmtUsd(orderFinancials.productCostUsd)} / Ship{' '}
                 {fmtUsd(orderFinancials.shippingCostUsd)}
+                {additionalExpenseTotals.count > 0 && (
+                  <div style={{ color: '#9a3412', fontWeight: 700 }}>
+                    + Add&apos;l Expenses ({additionalExpenseTotals.count}): {fmtUsd(additionalExpenseTotals.totalUsd)} (
+                    {fmtIqd(additionalExpenseTotals.totalIqd)})
+                  </div>
+                )}
               </div>
             </div>
 
@@ -921,7 +1026,7 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
               )}
             </div>
 
-            {/* Box 4: Net Profit */}
+            {/* Box 4: Final Net Profit */}
             <div
               style={{
                 backgroundColor: '#f2f2f2',
@@ -930,7 +1035,9 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
               }}
             >
               <div style={{ fontSize: '10px', fontWeight: 700, color: '#555555', textTransform: 'uppercase' }}>
-                Net Profit (Admin){totalRefundedUsd > 0 ? ' · After Refunds' : ''}
+                Final Net Profit (Admin)
+                {additionalExpenseTotals.count > 0 ? ' · After Expenses' : ''}
+                {totalRefundedUsd > 0 ? ' · After Refunds' : ''}
               </div>
               <div
                 style={{
@@ -943,7 +1050,7 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
               >
                 {hasCostBasis ? fmtUsd(netProfitUsd) : 'N/A'}
               </div>
-              <div style={{ fontSize: '10.5px', color: '#555555', marginTop: '2px' }}>
+              <div style={{ fontSize: '10.5px', color: hasCostBasis && netProfitIqd < 0 ? '#b91c1c' : '#555555', marginTop: '2px' }}>
                 {hasCostBasis
                   ? `${fmtIqd(netProfitIqd)}${profitMarginPct !== null ? ` · Margin ${profitMarginPct}%` : ''}`
                   : 'No cost basis linked'}
@@ -1731,23 +1838,31 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
       }
     }
 
-    // 5B. Linked Orders — Full Cost vs. Sell, Profit, Notes & Status Timeline
+    // 5B. Linked Orders — Full Cost vs. Sell, Additional Expenses, Profit, Notes & Status Timeline
     for (const ord of linkedOrders) {
       const lines = normalizeOrderLines(ord, baseRate);
-      const ordCostUsd = round2(lines.reduce((s, l) => s + l.totalCostUsd, 0));
-      const ordCostIqd = Math.round(lines.reduce((s, l) => s + l.totalCostIqd, 0));
+      const ordBaseCostUsd = round6(lines.reduce((s, l) => s + l.totalCostUsd, 0));
+      const ordBaseCostIqd = Math.round(lines.reduce((s, l) => s + l.totalCostIqd, 0));
+      const ordExpenses: OrderAdditionalExpense[] = Array.isArray(ord.additionalExpenses)
+        ? ord.additionalExpenses
+        : [];
+      const ordExpUsd = round6(ordExpenses.reduce((s, e) => s + (Number(e.amountUsd) || 0), 0));
+      const ordExpIqd = Math.round(ordExpenses.reduce((s, e) => s + (Number(e.amountIqd) || 0), 0));
+      const ordCostUsd = round6(ordBaseCostUsd + ordExpUsd);
+      const ordCostIqd = Math.round(ordBaseCostIqd + ordExpIqd);
       const ordSellUsd = round2(lines.reduce((s, l) => s + l.totalSellUsd, 0));
       const ordSellIqd = Math.round(lines.reduce((s, l) => s + l.totalSellIqd, 0));
-      const ordProfitUsd = round2(ordSellUsd - ordCostUsd);
+      const ordProfitUsd = round6(ordSellUsd - ordCostUsd);
       const ordProfitIqd = Math.round(ordSellIqd - ordCostIqd);
 
       for (let start = 0; start < lines.length; start += COST_CHUNK_SIZE) {
         const chunk = lines.slice(start, start + COST_CHUNK_SIZE);
         const isLast = start + COST_CHUNK_SIZE >= lines.length;
+        const expSectionHeight = isLast && ordExpenses.length > 0 ? 46 + ordExpenses.length * 24 : 0;
 
         list.push({
           id: `order-${ord.orderId}-${start}`,
-          estimatedHeight: 82 + chunk.length * 48 + (isLast ? 62 : 0),
+          estimatedHeight: 82 + chunk.length * 48 + (isLast ? 68 + expSectionHeight : 0),
           render: () => (
             <div dir="ltr" style={{ marginTop: '14px', fontFamily: INTER_FONT }}>
               {/* Order Header Bar */}
@@ -1809,24 +1924,112 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
 
               {renderCostBreakdownTable(chunk, start)}
 
+              {/* Internal Additional Expenses Breakdown (Admin Report & PDF Only — Never on Customer Invoice) */}
+              {isLast && ordExpenses.length > 0 && (
+                <div
+                  style={{
+                    marginTop: '7px',
+                    border: '1px solid #fed7aa',
+                    backgroundColor: '#fffbeb',
+                    padding: '6px 8px',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      fontSize: '9.5px',
+                      fontWeight: 700,
+                      color: '#9a3412',
+                      textTransform: 'uppercase',
+                      marginBottom: '4px',
+                    }}
+                  >
+                    <span>Additional Expenses ({ordExpenses.length}) — Internal Only</span>
+                    <span>
+                      Total: {fmtUsd(ordExpUsd)} / {fmtIqd(ordExpIqd)}
+                    </span>
+                  </div>
+                  <table
+                    style={{
+                      width: '100%',
+                      borderCollapse: 'collapse',
+                      fontSize: '9.5px',
+                      backgroundColor: '#ffffff',
+                    }}
+                  >
+                    <thead>
+                      <tr style={{ backgroundColor: '#fef3c7', color: '#78350f', textAlign: 'left' }}>
+                        <th style={{ padding: '3px 6px', border: '1px solid #fde68a', width: '32px' }}>#</th>
+                        <th style={{ padding: '3px 6px', border: '1px solid #fde68a' }}>Expense ($)</th>
+                        <th style={{ padding: '3px 6px', border: '1px solid #fde68a' }}>Expense (IQD)</th>
+                        <th style={{ padding: '3px 6px', border: '1px solid #fde68a' }}>Applied Rate</th>
+                        <th style={{ padding: '3px 6px', border: '1px solid #fde68a' }}>Note</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ordExpenses.map((exp, eIdx) => (
+                        <tr key={exp.id || eIdx}>
+                          <td style={{ padding: '3px 6px', border: '1px solid #fde68a', fontWeight: 700, color: '#9a3412' }}>
+                            #{eIdx + 1}
+                          </td>
+                          <td style={{ padding: '3px 6px', border: '1px solid #fde68a', fontWeight: 700, color: '#7a1c24' }}>
+                            {fmtUsdPrecise(exp.amountUsd)}
+                          </td>
+                          <td style={{ padding: '3px 6px', border: '1px solid #fde68a', fontWeight: 700, color: '#222222' }}>
+                            {fmtIqd(exp.amountIqd)}
+                          </td>
+                          <td style={{ padding: '3px 6px', border: '1px solid #fde68a', color: '#555555' }}>
+                            1 USD = {Number(exp.exchangeRate || baseRate).toLocaleString('en-US')} IQD
+                          </td>
+                          <td
+                            dir="auto"
+                            style={{
+                              padding: '3px 6px',
+                              border: '1px solid #fde68a',
+                              color: '#333333',
+                              fontFamily: DOC_FONT,
+                            }}
+                          >
+                            {exp.note || '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
               {isLast && (
                 <div
                   style={{
                     marginTop: '7px',
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gridTemplateColumns: ordExpenses.length > 0 ? 'repeat(4, 1fr)' : 'repeat(3, 1fr)',
                     gap: '6px',
                   }}
                 >
                   <div style={{ backgroundColor: '#f2f2f2', padding: '6px 10px' }}>
                     <div style={{ fontSize: '9px', fontWeight: 700, color: '#666666', textTransform: 'uppercase' }}>
-                      Order Total Cost
+                      {ordExpenses.length > 0 ? 'Order Actual Cost' : 'Order Total Cost'}
                     </div>
                     <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#7a1c24', marginTop: '2px' }}>
                       {fmtUsd(ordCostUsd)}
                     </div>
                     <div style={{ fontSize: '9.5px', color: '#555555' }}>{fmtIqd(ordCostIqd)}</div>
                   </div>
+                  {ordExpenses.length > 0 && (
+                    <div style={{ backgroundColor: '#fff7ed', borderLeft: '3px solid #c2410c', padding: '6px 10px' }}>
+                      <div style={{ fontSize: '9px', fontWeight: 700, color: '#9a3412', textTransform: 'uppercase' }}>
+                        Additional Expenses
+                      </div>
+                      <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#c2410c', marginTop: '2px' }}>
+                        {fmtUsd(ordExpUsd)}
+                      </div>
+                      <div style={{ fontSize: '9.5px', color: '#7c2d12' }}>{fmtIqd(ordExpIqd)}</div>
+                    </div>
+                  )}
                   <div style={{ backgroundColor: '#f2f2f2', padding: '6px 10px' }}>
                     <div style={{ fontSize: '9px', fontWeight: 700, color: '#666666', textTransform: 'uppercase' }}>
                       Order Total Sell
@@ -1836,8 +2039,21 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
                     </div>
                     <div style={{ fontSize: '9.5px', color: '#555555' }}>{fmtIqd(ordSellIqd)}</div>
                   </div>
-                  <div style={{ backgroundColor: '#f2f2f2', borderLeft: '3px solid #166534', padding: '6px 10px' }}>
-                    <div style={{ fontSize: '9px', fontWeight: 700, color: '#166534', textTransform: 'uppercase' }}>
+                  <div
+                    style={{
+                      backgroundColor: '#f2f2f2',
+                      borderLeft: `3px solid ${ordProfitUsd >= 0 ? '#166534' : '#b91c1c'}`,
+                      padding: '6px 10px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '9px',
+                        fontWeight: 700,
+                        color: ordProfitUsd >= 0 ? '#166534' : '#b91c1c',
+                        textTransform: 'uppercase',
+                      }}
+                    >
                       Order Net Profit
                     </div>
                     <div
@@ -1850,7 +2066,9 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
                     >
                       {fmtUsd(ordProfitUsd)}
                     </div>
-                    <div style={{ fontSize: '9.5px', color: '#555555' }}>{fmtIqd(ordProfitIqd)}</div>
+                    <div style={{ fontSize: '9.5px', color: ordProfitIqd < 0 ? '#b91c1c' : '#555555' }}>
+                      {fmtIqd(ordProfitIqd)}
+                    </div>
                   </div>
                 </div>
               )}
@@ -2034,8 +2252,15 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
     invoiceDiscountUsd,
     invoiceDiscountIqd,
     orderFinancials,
+    additionalExpenseTotals,
+    actualTotalCostUsd,
+    actualTotalCostIqd,
     totalPaidUsd,
     totalPaidIqd,
+    totalRefundedUsd,
+    totalRefundedIqd,
+    netPaymentsRetainedUsd,
+    netPaymentsRetainedIqd,
     remainingUsd,
     remainingIqd,
     isPaid,
@@ -2058,6 +2283,17 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Top Action Toolbar (Admin Controls — Hidden When Printing) */}
+      {exportError && (
+        <div
+          role="alert"
+          className="p-3 bg-red-50 border border-red-200 text-red-800 text-xs font-semibold rounded-lg flex items-center justify-between gap-2 print:hidden"
+        >
+          <span>{exportError}</span>
+          <button type="button" onClick={() => setExportError(null)} className="underline text-red-700 font-bold">
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-sm print:hidden">
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -2132,6 +2368,19 @@ export const InvoiceReportView: React.FC<InvoiceReportViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Super Admin Interactive Additional Expenses Panel (Dual-Currency + Independent Manual Rates; Print-Hidden) */}
+      <AdditionalExpensesPanel
+        linkedOrders={linkedOrders}
+        defaultExchangeRate={baseRate}
+        isSuperAdmin={isSuperAdmin}
+        totalAdditionalExpensesUsd={additionalExpenseTotals.totalUsd}
+        totalAdditionalExpensesIqd={additionalExpenseTotals.totalIqd}
+        updatedNetProfitUsd={netProfitUsd}
+        updatedNetProfitIqd={netProfitIqd}
+        hasCostBasis={hasCostBasis}
+        onOrderUpdated={handleOrderUpdated}
+      />
 
       {/* Exact A4 Report Sheets (Same Design, Size A4 794x1123px, and Elements as InvoiceDocument) */}
       <div className="w-full overflow-x-auto pb-6">

@@ -73,6 +73,8 @@ export interface OrderData {
   internalNote?: string;
   notes?: string;
   exchangeRate?: number;
+  additionalExpenses?: any[];
+  additionalExpensesAudit?: any[];
   createdAt: string;
   updatedAt: string;
 }

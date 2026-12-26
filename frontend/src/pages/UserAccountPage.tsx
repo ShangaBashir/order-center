@@ -5,12 +5,12 @@ import {
   LogOut, ArrowRight, Check, Copy, Sparkles,
   Clock, Truck, AlertCircle, CheckCircle2,
   X, MapPin, Search, ExternalLink,
-  MessageCircle, Lock, Plus, Pencil
+  MessageCircle, Lock, Plus, Pencil, FileText, Download, Stamp, PenTool
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { orderApi, linkRequestApi, LinkRequestInfo } from '../api';
+import { orderApi, linkRequestApi, invoiceApi, LinkRequestInfo } from '../api';
 import { LinkRequestStatus } from '../components/LinkRequestStatus';
-import { AdminOrder, Customer } from '../types';
+import { AdminInvoice, AdminOrder, Customer } from '../types';
 import { formatPhoneNumber, formatOrderPrice, normalizeDigits } from '../utils/formatters';
 import { useLocalDates, historyNote } from '../utils/localDates';
 import { fmt, statusLabel, placeLabel, waLink } from '../utils/customerText';
@@ -93,6 +93,10 @@ export const UserAccountPage: React.FC = () => {
 
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
+  const [myInvoices, setMyInvoices] = useState<AdminInvoice[]>([]);
+  const [loadingInvoices, setLoadingInvoices] = useState(false);
+  const [downloadingInvoiceId, setDownloadingInvoiceId] = useState<string | null>(null);
+  const [invoiceDownloadError, setInvoiceDownloadError] = useState('');
   const [copiedId, setCopiedId] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
 
@@ -153,6 +157,44 @@ export const UserAccountPage: React.FC = () => {
       refreshFromServer();
     }
   }, [loading, isAuthenticated, user?.customerId, refreshFromServer]);
+
+  // Load authorized customer's own invoices for "My Invoices" PDF download
+  useEffect(() => {
+    if (loading || !isAuthenticated || !user?.customerId) {
+      setMyInvoices([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingInvoices(true);
+    invoiceApi
+      .getMyInvoices()
+      .then((list) => {
+        if (!cancelled) setMyInvoices(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (!cancelled) setMyInvoices([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingInvoices(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, isAuthenticated, user?.customerId]);
+
+  const handleDownloadMyInvoice = async (inv: AdminInvoice) => {
+    const key = inv._id || inv.invoiceId;
+    if (!key || downloadingInvoiceId) return;
+    setDownloadingInvoiceId(key);
+    setInvoiceDownloadError('');
+    try {
+      await invoiceApi.downloadMyInvoicePdf(key, inv.invoiceId);
+    } catch (err: any) {
+      setInvoiceDownloadError(err?.message || 'Could not download invoice PDF.');
+    } finally {
+      setDownloadingInvoiceId(null);
+    }
+  };
 
   // The own Customer ID request; while it waits, check every 15 seconds so an approval shows up
   const loadLinkRequest = useCallback(async () => {
@@ -866,8 +908,9 @@ export const UserAccountPage: React.FC = () => {
               </div>
             </div>
 
-            {/* ─── ORDERS SECTION: Strictly for Verified Customers ─── */}
+            {/* ─── ORDERS & INVOICES SECTION: Strictly for Verified Customers ─── */}
             {isVerifiedCustomer ? (
+            <div>
             <div className="rounded-2xl bg-white p-6 border border-slate-200 shadow-sm space-y-4">
               {/* Header: Title + Search Bar + Track by Number */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
@@ -1135,6 +1178,103 @@ export const UserAccountPage: React.FC = () => {
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* AUTHORIZED CUSTOMER "MY INVOICES" SECTION — DOWNLOAD EXACT APPROVED PDF */}
+            <div className="rounded-2xl bg-white p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4 mt-5" data-testid="customer-my-invoices">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-xl bg-amber-50 text-[#711612] border border-[#D4AF37]/40">
+                    <FileText className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">My Invoices ({myInvoices.length})</h3>
+                    <p className="text-[11px] text-slate-500">
+                      Download your official approved PDF invoices (including company stamp &amp; authorized signature when applied).
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {invoiceDownloadError && (
+                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{invoiceDownloadError}</span>
+                </div>
+              )}
+
+              {loadingInvoices ? (
+                <div className="py-6 text-center text-xs text-slate-500">Loading your invoices...</div>
+              ) : myInvoices.length === 0 ? (
+                <div className="p-6 text-center bg-slate-50/70 rounded-xl border border-dashed border-slate-200 text-xs text-slate-500">
+                  No invoices have been issued for your account yet.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {myInvoices.map((inv) => {
+                    const invKey = inv._id || inv.invoiceId;
+                    const netTotal = Math.max(0, (inv.subtotalUsd || 0) - (inv.discountUsd || 0));
+                    const isPaid = (inv.remainingBalanceUsd || 0) <= 0 && (netTotal > 0 || (inv.advancePaymentUsd || 0) > 0);
+                    return (
+                      <div
+                        key={invKey}
+                        className="p-3.5 rounded-xl border border-slate-200 hover:border-[#711612]/30 transition bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span dir="ltr" className="px-2 py-0.5 rounded bg-amber-50 border border-[#D4AF37]/50 text-[#711612] font-mono font-extrabold text-xs">
+                              #{inv.invoiceId}
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-500">{inv.invoiceDate}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                isPaid
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {isPaid ? 'Paid' : `Due: $${(inv.remainingBalanceUsd || 0).toFixed(2)}`}
+                            </span>
+                            {inv.approval?.stampApplied && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                                <Stamp className="w-3 h-3" />
+                                <span>Stamped</span>
+                              </span>
+                            )}
+                            {inv.approval?.signatureApplied && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold">
+                                <PenTool className="w-3 h-3" />
+                                <span>Signed</span>
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-600">
+                            <span>{inv.items?.length || 0} item(s)</span>
+                            <span className="mx-1.5 text-slate-300">·</span>
+                            <span className="font-bold text-slate-900" dir="ltr">Total: ${netTotal.toFixed(2)}</span>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={downloadingInvoiceId === invKey}
+                          onClick={() => handleDownloadMyInvoice(inv)}
+                          data-testid={`customer-download-invoice-${inv.invoiceId}`}
+                          className="min-h-[38px] px-4 py-2 rounded-xl bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition disabled:opacity-60 flex-shrink-0"
+                        >
+                          {downloadingInvoiceId === invKey ? (
+                            <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5 text-[#D4AF37]" />
+                          )}
+                          <span>{downloadingInvoiceId === invKey ? 'Preparing PDF...' : 'Download PDF'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
             </div>
             ) : (
               /* Standard User Card: Orders & Status Tracking Locked */

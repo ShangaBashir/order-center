@@ -18,6 +18,8 @@ import {
 } from '../utils/mailer';
 import {
   notifyActiveMembersOnNewOrder,
+  notifyAssignedMemberOnOrderRequestUpdated,
+  notifyAdminOnMemberSubmissionUpdated,
   MemberOrderWhatsAppSummary,
 } from '../services/memberOrderNotificationService';
 import {
@@ -122,10 +124,15 @@ const orderIdFilter = (rawId: string) => {
 
 const sanitizeOrderForRole = (order: any, role: string) => {
   const plain = typeof order.toObject === 'function' ? order.toObject() : { ...order };
-  if (role === 'admin' || role === 'staff') {
+  if (role === 'admin') {
     return plain;
   }
-  // Members must not see internal administrative or customer contact fields
+  if (role === 'staff') {
+    // Staff sees operational order details & lastEditedAt, but complete editHistory is Super Admin only
+    const { editHistory: _hiddenHistory, ...staffSafe } = plain;
+    return staffSafe;
+  }
+  // Members must not see internal administrative, complete editHistory, or customer contact fields
   const {
     createdById,
     createdByName,
@@ -133,6 +140,7 @@ const sanitizeOrderForRole = (order: any, role: string) => {
     reviewedById,
     reviewedByName,
     activityLog,
+    editHistory,
     contactName,
     contactPhone,
     socialMediaLink,
@@ -140,6 +148,51 @@ const sanitizeOrderForRole = (order: any, role: string) => {
   } = plain;
   return memberSafe;
 };
+
+// Per-order async mutex for concurrent edit protection (prevents lost updates & duplicate edits)
+const memberOrderEditLocks = new Map<string, Promise<void>>();
+async function withMemberOrderEditLock<T>(orderKey: string, fn: () => Promise<T>): Promise<T> {
+  const key = String(orderKey);
+  const prev = memberOrderEditLocks.get(key) || Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const chained = prev.then(() => next);
+  memberOrderEditLocks.set(key, chained);
+
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (memberOrderEditLocks.get(key) === chained) {
+      memberOrderEditLocks.delete(key);
+    }
+  }
+}
+
+function summarizeAuditValue(key: string, val: any): any {
+  if (key === 'photo' || key === 'proofImage') {
+    if (!val) return '(none)';
+    const s = String(val);
+    return s.startsWith('data:image/')
+      ? `[Image (${Math.round(s.length / 1024)} KB, #${crypto.createHash('sha256').update(s).digest('hex').slice(0, 8)})]`
+      : s.slice(0, 120);
+  }
+  if (key === 'additionalPhotos') {
+    const arr = Array.isArray(val) ? val : [];
+    return `${arr.length} additional image(s)`;
+  }
+  return val;
+}
+
+function buildPublicMemberOrderUrl(req: AuthRequest, orderCode: string): string {
+  const envBase = String(process.env.FRONTEND_URL || process.env.PUBLIC_SITE_URL || '').trim().replace(/\/+$/, '');
+  const originHeader = String(req.get('origin') || '').trim().replace(/\/+$/, '');
+  const base = envBase || originHeader || 'https://ordercenteriq.com';
+  return `${base}/admin/members/orders?search=${encodeURIComponent(orderCode)}`;
+}
 
 const isFinishedStatus = (status?: string) => status === 'Completed' || status === 'Cancelled';
 
@@ -1345,9 +1398,31 @@ router.get('/', requireDashboardRoles('admin', 'staff', 'member'), async (req: A
 // 4. POST /api/member-orders - Create order (Admin & Staff only; open to all members or optional assignee)
 router.post('/', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
   try {
-    const { photo, link, note, assignedMemberId, contactName, contactPhone, socialMediaLink } = req.body;
+    const {
+      photo,
+      additionalPhotos,
+      productName,
+      specifications,
+      quantity,
+      link,
+      note,
+      assignedMemberId,
+      contactName,
+      contactPhone,
+      socialMediaLink,
+    } = req.body;
     const cleanMemberId = String(assignedMemberId || '').trim();
     const cleanPhoto = String(photo || '').trim();
+    const cleanAdditionalPhotos = Array.isArray(additionalPhotos)
+      ? additionalPhotos.map((p: any) => String(p || '').trim()).filter(Boolean).slice(0, 10)
+      : [];
+    const cleanProductName = String(productName || '').trim();
+    const cleanSpecifications = String(specifications || '').trim();
+    const rawQty = quantity !== undefined && quantity !== null && String(quantity).trim() !== '' ? Number(quantity) : 1;
+    if (!Number.isFinite(rawQty) || rawQty <= 0) {
+      return res.status(400).json({ message: 'Quantity must be a positive number.' });
+    }
+    const cleanQuantity = Math.round(rawQty * 1000) / 1000;
     const rawLink = String(link || '').trim();
     const cleanLink = rawLink && !/^https?:\/\//i.test(rawLink) ? `https://${rawLink}` : rawLink;
     const cleanNote = String(note || '').trim();
@@ -1400,6 +1475,10 @@ router.post('/', requireDashboardRoles('admin', 'staff'), async (req: AuthReques
       const doc = new MemberOrder({
         orderCode,
         photo: cleanPhoto,
+        additionalPhotos: cleanAdditionalPhotos,
+        productName: cleanProductName,
+        specifications: cleanSpecifications,
+        quantity: cleanQuantity,
         link: cleanLink,
         note: cleanNote,
         contactName: cleanContactName,
@@ -1422,12 +1501,18 @@ router.post('/', requireDashboardRoles('admin', 'staff'), async (req: AuthReques
         rewardAmount: 0,
         rewardGranted: false,
         rewardMonth: '',
+        editVersion: 1,
+        editHistory: [],
         activityLog: [activity],
       });
       created = (await doc.save()).toObject();
     } else {
       created = memberStore.createOrder({
         photo: cleanPhoto,
+        additionalPhotos: cleanAdditionalPhotos,
+        productName: cleanProductName,
+        specifications: cleanSpecifications,
+        quantity: cleanQuantity,
         link: cleanLink,
         note: cleanNote,
         contactName: cleanContactName,
@@ -1984,7 +2069,17 @@ router.post('/:id/submit', requireDashboardRoles('staff', 'member'), async (req:
     const memberName = String(req.user?.name || req.user?.email || 'Member');
     const rawId = String(req.params.id || '').trim();
 
-    const { price, weight, cbm, note } = req.body;
+    const {
+      price,
+      weight,
+      cbm,
+      note,
+      supplierName,
+      supplierLink,
+      shippingInfo,
+      specifications,
+      proofImage,
+    } = req.body;
 
     if (
       price === undefined || price === null || String(price).trim() === '' ||
@@ -2010,11 +2105,19 @@ router.post('/:id/submit', requireDashboardRoles('staff', 'member'), async (req:
       });
     }
 
+    const rawSupLink = String(supplierLink || '').trim();
+    const cleanSupLink = rawSupLink && !/^https?:\/\//i.test(rawSupLink) ? `https://${rawSupLink}` : rawSupLink;
+
     const submittedForm = {
       price: numPrice,
       weight: numWeight,
       cbm: numCbm,
       note: String(note || '').trim(),
+      supplierName: String(supplierName || '').trim(),
+      supplierLink: cleanSupLink,
+      shippingInfo: String(shippingInfo || '').trim(),
+      specifications: String(specifications || '').trim(),
+      proofImage: String(proofImage || '').trim(),
     };
 
     const now = new Date().toISOString();
@@ -2094,6 +2197,627 @@ router.post('/:id/submit', requireDashboardRoles('staff', 'member'), async (req:
     return res.json(sanitizeOrderForRole(updated, actorRole));
   } catch (err: any) {
     return res.status(500).json({ message: 'Failed to submit order form: ' + err.message });
+  }
+});
+
+// 6B. PUT /api/member-orders/:id/request - Edit original order request (Super Admin OR original creator)
+// Preserves orderCode, createdAt, assignments, commissions, rewards, and balances.
+// Enforces status protection, optimistic concurrency locking, full edit history, and member update notification.
+router.put('/:id/request', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+  const rawId = String(req.params.id || '').trim();
+  const actorRole = getEffectiveRole(req.user) as 'admin' | 'staff';
+  const actorId = String(req.user?.id || '');
+  const actorName = String(req.user?.name || req.user?.email || (actorRole === 'admin' ? 'Super Admin' : 'Staff'));
+
+  try {
+    const result = await withMemberOrderEditLock(rawId, async () => {
+      const existing: any = isDbConnected()
+        ? await MemberOrder.findOne(orderIdFilter(rawId)).lean()
+        : memberStore.getOrderById(rawId);
+
+      if (!existing) {
+        return { statusCode: 404, error: 'Order not found.' };
+      }
+
+      // Role-based ownership enforcement:
+      // Super Admin can edit all requests; Staff can ONLY edit their own originally created requests.
+      const isCreator = String(existing.createdById || '') === actorId;
+      if (actorRole !== 'admin' && !isCreator) {
+        return {
+          statusCode: 403,
+          error: 'Access denied. Only the Super Admin or the original creator of this order request can edit it.',
+        };
+      }
+
+      // Order status & finalized financial protection
+      const isFinalized = Boolean(
+        existing.isSold ||
+        existing.rewardGranted ||
+        existing.status === 'Completed' ||
+        existing.status === 'Cancelled'
+      );
+      if (isFinalized) {
+        if (actorRole !== 'admin') {
+          return {
+            statusCode: 403,
+            error: 'This order is finalized (Sold/Completed/Cancelled). Only the Super Admin can perform a controlled correction.',
+          };
+        }
+        if (!req.body?.controlledCorrection) {
+          return {
+            statusCode: 409,
+            code: 'CONTROLLED_CORRECTION_REQUIRED',
+            error: 'This order is finalized or sold. Confirm controlled Super Admin correction to edit without affecting commissions or balances.',
+          };
+        }
+      }
+
+      // Optimistic concurrency protection
+      const currentVersion = Number(existing.editVersion || 1);
+      if (
+        req.body?.expectedVersion !== undefined &&
+        req.body?.expectedVersion !== null &&
+        Number(req.body.expectedVersion) !== currentVersion
+      ) {
+        return {
+          statusCode: 409,
+          code: 'CONCURRENT_EDIT_CONFLICT',
+          error: 'This order was updated by another user while you were editing. Please reload to see the latest details before saving.',
+          latestOrder: sanitizeOrderForRole(existing, actorRole),
+        };
+      }
+
+      // Normalize & validate editable request fields (never touches orderCode, createdAt, assignments, commissions, rewards)
+      const body = req.body || {};
+      const nextPhoto = body.photo !== undefined ? String(body.photo || '').trim() : String(existing.photo || '');
+      const nextAdditionalPhotos =
+        body.additionalPhotos !== undefined
+          ? Array.isArray(body.additionalPhotos)
+            ? body.additionalPhotos.map((p: any) => String(p || '').trim()).filter(Boolean).slice(0, 10)
+            : []
+          : Array.isArray(existing.additionalPhotos)
+            ? existing.additionalPhotos
+            : [];
+      const nextProductName =
+        body.productName !== undefined ? String(body.productName || '').trim() : String(existing.productName || '');
+      const nextSpecifications =
+        body.specifications !== undefined ? String(body.specifications || '').trim() : String(existing.specifications || '');
+      let nextQuantity = Number(existing.quantity || 1);
+      if (body.quantity !== undefined && body.quantity !== null && String(body.quantity).trim() !== '') {
+        const q = Number(body.quantity);
+        if (!Number.isFinite(q) || q <= 0) {
+          return { statusCode: 400, error: 'Quantity must be a positive number.' };
+        }
+        nextQuantity = Math.round(q * 1000) / 1000;
+      }
+      const rawLink = body.link !== undefined ? String(body.link || '').trim() : String(existing.link || '');
+      const nextLink = rawLink && !/^https?:\/\//i.test(rawLink) ? `https://${rawLink}` : rawLink;
+      const nextNote = body.note !== undefined ? String(body.note || '').trim() : String(existing.note || '');
+      const nextContactName =
+        body.contactName !== undefined ? String(body.contactName || '').trim() : String(existing.contactName || '');
+      const nextContactPhone =
+        body.contactPhone !== undefined ? String(body.contactPhone || '').trim() : String(existing.contactPhone || '');
+      const rawSocial =
+        body.socialMediaLink !== undefined
+          ? String(body.socialMediaLink || '').trim()
+          : String(existing.socialMediaLink || '');
+      const nextSocialLink = rawSocial && !/^https?:\/\//i.test(rawSocial) ? `https://${rawSocial}` : rawSocial;
+
+      const candidateFields: Record<string, { prev: any; next: any }> = {
+        photo: { prev: String(existing.photo || ''), next: nextPhoto },
+        additionalPhotos: {
+          prev: Array.isArray(existing.additionalPhotos) ? existing.additionalPhotos : [],
+          next: nextAdditionalPhotos,
+        },
+        productName: { prev: String(existing.productName || ''), next: nextProductName },
+        specifications: { prev: String(existing.specifications || ''), next: nextSpecifications },
+        quantity: { prev: Number(existing.quantity || 1), next: nextQuantity },
+        link: { prev: String(existing.link || ''), next: nextLink },
+        note: { prev: String(existing.note || ''), next: nextNote },
+        contactName: { prev: String(existing.contactName || ''), next: nextContactName },
+        contactPhone: { prev: String(existing.contactPhone || ''), next: nextContactPhone },
+        socialMediaLink: { prev: String(existing.socialMediaLink || ''), next: nextSocialLink },
+      };
+
+      const modifiedFields: string[] = [];
+      const previousValues: Record<string, any> = {};
+      const updatedValues: Record<string, any> = {};
+
+      for (const [k, pair] of Object.entries(candidateFields)) {
+        const changed = JSON.stringify(pair.prev) !== JSON.stringify(pair.next);
+        if (changed) {
+          modifiedFields.push(k);
+          previousValues[k] = summarizeAuditValue(k, pair.prev);
+          updatedValues[k] = summarizeAuditValue(k, pair.next);
+        }
+      }
+
+      if (modifiedFields.length === 0) {
+        return {
+          statusCode: 200,
+          noChanges: true,
+          message: 'No changes detected.',
+          order: existing,
+          modifiedFields: [],
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextVersion = currentVersion + 1;
+      const isMaterialForMember = modifiedFields.some((f) =>
+        ['photo', 'additionalPhotos', 'productName', 'specifications', 'quantity', 'link', 'note'].includes(f)
+      );
+      const hasAssignedMember = Boolean(existing.acceptedById || existing.assignedMemberId);
+      const shouldNotifyMember =
+        hasAssignedMember &&
+        isMaterialForMember &&
+        (existing.status === 'Accepted' || existing.status === 'Submitted');
+
+      const editEntry = {
+        id: `MEDIT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+        target: 'request' as const,
+        orderId: String(existing._id),
+        orderCode: String(existing.orderCode),
+        editedById: actorId,
+        editedByName: actorName,
+        editedByRole: actorRole,
+        modifiedFields,
+        previousValues,
+        updatedValues,
+        editedAt: nowIso,
+        note: isFinalized ? 'Controlled Super Admin correction on finalized order' : '',
+      };
+
+      const activity = {
+        action: 'ORDER_REQUEST_EDITED',
+        status: existing.status,
+        actorId,
+        actorName,
+        actorRole,
+        note: `Request updated (${modifiedFields.join(', ')}) by ${actorName}`,
+        timestamp: nowIso,
+      };
+
+      const patch: any = {
+        photo: nextPhoto,
+        additionalPhotos: nextAdditionalPhotos,
+        productName: nextProductName,
+        specifications: nextSpecifications,
+        quantity: nextQuantity,
+        link: nextLink,
+        note: nextNote,
+        contactName: nextContactName,
+        contactPhone: nextContactPhone,
+        socialMediaLink: nextSocialLink,
+        editVersion: nextVersion,
+        lastEditedAt: nowIso,
+        lastEditedById: actorId,
+        lastEditedByName: actorName,
+        lastEditedByRole: actorRole,
+        lastEditedTarget: 'request',
+        ...(shouldNotifyMember ? { requestUpdatedFlag: true, requestUpdatedAt: nowIso } : {}),
+      };
+
+      let updated: any;
+      if (isDbConnected()) {
+        updated = await MemberOrder.findOneAndUpdate(
+          { _id: existing._id },
+          {
+            $set: {
+              ...patch,
+              lastEditedAt: new Date(nowIso),
+              ...(shouldNotifyMember ? { requestUpdatedAt: new Date(nowIso) } : {}),
+            },
+            $push: {
+              editHistory: { $each: [{ ...editEntry, editedAt: new Date(nowIso) }], $position: 0, $slice: 200 },
+              activityLog: activity,
+            },
+          },
+          { new: true }
+        ).lean();
+      } else {
+        updated = memberStore.updateOrder(existing._id, (ord) => ({
+          ...ord,
+          ...patch,
+          editHistory: [editEntry, ...(ord.editHistory || [])].slice(0, 200),
+          activityLog: [...(ord.activityLog || []), activity],
+        }));
+      }
+
+      return {
+        statusCode: 200,
+        noChanges: false,
+        order: updated,
+        modifiedFields,
+        shouldNotifyMember,
+        editVersion: nextVersion,
+        editEntry,
+      };
+    });
+
+    if ('error' in result && result.error) {
+      return res.status(result.statusCode).json({
+        message: result.error,
+        ...('code' in result && result.code ? { code: result.code } : {}),
+        ...('latestOrder' in result && result.latestOrder ? { latestOrder: result.latestOrder } : {}),
+      });
+    }
+
+    if (result.noChanges) {
+      return res.json({
+        noChanges: true,
+        message: 'No changes detected.',
+        order: sanitizeOrderForRole(result.order, actorRole),
+      });
+    }
+
+    const updatedOrder = result.order;
+    const assignedId = String(updatedOrder.acceptedById || updatedOrder.assignedMemberId || '');
+
+    // Real-time sync across all open dashboards & devices
+    memberRealtimeHub.sendToRolesAndUsers(
+      ['admin', 'staff'],
+      assignedId ? [assignedId] : [],
+      {
+        type: 'MEMBER_ORDER_REQUEST_UPDATED',
+        orderId: String(updatedOrder._id),
+        order: {
+          _id: updatedOrder._id,
+          orderCode: updatedOrder.orderCode,
+          status: updatedOrder.status,
+          editVersion: updatedOrder.editVersion,
+          lastEditedAt: updatedOrder.lastEditedAt,
+        },
+        message: `Order ${updatedOrder.orderCode} has been updated. Please review the latest request details.`,
+      }
+    );
+
+    // Trigger WhatsApp notification to assigned member when an accepted/submitted request changes
+    let notificationResult: any = null;
+    if (result.shouldNotifyMember && assignedId) {
+      const assignedAcc = await findDashboardAccountById(assignedId);
+      notificationResult = await notifyAssignedMemberOnOrderRequestUpdated({
+        orderId: String(updatedOrder._id),
+        orderCode: String(updatedOrder.orderCode),
+        editVersion: result.editVersion!,
+        memberId: assignedId,
+        memberName: updatedOrder.acceptedByName || updatedOrder.assignedMemberName || assignedAcc?.name || 'Member',
+        memberPhone: assignedAcc?.phone || '',
+        modifiedFields: result.modifiedFields,
+        memberOrderUrl: buildPublicMemberOrderUrl(req, String(updatedOrder.orderCode)),
+      });
+    }
+
+    return res.json({
+      message: `Order ${updatedOrder.orderCode} request updated successfully.`,
+      modifiedFields: result.modifiedFields,
+      notification: notificationResult,
+      order: sanitizeOrderForRole(updatedOrder, actorRole),
+    });
+  } catch (err: any) {
+    console.error('Error editing member order request:', err);
+    return res.status(500).json({ message: 'Failed to update order request: ' + err.message });
+  }
+});
+
+// 6C. PUT /api/member-orders/:id/submission - Edit member submission (Super Admin OR assigned owner)
+// Preserves Submitted status, flags submission as updated for Admin review, never duplicates commissions/rewards.
+router.put('/:id/submission', requireDashboardRoles('admin', 'staff', 'member'), async (req: AuthRequest, res: Response) => {
+  const rawId = String(req.params.id || '').trim();
+  const actorRole = getEffectiveRole(req.user) as 'admin' | 'staff' | 'member';
+  const actorId = String(req.user?.id || '');
+  const actorName = String(req.user?.name || req.user?.email || (actorRole === 'admin' ? 'Super Admin' : 'Member'));
+
+  try {
+    const result = await withMemberOrderEditLock(rawId, async () => {
+      const existing: any = isDbConnected()
+        ? await MemberOrder.findOne(orderIdFilter(rawId)).lean()
+        : memberStore.getOrderById(rawId);
+
+      if (!existing) {
+        return { statusCode: 404, error: 'Order not found.' };
+      }
+
+      if (!existing.submittedForm) {
+        return {
+          statusCode: 400,
+          error: 'No member submission exists for this order yet. Submit the order form first.',
+        };
+      }
+
+      // Role-based ownership enforcement:
+      // Super Admin can edit any submission; Members & Staff can ONLY edit their OWN submitted order.
+      const isSubmissionOwner =
+        String(existing.acceptedById || '') === actorId ||
+        (Boolean(existing.assignedMemberId) && String(existing.assignedMemberId) === actorId);
+      if (actorRole !== 'admin' && !isSubmissionOwner) {
+        return {
+          statusCode: 403,
+          error: 'Access denied. You can only edit your own submitted information.',
+        };
+      }
+
+      // Order status & finalized financial protection
+      const isFinalized = Boolean(
+        existing.isSold ||
+        existing.rewardGranted ||
+        existing.status === 'Completed' ||
+        existing.status === 'Cancelled'
+      );
+      if (isFinalized) {
+        if (actorRole !== 'admin') {
+          return {
+            statusCode: 403,
+            error: 'This order is finalized (Sold/Completed/Cancelled). Only the Super Admin can edit finalized submissions.',
+          };
+        }
+        if (!req.body?.controlledCorrection) {
+          return {
+            statusCode: 409,
+            code: 'CONTROLLED_CORRECTION_REQUIRED',
+            error: 'This order is finalized or sold. Confirm controlled Super Admin correction to update submission without altering commissions or balances.',
+          };
+        }
+      }
+
+      // Optimistic concurrency protection
+      const currentVersion = Number(existing.editVersion || 1);
+      if (
+        req.body?.expectedVersion !== undefined &&
+        req.body?.expectedVersion !== null &&
+        Number(req.body.expectedVersion) !== currentVersion
+      ) {
+        return {
+          statusCode: 409,
+          code: 'CONCURRENT_EDIT_CONFLICT',
+          error: 'This order was updated by another user while you were editing. Please reload to review the latest submission.',
+          latestOrder: sanitizeOrderForRole(existing, actorRole),
+        };
+      }
+
+      const prevForm = existing.submittedForm || {};
+      const body = req.body || {};
+
+      const rawPrice = body.price !== undefined ? body.price : prevForm.price;
+      const rawWeight = body.weight !== undefined ? body.weight : prevForm.weight;
+      const rawCbm = body.cbm !== undefined ? body.cbm : prevForm.cbm;
+
+      const numPrice = Number(rawPrice);
+      const numWeight = Number(rawWeight);
+      const numCbm = Number(rawCbm);
+
+      if (
+        rawPrice === '' || rawWeight === '' || rawCbm === '' ||
+        !Number.isFinite(numPrice) || numPrice < 0 ||
+        !Number.isFinite(numWeight) || numWeight < 0 ||
+        !Number.isFinite(numCbm) || numCbm < 0
+      ) {
+        return { statusCode: 400, error: 'Price, Weight, and CBM must be valid non-negative numbers.' };
+      }
+
+      const rawSupLink =
+        body.supplierLink !== undefined ? String(body.supplierLink || '').trim() : String(prevForm.supplierLink || '');
+      const cleanSupLink = rawSupLink && !/^https?:\/\//i.test(rawSupLink) ? `https://${rawSupLink}` : rawSupLink;
+
+      const nextForm = {
+        ...prevForm,
+        price: numPrice,
+        weight: numWeight,
+        cbm: numCbm,
+        note: body.note !== undefined ? String(body.note || '').trim() : String(prevForm.note || ''),
+        supplierName:
+          body.supplierName !== undefined ? String(body.supplierName || '').trim() : String(prevForm.supplierName || ''),
+        supplierLink: cleanSupLink,
+        shippingInfo:
+          body.shippingInfo !== undefined ? String(body.shippingInfo || '').trim() : String(prevForm.shippingInfo || ''),
+        specifications:
+          body.specifications !== undefined
+            ? String(body.specifications || '').trim()
+            : String(prevForm.specifications || ''),
+        proofImage:
+          body.proofImage !== undefined ? String(body.proofImage || '').trim() : String(prevForm.proofImage || ''),
+      };
+
+      const trackedKeys = [
+        'price',
+        'weight',
+        'cbm',
+        'note',
+        'supplierName',
+        'supplierLink',
+        'shippingInfo',
+        'specifications',
+        'proofImage',
+      ];
+      const modifiedFields: string[] = [];
+      const previousValues: Record<string, any> = {};
+      const updatedValues: Record<string, any> = {};
+
+      for (const k of trackedKeys) {
+        const prevVal = (prevForm as any)[k] ?? '';
+        const nextVal = (nextForm as any)[k] ?? '';
+        if (JSON.stringify(prevVal) !== JSON.stringify(nextVal)) {
+          modifiedFields.push(k);
+          previousValues[k] = summarizeAuditValue(k, prevVal);
+          updatedValues[k] = summarizeAuditValue(k, nextVal);
+        }
+      }
+
+      if (modifiedFields.length === 0) {
+        return {
+          statusCode: 200,
+          noChanges: true,
+          message: 'No changes detected.',
+          order: existing,
+          modifiedFields: [],
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextVersion = currentVersion + 1;
+      const flagForAdminReview = !isFinalized && existing.status === 'Submitted';
+
+      const editEntry = {
+        id: `MEDIT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+        target: 'submission' as const,
+        orderId: String(existing._id),
+        orderCode: String(existing.orderCode),
+        editedById: actorId,
+        editedByName: actorName,
+        editedByRole: actorRole,
+        modifiedFields,
+        previousValues,
+        updatedValues,
+        editedAt: nowIso,
+        note: isFinalized
+          ? 'Controlled Super Admin correction on finalized order submission'
+          : flagForAdminReview
+            ? 'Member submission revised — awaiting administrator review'
+            : '',
+      };
+
+      const activity = {
+        action: 'MEMBER_SUBMISSION_EDITED',
+        status: existing.status,
+        actorId,
+        actorName,
+        actorRole,
+        note: `Submission updated (${modifiedFields.join(', ')}) by ${actorName}`,
+        timestamp: nowIso,
+      };
+
+      const patch: any = {
+        submittedForm: nextForm,
+        editVersion: nextVersion,
+        lastEditedAt: nowIso,
+        lastEditedById: actorId,
+        lastEditedByName: actorName,
+        lastEditedByRole: actorRole,
+        lastEditedTarget: 'submission',
+        ...(flagForAdminReview ? { submissionUpdatedFlag: true, submissionUpdatedAt: nowIso } : {}),
+      };
+
+      let updated: any;
+      if (isDbConnected()) {
+        updated = await MemberOrder.findOneAndUpdate(
+          { _id: existing._id },
+          {
+            $set: {
+              ...patch,
+              lastEditedAt: new Date(nowIso),
+              ...(flagForAdminReview ? { submissionUpdatedAt: new Date(nowIso) } : {}),
+            },
+            $push: {
+              editHistory: { $each: [{ ...editEntry, editedAt: new Date(nowIso) }], $position: 0, $slice: 200 },
+              activityLog: activity,
+            },
+          },
+          { new: true }
+        ).lean();
+      } else {
+        updated = memberStore.updateOrder(existing._id, (ord) => ({
+          ...ord,
+          ...patch,
+          editHistory: [editEntry, ...(ord.editHistory || [])].slice(0, 200),
+          activityLog: [...(ord.activityLog || []), activity],
+        }));
+      }
+
+      return {
+        statusCode: 200,
+        noChanges: false,
+        order: updated,
+        modifiedFields,
+        notifyAdmin: actorRole !== 'admin',
+        editVersion: nextVersion,
+      };
+    });
+
+    if ('error' in result && result.error) {
+      return res.status(result.statusCode).json({
+        message: result.error,
+        ...('code' in result && result.code ? { code: result.code } : {}),
+        ...('latestOrder' in result && result.latestOrder ? { latestOrder: result.latestOrder } : {}),
+      });
+    }
+
+    if (result.noChanges) {
+      return res.json({
+        noChanges: true,
+        message: 'No changes detected.',
+        order: sanitizeOrderForRole(result.order, actorRole),
+      });
+    }
+
+    const updatedOrder = result.order;
+    const ownerId = String(updatedOrder.acceptedById || updatedOrder.assignedMemberId || '');
+
+    // Real-time sync across all open dashboards & devices
+    memberRealtimeHub.sendToRolesAndUsers(
+      ['admin', 'staff'],
+      ownerId ? [ownerId] : [],
+      {
+        type: 'MEMBER_ORDER_SUBMISSION_UPDATED',
+        orderId: String(updatedOrder._id),
+        order: {
+          _id: updatedOrder._id,
+          orderCode: updatedOrder.orderCode,
+          status: updatedOrder.status,
+          editVersion: updatedOrder.editVersion,
+          lastEditedAt: updatedOrder.lastEditedAt,
+          submissionUpdatedFlag: updatedOrder.submissionUpdatedFlag,
+        },
+        message: `Member submission for ${updatedOrder.orderCode} has been updated. Please review the revised information.`,
+      }
+    );
+
+    // Notify Super Admin via WhatsApp when a member/staff updates their submission
+    let notificationResult: any = null;
+    if (result.notifyAdmin) {
+      notificationResult = await notifyAdminOnMemberSubmissionUpdated({
+        orderId: String(updatedOrder._id),
+        orderCode: String(updatedOrder.orderCode),
+        editVersion: result.editVersion!,
+        memberName: actorName,
+        modifiedFields: result.modifiedFields,
+        memberOrderUrl: buildPublicMemberOrderUrl(req, String(updatedOrder.orderCode)),
+      });
+    }
+
+    return res.json({
+      message: `Submission for ${updatedOrder.orderCode} updated successfully.`,
+      modifiedFields: result.modifiedFields,
+      notification: notificationResult,
+      order: sanitizeOrderForRole(updatedOrder, actorRole),
+    });
+  } catch (err: any) {
+    console.error('Error editing member submission:', err);
+    return res.status(500).json({ message: 'Failed to update submission: ' + err.message });
+  }
+});
+
+// 6D. GET /api/member-orders/:id/edit-history - Super Admin-only complete edit history audit trail
+router.get('/:id/edit-history', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    const existing: any = isDbConnected()
+      ? await MemberOrder.findOne(orderIdFilter(rawId)).lean()
+      : memberStore.getOrderById(rawId);
+
+    if (!existing) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+
+    return res.json({
+      orderId: String(existing._id),
+      orderCode: String(existing.orderCode),
+      editVersion: Number(existing.editVersion || 1),
+      lastEditedAt: existing.lastEditedAt || null,
+      lastEditedByName: existing.lastEditedByName || '',
+      editHistory: Array.isArray(existing.editHistory) ? existing.editHistory : [],
+    });
+  } catch (err: any) {
+    return res.status(500).json({ message: 'Failed to load edit history: ' + err.message });
   }
 });
 

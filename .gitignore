@@ -42,6 +42,9 @@ build/
 backend/dist/
 backend/whatsapp-auth/
 backend/data/whatsapp-auth/
+backend/data/sandbox/
+backend/data/backups/
+backend/private_assets/
 backend/uploads/
 backend/data/*.json
 backend/data/memberAccounts.json

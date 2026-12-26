@@ -15,6 +15,25 @@ const submittedFormSchema = new mongoose.Schema({
   deliveryAddress: { type: String, default: '' },
   completionNotes: { type: String, default: '' },
   proofImage: { type: String, default: '' },
+  supplierName: { type: String, default: '' },
+  supplierLink: { type: String, default: '' },
+  shippingInfo: { type: String, default: '' },
+  specifications: { type: String, default: '' },
+}, { _id: false });
+
+const editHistoryEntrySchema = new mongoose.Schema({
+  id: { type: String, required: true },
+  target: { type: String, enum: ['request', 'submission'], required: true },
+  orderId: { type: String, required: true },
+  orderCode: { type: String, required: true },
+  editedById: { type: String, required: true },
+  editedByName: { type: String, required: true },
+  editedByRole: { type: String, required: true },
+  modifiedFields: { type: [String], default: [] },
+  previousValues: { type: mongoose.Schema.Types.Mixed, default: {} },
+  updatedValues: { type: mongoose.Schema.Types.Mixed, default: {} },
+  editedAt: { type: Date, default: Date.now },
+  note: { type: String, default: '' },
 }, { _id: false });
 
 const activityLogSchema = new mongoose.Schema({
@@ -30,6 +49,10 @@ const activityLogSchema = new mongoose.Schema({
 const memberOrderSchema = new mongoose.Schema({
   orderCode: { type: String, required: true, unique: true },
   photo: { type: String, default: '' },
+  additionalPhotos: { type: [String], default: [] },
+  productName: { type: String, default: '' },
+  specifications: { type: String, default: '' },
+  quantity: { type: Number, default: 1 },
   link: { type: String, default: '' },
   note: { type: String, default: '' },
   contactName: { type: String, default: '' },
@@ -81,6 +104,17 @@ const memberOrderSchema = new mongoose.Schema({
   rewardAmount: { type: Number, default: 0 },
   rewardGranted: { type: Boolean, default: false },
   rewardMonth: { type: String, default: '' },
+  editVersion: { type: Number, default: 1 },
+  lastEditedAt: { type: Date },
+  lastEditedById: { type: String, default: '' },
+  lastEditedByName: { type: String, default: '' },
+  lastEditedByRole: { type: String, default: '' },
+  lastEditedTarget: { type: String, default: '' },
+  requestUpdatedFlag: { type: Boolean, default: false },
+  requestUpdatedAt: { type: Date },
+  submissionUpdatedFlag: { type: Boolean, default: false },
+  submissionUpdatedAt: { type: Date },
+  editHistory: { type: [editHistoryEntrySchema], default: [] },
   activityLog: { type: [activityLogSchema], default: [] },
 }, { timestamps: true });
 

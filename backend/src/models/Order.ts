@@ -6,6 +6,34 @@ export interface IStatusHistory {
   note?: string;
 }
 
+export interface IOrderAdditionalExpense {
+  id: string;
+  orderId: string;
+  amountUsd: number;
+  amountIqd: number;
+  exchangeRate: number;
+  sourceCurrency: 'USD' | 'IQD';
+  note?: string;
+  clientRequestId?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IOrderExpenseAuditEntry {
+  id: string;
+  action: 'created' | 'updated' | 'deleted';
+  expenseId: string;
+  orderId: string;
+  amountUsd: number;
+  amountIqd: number;
+  exchangeRate: number;
+  sourceCurrency: 'USD' | 'IQD';
+  note?: string;
+  performedBy: string;
+  performedAt: string;
+}
+
 export interface IOrderProductItem {
   productName: string;
   productUrl?: string;
@@ -99,6 +127,9 @@ export interface IOrder {
   internalNote?: string;
   notes?: string;
   exchangeRate?: number;
+  // Admin-only Additional Expenses (NEVER exposed to customers, customer invoices, or WhatsApp)
+  additionalExpenses?: IOrderAdditionalExpense[];
+  additionalExpensesAudit?: IOrderExpenseAuditEntry[];
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -107,6 +138,34 @@ const statusHistorySchema = new mongoose.Schema({
   status: { type: String, required: true },
   date: { type: Date, default: Date.now },
   note: { type: String, default: '' },
+}, { _id: false });
+
+const orderAdditionalExpenseSchema = new mongoose.Schema({
+  id: { type: String, required: true },
+  orderId: { type: String, required: true },
+  amountUsd: { type: Number, required: true, min: 0 },
+  amountIqd: { type: Number, required: true, min: 0 },
+  exchangeRate: { type: Number, required: true, min: 1 },
+  sourceCurrency: { type: String, enum: ['USD', 'IQD'], default: 'USD' },
+  note: { type: String, default: '' },
+  clientRequestId: { type: String, default: '' },
+  createdBy: { type: String, default: 'admin' },
+  createdAt: { type: String, required: true },
+  updatedAt: { type: String, required: true },
+}, { _id: false });
+
+const orderExpenseAuditSchema = new mongoose.Schema({
+  id: { type: String, required: true },
+  action: { type: String, enum: ['created', 'updated', 'deleted'], required: true },
+  expenseId: { type: String, required: true },
+  orderId: { type: String, required: true },
+  amountUsd: { type: Number, required: true, min: 0 },
+  amountIqd: { type: Number, required: true, min: 0 },
+  exchangeRate: { type: Number, required: true, min: 1 },
+  sourceCurrency: { type: String, enum: ['USD', 'IQD'], default: 'USD' },
+  note: { type: String, default: '' },
+  performedBy: { type: String, default: 'admin' },
+  performedAt: { type: String, required: true },
 }, { _id: false });
 
 const orderProductItemSchema = new mongoose.Schema({
@@ -218,6 +277,9 @@ const orderSchema = new mongoose.Schema({
   notes: { type: String, default: '' },
   // USD->IQD rate used when the order was saved (optional; older orders do not have it)
   exchangeRate: { type: Number, min: 1 },
+  // Admin-only Additional Expenses (isolated from customer-facing invoices & APIs)
+  additionalExpenses: { type: [orderAdditionalExpenseSchema], default: [] },
+  additionalExpensesAudit: { type: [orderExpenseAuditSchema], default: [] },
 }, { timestamps: true });
 
 export default mongoose.model<IOrder & mongoose.Document>('Order', orderSchema);

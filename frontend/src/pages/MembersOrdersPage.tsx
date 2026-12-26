@@ -2,9 +2,10 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   PlusCircle, Search, ExternalLink, CheckCircle2, XCircle, Clock,
   FileCheck, Upload, X, AlertCircle, Lock, Unlock, RefreshCw,
-  ChevronLeft, ChevronRight, Award, UserCheck, Image as ImageIcon, Trash2, User, MessageCircle, Globe, BadgeCheck
+  ChevronLeft, ChevronRight, Award, UserCheck, Trash2, User, MessageCircle, Globe, BadgeCheck, Pencil, History
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { MemberOrderImagePreview } from '../components/MemberOrderImagePreview';
 import { useAuth } from '../context/AuthContext';
 import { membersApi } from '../api/membersApi';
 import { useMemberRealtime } from '../utils/memberRealtime';
@@ -13,6 +14,7 @@ import {
   DashboardAccount,
   DashboardRole,
   MemberOrder,
+  MemberOrderEditHistoryEntry,
   MemberOrderStatus,
   MemberOrderSubmittedForm,
 } from '../types';
@@ -40,6 +42,11 @@ const emptyCompletionForm: MemberOrderSubmittedForm = {
   weight: '',
   cbm: '',
   note: '',
+  supplierName: '',
+  supplierLink: '',
+  shippingInfo: '',
+  specifications: '',
+  proofImage: '',
 };
 
 const buildWhatsAppUrl = (rawPhone: string): string => {
@@ -85,24 +92,40 @@ export const MembersOrdersView: React.FC = () => {
   const [memberFilter, setMemberFilter] = useState<string>('ALL');
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Admin/Staff Add New Order Modal
+  // Admin/Staff Add or Edit Order Request Modal (reused for both Create and Edit modes)
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingRequestOrder, setEditingRequestOrder] = useState<MemberOrder | null>(null);
   const [newPhoto, setNewPhoto] = useState('');
+  const [newAdditionalPhotos, setNewAdditionalPhotos] = useState<string[]>([]);
+  const [newProductName, setNewProductName] = useState('');
+  const [newSpecifications, setNewSpecifications] = useState('');
+  const [newQuantity, setNewQuantity] = useState('1');
   const [newLink, setNewLink] = useState('');
   const [newNote, setNewNote] = useState('');
   const [newContactName, setNewContactName] = useState('');
   const [newContactPhone, setNewContactPhone] = useState('');
   const [newSocialMediaLink, setNewSocialMediaLink] = useState('');
+  const [controlledRequestCorrection, setControlledRequestCorrection] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [addFormError, setAddFormError] = useState('');
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const extraPhotoInputRef = useRef<HTMLInputElement>(null);
 
-  // Member Accept & Completion Form Modal
+  // Member Accept & Completion / Edit Submission Form Modal
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [formOrder, setFormOrder] = useState<MemberOrder | null>(null);
+  const [isEditingSubmission, setIsEditingSubmission] = useState(false);
+  const [controlledSubmissionCorrection, setControlledSubmissionCorrection] = useState(false);
   const [completionForm, setCompletionForm] = useState<MemberOrderSubmittedForm>(emptyCompletionForm);
   const [submittingForm, setSubmittingForm] = useState(false);
   const [submitFormError, setSubmitFormError] = useState('');
+  const submissionProofInputRef = useRef<HTMLInputElement>(null);
+
+  // Super Admin Edit History Modal
+  const [historyOrder, setHistoryOrder] = useState<MemberOrder | null>(null);
+  const [historyEntries, setHistoryEntries] = useState<MemberOrderEditHistoryEntry[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState('');
 
   // Admin/Staff Review Confirmations (Done / Cancelled / Delete) & Member Release
   const [completeTarget, setCompleteTarget] = useState<MemberOrder | null>(null);
@@ -154,9 +177,16 @@ export const MembersOrdersView: React.FC = () => {
     loadData();
   }, [loadData]);
 
-  useMemberRealtime((ev) => {
+  useMemberRealtime((ev: any) => {
     if (ev.type.startsWith('MEMBER_ORDER_') || ev.type === 'MEMBER_SETTINGS_UPDATED') {
       loadData();
+      if (
+        (ev.type === 'MEMBER_ORDER_REQUEST_UPDATED' || ev.type === 'MEMBER_ORDER_SUBMISSION_UPDATED') &&
+        typeof ev.message === 'string' &&
+        ev.message.trim()
+      ) {
+        showSuccess(ev.message);
+      }
     }
   });
 
@@ -184,19 +214,106 @@ export const MembersOrdersView: React.FC = () => {
   };
 
   const openAddModal = () => {
+    setEditingRequestOrder(null);
     setNewPhoto('');
+    setNewAdditionalPhotos([]);
+    setNewProductName('');
+    setNewSpecifications('');
+    setNewQuantity('1');
     setNewLink('');
     setNewNote('');
     setNewContactName('');
     setNewContactPhone('');
     setNewSocialMediaLink('');
+    setControlledRequestCorrection(false);
     setAddFormError('');
     setShowAddModal(true);
+  };
+
+  const openEditRequestModal = (order: MemberOrder) => {
+    setEditingRequestOrder(order);
+    setNewPhoto(order.photo || '');
+    setNewAdditionalPhotos(Array.isArray(order.additionalPhotos) ? [...order.additionalPhotos] : []);
+    setNewProductName(order.productName || '');
+    setNewSpecifications(order.specifications || '');
+    setNewQuantity(String(order.quantity ?? 1));
+    setNewLink(order.link || '');
+    setNewNote(order.note || '');
+    setNewContactName(order.contactName || '');
+    setNewContactPhone(order.contactPhone || '');
+    setNewSocialMediaLink(order.socialMediaLink || '');
+    setControlledRequestCorrection(false);
+    setAddFormError('');
+    setShowAddModal(true);
+  };
+
+  const handleOpenEditHistory = async (order: MemberOrder) => {
+    if (!isAdmin) return;
+    setHistoryOrder(order);
+    setHistoryEntries(Array.isArray(order.editHistory) ? order.editHistory : []);
+    setHistoryError('');
+    setLoadingHistory(true);
+    try {
+      const res = await membersApi.getOrderEditHistory(order._id);
+      setHistoryEntries(Array.isArray(res.editHistory) ? res.editHistory : []);
+    } catch (err: any) {
+      setHistoryError(err?.message || 'Could not load edit history.');
+    } finally {
+      setLoadingHistory(false);
+    }
   };
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setAddFormError('');
+    const qtyNum = Number(newQuantity || '1');
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
+      setAddFormError('Quantity must be a positive number.');
+      return;
+    }
+
+    if (editingRequestOrder) {
+      const isFinalized = Boolean(
+        editingRequestOrder.isSold ||
+          editingRequestOrder.rewardGranted ||
+          editingRequestOrder.status === 'Completed' ||
+          editingRequestOrder.status === 'Cancelled'
+      );
+      if (isFinalized && !controlledRequestCorrection) {
+        setAddFormError('Please confirm controlled Super Admin correction before modifying a finalized or sold order.');
+        return;
+      }
+      setCreatingOrder(true);
+      try {
+        const res = await membersApi.editOrderRequest(editingRequestOrder._id, {
+          photo: newPhoto,
+          additionalPhotos: newAdditionalPhotos,
+          productName: newProductName.trim(),
+          specifications: newSpecifications.trim(),
+          quantity: qtyNum,
+          link: newLink.trim(),
+          note: newNote,
+          contactName: newContactName.trim(),
+          contactPhone: newContactPhone.trim(),
+          socialMediaLink: newSocialMediaLink.trim(),
+          expectedVersion: editingRequestOrder.editVersion ?? 1,
+          controlledCorrection: isFinalized ? controlledRequestCorrection : undefined,
+        });
+        setShowAddModal(false);
+        setEditingRequestOrder(null);
+        showSuccess(res.message || `Order ${editingRequestOrder.orderCode} updated successfully.`);
+        await loadData();
+      } catch (err: any) {
+        setAddFormError(err.message || 'Failed to update order request.');
+        if (err?.code === 'CONCURRENT_EDIT_CONFLICT') {
+          await loadData();
+        }
+      } finally {
+        setCreatingOrder(false);
+      }
+      return;
+    }
+
     if (!newPhoto) {
       setAddFormError('Please upload a photo for the order.');
       return;
@@ -205,6 +322,10 @@ export const MembersOrdersView: React.FC = () => {
     try {
       const created = await membersApi.createOrder({
         photo: newPhoto,
+        additionalPhotos: newAdditionalPhotos,
+        productName: newProductName.trim() || undefined,
+        specifications: newSpecifications.trim() || undefined,
+        quantity: qtyNum,
         link: newLink.trim(),
         note: newNote,
         contactName: newContactName.trim() || undefined,
@@ -233,8 +354,10 @@ export const MembersOrdersView: React.FC = () => {
     }
   };
 
-  const openCompletionFormModal = (order: MemberOrder) => {
+  const openCompletionFormModal = (order: MemberOrder, editExisting = false) => {
     setFormOrder(order);
+    setIsEditingSubmission(editExisting);
+    setControlledSubmissionCorrection(false);
     setSubmitFormError('');
     setCompletionForm(
       order.submittedForm && order.submittedForm.price !== undefined
@@ -243,6 +366,11 @@ export const MembersOrdersView: React.FC = () => {
             weight: String(order.submittedForm.weight ?? ''),
             cbm: String(order.submittedForm.cbm ?? ''),
             note: order.submittedForm.note || '',
+            supplierName: order.submittedForm.supplierName || '',
+            supplierLink: order.submittedForm.supplierLink || '',
+            shippingInfo: order.submittedForm.shippingInfo || '',
+            specifications: order.submittedForm.specifications || '',
+            proofImage: order.submittedForm.proofImage || '',
           }
         : { ...emptyCompletionForm }
     );
@@ -278,19 +406,58 @@ export const MembersOrdersView: React.FC = () => {
       return;
     }
 
+    const isFinalized = Boolean(
+      formOrder.isSold ||
+        formOrder.rewardGranted ||
+        formOrder.status === 'Completed' ||
+        formOrder.status === 'Cancelled'
+    );
+    if (isEditingSubmission && isFinalized && !controlledSubmissionCorrection) {
+      setSubmitFormError('Please confirm controlled Super Admin correction before updating a finalized or sold submission.');
+      return;
+    }
+
     setSubmittingForm(true);
     try {
-      const updated = await membersApi.submitOrderForm(formOrder._id, {
-        price: Number(p),
-        weight: Number(w),
-        cbm: Number(c),
-        note: String(completionForm.note || '').trim() || undefined,
-      });
-      setFormOrder(null);
-      showSuccess(`Order ${updated.orderCode} form submitted for Admin/Staff review.`);
-      await loadData();
+      if (isEditingSubmission) {
+        const res = await membersApi.editMemberSubmission(formOrder._id, {
+          price: Number(p),
+          weight: Number(w),
+          cbm: Number(c),
+          note: String(completionForm.note || '').trim(),
+          supplierName: String(completionForm.supplierName || '').trim(),
+          supplierLink: String(completionForm.supplierLink || '').trim(),
+          shippingInfo: String(completionForm.shippingInfo || '').trim(),
+          specifications: String(completionForm.specifications || '').trim(),
+          proofImage: String(completionForm.proofImage || '').trim(),
+          expectedVersion: formOrder.editVersion ?? 1,
+          controlledCorrection: isFinalized ? controlledSubmissionCorrection : undefined,
+        });
+        setFormOrder(null);
+        setIsEditingSubmission(false);
+        showSuccess(res.message || `Submission for ${formOrder.orderCode} updated successfully.`);
+        await loadData();
+      } else {
+        const updated = await membersApi.submitOrderForm(formOrder._id, {
+          price: Number(p),
+          weight: Number(w),
+          cbm: Number(c),
+          note: String(completionForm.note || '').trim() || undefined,
+          supplierName: String(completionForm.supplierName || '').trim() || undefined,
+          supplierLink: String(completionForm.supplierLink || '').trim() || undefined,
+          shippingInfo: String(completionForm.shippingInfo || '').trim() || undefined,
+          specifications: String(completionForm.specifications || '').trim() || undefined,
+          proofImage: String(completionForm.proofImage || '').trim() || undefined,
+        });
+        setFormOrder(null);
+        showSuccess(`Order ${updated.orderCode} form submitted for Admin/Staff review.`);
+        await loadData();
+      }
     } catch (err: any) {
-      setSubmitFormError(err.message || 'Failed to submit order form.');
+      setSubmitFormError(err.message || (isEditingSubmission ? 'Failed to update submission.' : 'Failed to submit order form.'));
+      if (err?.code === 'CONCURRENT_EDIT_CONFLICT') {
+        await loadData();
+      }
     } finally {
       setSubmittingForm(false);
     }
@@ -585,6 +752,14 @@ export const MembersOrdersView: React.FC = () => {
             {paginatedOrders.map(order => {
               const isAcceptedByMe = !!order.acceptedById && order.acceptedById === user?.id;
               const isAcceptedByOther = !!order.acceptedById && order.acceptedById !== user?.id;
+              const isOrderFinalized = Boolean(
+                order.isSold || order.rewardGranted || order.status === 'Completed' || order.status === 'Cancelled'
+              );
+              const isOriginalCreator = Boolean(order.createdById && user?.id && String(order.createdById) === String(user.id));
+              const canEditRequest = isAdmin || (isStaff && isOriginalCreator && !isOrderFinalized);
+              const canEditSubmission =
+                Boolean(order.submittedForm) &&
+                (isAdmin || ((isMember || isStaff) && isAcceptedByMe && !isOrderFinalized));
               const myAdminCancelCount = Number(order.adminCancelCountsByMember?.[String(user?.id || '')] || 0);
               const reacceptsRemaining = myAdminCancelCount > 0 ? Math.max(0, 3 - myAdminCancelCount) : null;
               const isBlockedByAdminCancel = myAdminCancelCount > 2;
@@ -623,8 +798,14 @@ export const MembersOrdersView: React.FC = () => {
                       <div>
                         <span className="text-xs font-extrabold text-[#711612] tracking-wide">{order.orderCode}</span>
                         <div className="text-[11px] text-slate-400">{formatDateTime(order.createdAt)}</div>
+                        {order.lastEditedAt && (
+                          <div className="text-[10px] text-amber-700 font-semibold mt-0.5" data-testid={`last-edited-${order.orderCode}`}>
+                            Last Edited: {formatDateTime(order.lastEditedAt)}
+                            {order.lastEditedByName ? ` · ${order.lastEditedByName}` : ''}
+                          </div>
+                        )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
                         {order.isSold && (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-emerald-300 bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
                             <BadgeCheck className="w-3.5 h-3.5 text-emerald-700" />
@@ -634,6 +815,30 @@ export const MembersOrdersView: React.FC = () => {
                         <span className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${getStatusBadgeClass(order.status)}`}>
                           {order.status}
                         </span>
+                        {canEditRequest && (
+                          <button
+                            type="button"
+                            onClick={() => openEditRequestModal(order)}
+                            data-testid={`edit-request-btn-${order.orderCode}`}
+                            className="p-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-[#711612] text-[#711612] hover:text-white transition"
+                            title="Edit Request"
+                            aria-label="Edit Request"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {isAdmin && (order.lastEditedAt || (Array.isArray(order.editHistory) && order.editHistory.length > 0)) && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditHistory(order)}
+                            data-testid={`edit-history-btn-${order.orderCode}`}
+                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-800 text-slate-600 hover:text-white transition"
+                            title="View Edit History"
+                            aria-label="View Edit History"
+                          >
+                            <History className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         {canDeleteOrder && (
                           <button
                             type="button"
@@ -648,30 +853,58 @@ export const MembersOrdersView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Photo */}
-                    {order.photo ? (
-                      <div
-                        className="h-44 bg-slate-100 border-b border-slate-200 overflow-hidden cursor-pointer relative flex items-center justify-center"
-                        onClick={() => setPreviewImage(order.photo)}
-                      >
-                        <img
-                          src={order.photo}
-                          alt={order.orderCode}
-                          className="max-w-none block"
-                        />
-                        <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/60 text-white text-[10px] font-semibold">
-                          Click to enlarge
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="h-24 bg-slate-50 border-b border-slate-200 flex items-center justify-center text-slate-400 text-xs gap-1.5">
-                        <ImageIcon className="w-4 h-4" />
-                        <span>No photo attached</span>
+                    {/* Standardized 1:1 Square Responsive Image Preview (450x450 desktop reference, object-fit: contain, #F5F6F8) */}
+                    <MemberOrderImagePreview
+                      src={order.photo}
+                      alt={order.productName || order.orderCode}
+                      onClick={order.photo ? () => setPreviewImage(order.photo) : undefined}
+                    />
+                    {Array.isArray(order.additionalPhotos) && order.additionalPhotos.length > 0 && (
+                      <div className="px-3 py-2 bg-[#F5F6F8] border-b border-slate-200 flex items-center gap-2 overflow-x-auto">
+                        {order.additionalPhotos.map((imgSrc, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setPreviewImage(imgSrc)}
+                            className="w-12 h-12 rounded-lg border border-slate-200 bg-white overflow-hidden flex-shrink-0 flex items-center justify-center hover:border-[#711612] transition"
+                            title={`View image ${idx + 2}`}
+                          >
+                            <img src={imgSrc} alt={`${order.orderCode} #${idx + 2}`} className="w-full h-full object-contain" />
+                          </button>
+                        ))}
                       </div>
                     )}
 
-                    {/* Original Order Body: Photo, Link, Note */}
+                    {/* Original Order Body: Photo, Product Details, Link, Note */}
                     <div className="p-5 space-y-3 text-xs">
+                      {order.requestUpdatedFlag && (
+                        <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-semibold flex items-center gap-1.5">
+                          <AlertCircle className="w-3.5 h-3.5 text-amber-700 flex-shrink-0" />
+                          <span>Request updated — please review the latest request details.</span>
+                        </div>
+                      )}
+                      {(order.productName || order.specifications || (order.quantity && order.quantity > 1)) && (
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                          {order.productName && (
+                            <div dir="auto" className="font-bold text-slate-900 text-xs">
+                              {order.productName}
+                              {order.quantity && order.quantity > 1 && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-50 text-[#711612] border border-[#D4AF37]/40 text-[10px] font-bold">
+                                  Qty: {order.quantity}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {!order.productName && order.quantity && order.quantity > 1 && (
+                            <div className="text-[11px] font-bold text-slate-700">Quantity: {order.quantity}</div>
+                          )}
+                          {order.specifications && (
+                            <div dir="auto" className="text-[11px] text-slate-600 whitespace-pre-wrap">
+                              {order.specifications}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       {order.link && (
                         <div>
                           <div className="text-[10px] font-bold uppercase text-slate-400 mb-1">Website Link</div>
@@ -774,15 +1007,38 @@ export const MembersOrdersView: React.FC = () => {
                       {/* Submitted Order Form Details */}
                       {order.submittedForm && (
                         <div className="border border-purple-200 bg-purple-50/50 rounded-xl p-3.5 space-y-2">
-                          <div className="flex items-center justify-between border-b border-purple-200/70 pb-1.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap border-b border-purple-200/70 pb-1.5">
                             <span className="font-bold text-purple-900 flex items-center gap-1.5">
                               <FileCheck className="w-4 h-4 text-purple-600" />
                               <span>Submitted Order Form</span>
+                              {order.submissionUpdatedFlag && (
+                                <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[9.5px] font-bold">
+                                  Updated
+                                </span>
+                              )}
                             </span>
-                            {order.submittedAt && (
-                              <span className="text-[10px] text-purple-700">{formatDateTime(order.submittedAt)}</span>
-                            )}
+                            <div className="flex items-center gap-2">
+                              {order.submittedAt && (
+                                <span className="text-[10px] text-purple-700">{formatDateTime(order.submittedAt)}</span>
+                              )}
+                              {canEditSubmission && (
+                                <button
+                                  type="button"
+                                  onClick={() => openCompletionFormModal(order, true)}
+                                  data-testid={`edit-submission-btn-${order.orderCode}`}
+                                  className="px-2 py-1 rounded-md bg-white hover:bg-purple-700 text-purple-800 hover:text-white border border-purple-300 text-[10.5px] font-bold inline-flex items-center gap-1 transition"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>Edit Submission</span>
+                                </button>
+                              )}
+                            </div>
                           </div>
+                          {order.submissionUpdatedFlag && isAdmin && (
+                            <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10.5px] font-semibold">
+                              Member submission updated — please review the revised information before approving.
+                            </div>
+                          )}
                           {order.submittedForm.price !== undefined ? (
                             <div className="space-y-2">
                               <div className="grid grid-cols-3 gap-2 text-[11px] text-slate-700">
@@ -799,8 +1055,34 @@ export const MembersOrdersView: React.FC = () => {
                                   <span className="font-extrabold text-slate-900">{order.submittedForm.cbm}</span>
                                 </div>
                               </div>
+                              {(order.submittedForm.supplierName || order.submittedForm.supplierLink || order.submittedForm.shippingInfo || order.submittedForm.specifications) && (
+                                <div className="bg-white rounded-lg p-2.5 border border-purple-100 text-[11px] text-slate-700 space-y-1">
+                                  {order.submittedForm.supplierName && (
+                                    <div><span className="font-bold text-slate-500">Supplier:</span> {order.submittedForm.supplierName}</div>
+                                  )}
+                                  {order.submittedForm.supplierLink && (
+                                    <div>
+                                      <span className="font-bold text-slate-500">Supplier Link:</span>{' '}
+                                      <a
+                                        href={formatExternalUrl(order.submittedForm.supplierLink)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-[#711612] hover:underline break-all font-semibold"
+                                      >
+                                        {order.submittedForm.supplierLink}
+                                      </a>
+                                    </div>
+                                  )}
+                                  {order.submittedForm.shippingInfo && (
+                                    <div dir="auto"><span className="font-bold text-slate-500">Shipping:</span> {order.submittedForm.shippingInfo}</div>
+                                  )}
+                                  {order.submittedForm.specifications && (
+                                    <div dir="auto" className="whitespace-pre-wrap"><span className="font-bold text-slate-500">Specs:</span> {order.submittedForm.specifications}</div>
+                                  )}
+                                </div>
+                              )}
                               {order.submittedForm.note && (
-                                <div className="bg-white rounded-lg p-2.5 border border-purple-100 text-[11px] text-slate-700 whitespace-pre-wrap">
+                                <div dir="auto" className="bg-white rounded-lg p-2.5 border border-purple-100 text-[11px] text-slate-700 whitespace-pre-wrap">
                                   <span className="block text-[10px] font-bold text-slate-400 uppercase mb-0.5">Note</span>
                                   {order.submittedForm.note}
                                 </div>
@@ -1178,16 +1460,25 @@ export const MembersOrdersView: React.FC = () => {
           </div>
         )}
 
-        {/* ===================== ADD NEW ORDER MODAL (ADMIN & STAFF) ===================== */}
+        {/* ===================== ADD / EDIT ORDER REQUEST MODAL (ADMIN & STAFF CREATOR) ===================== */}
         {showAddModal && isAdminOrStaff && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/70 backdrop-blur-sm" onClick={() => setShowAddModal(false)}>
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/70 backdrop-blur-sm" onClick={() => { setShowAddModal(false); setEditingRequestOrder(null); }}>
             <div
               className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="bg-[#711612] text-white px-6 py-4 flex items-center justify-between border-b border-[#D4AF37]/40">
-                <h3 className="text-lg font-display font-bold">Add New Order</h3>
-                <button onClick={() => setShowAddModal(false)} className="p-1.5 rounded-lg hover:bg-white/10">
+              <div className="sticky top-0 z-10 bg-[#711612] text-white px-6 py-4 flex items-center justify-between border-b border-[#D4AF37]/40">
+                <div>
+                  <h3 className="text-lg font-display font-bold">
+                    {editingRequestOrder ? `Edit Order Request — ${editingRequestOrder.orderCode}` : 'Add New Order'}
+                  </h3>
+                  {editingRequestOrder && (
+                    <p className="text-[11px] text-white/80">
+                      Original ID &amp; creation date preserved · Updates synchronize immediately
+                    </p>
+                  )}
+                </div>
+                <button onClick={() => { setShowAddModal(false); setEditingRequestOrder(null); }} className="p-1.5 rounded-lg hover:bg-white/10">
                   <X className="w-5 h-5" />
                 </button>
               </div>
@@ -1200,10 +1491,29 @@ export const MembersOrdersView: React.FC = () => {
                   </div>
                 )}
 
-                {/* Photo Upload */}
+                {editingRequestOrder &&
+                  (editingRequestOrder.isSold ||
+                    editingRequestOrder.rewardGranted ||
+                    editingRequestOrder.status === 'Completed' ||
+                    editingRequestOrder.status === 'Cancelled') && (
+                    <label className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={controlledRequestCorrection}
+                        onChange={(e) => setControlledRequestCorrection(e.target.checked)}
+                        className="mt-0.5 rounded border-amber-400 text-[#711612]"
+                      />
+                      <span>
+                        Controlled Super Admin correction on finalized/sold order (commissions, rewards, and member
+                        balances remain untouched).
+                      </span>
+                    </label>
+                  )}
+
+                {/* Primary Photo Upload (Standardized 1:1 square preview) */}
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">
-                    Photo <span className="text-red-500">*</span>
+                    Photo {!editingRequestOrder && <span className="text-red-500">*</span>}
                   </label>
                   <input
                     ref={photoInputRef}
@@ -1213,18 +1523,27 @@ export const MembersOrdersView: React.FC = () => {
                     onChange={(e) => handleImageFileUpload(e.target.files, setNewPhoto)}
                   />
                   {newPhoto ? (
-                    <div className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-50 h-44 flex items-center justify-center">
-                      <img src={newPhoto} alt="Uploaded task" className="max-w-none block" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNewPhoto('');
-                          if (photoInputRef.current) photoInputRef.current.value = '';
-                        }}
-                        className="absolute top-2 right-2 px-2.5 py-1 bg-red-600 text-white rounded-lg text-[11px] font-bold shadow"
-                      >
-                        Remove
-                      </button>
+                    <div className="relative rounded-xl overflow-hidden border border-slate-200 max-w-[300px] mx-auto">
+                      <MemberOrderImagePreview src={newPhoto} alt="Uploaded task" showEnlargeHint={false} />
+                      <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => photoInputRef.current?.click()}
+                          className="px-2.5 py-1 bg-[#711612] text-white rounded-lg text-[11px] font-bold shadow"
+                        >
+                          Replace
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewPhoto('');
+                            if (photoInputRef.current) photoInputRef.current.value = '';
+                          }}
+                          className="px-2.5 py-1 bg-red-600 text-white rounded-lg text-[11px] font-bold shadow"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <div
@@ -1236,6 +1555,92 @@ export const MembersOrdersView: React.FC = () => {
                       <div className="text-[11px] text-slate-400 mt-0.5">PNG, JPG, WEBP, or SVG</div>
                     </div>
                   )}
+                </div>
+
+                {/* Additional Product Photos (Optional — Add / Remove) */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="font-bold text-slate-700">
+                      Additional Photos <span className="text-slate-400 font-normal">(Optional)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => extraPhotoInputRef.current?.click()}
+                      className="text-[11px] font-bold text-[#711612] hover:underline"
+                    >
+                      + Add Photo
+                    </button>
+                  </div>
+                  <input
+                    ref={extraPhotoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleImageFileUpload(e.target.files, (dataUrl) => {
+                        setNewAdditionalPhotos((prev) => [...prev, dataUrl].slice(0, 10));
+                      });
+                      if (extraPhotoInputRef.current) extraPhotoInputRef.current.value = '';
+                    }}
+                  />
+                  {newAdditionalPhotos.length > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {newAdditionalPhotos.map((src, idx) => (
+                        <div key={idx} className="relative w-16 h-16 rounded-lg border border-slate-200 bg-[#F5F6F8] overflow-hidden flex items-center justify-center">
+                          <img src={src} alt={`Extra ${idx + 1}`} className="w-full h-full object-contain" />
+                          <button
+                            type="button"
+                            onClick={() => setNewAdditionalPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                            className="absolute top-0.5 right-0.5 p-0.5 bg-red-600 text-white rounded-full shadow"
+                            title="Remove photo"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Product Name & Quantity (Optional) */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block font-bold text-slate-700 mb-1.5">
+                      Product Name <span className="text-slate-400 font-normal">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={newProductName}
+                      onChange={(e) => setNewProductName(e.target.value)}
+                      placeholder="Product title (optional)"
+                      className="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:border-[#711612]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1.5">Quantity</label>
+                    <input
+                      type="number"
+                      min={1}
+                      step="any"
+                      value={newQuantity}
+                      onChange={(e) => setNewQuantity(e.target.value)}
+                      className="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:border-[#711612]"
+                    />
+                  </div>
+                </div>
+
+                {/* Product Specifications (Optional) */}
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1.5">
+                    Product Specifications <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={newSpecifications}
+                    onChange={(e) => setNewSpecifications(e.target.value)}
+                    placeholder="Size, color, model, or variant details (optional)..."
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:border-[#711612]"
+                  />
                 </div>
 
                 {/* Link */}
@@ -1310,7 +1715,7 @@ export const MembersOrdersView: React.FC = () => {
                 <div className="pt-2 flex justify-end gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowAddModal(false)}
+                    onClick={() => { setShowAddModal(false); setEditingRequestOrder(null); }}
                     className="px-4 py-2.5 rounded-lg border border-slate-300 font-bold text-slate-600 hover:bg-slate-50"
                   >
                     Cancel
@@ -1320,7 +1725,13 @@ export const MembersOrdersView: React.FC = () => {
                     disabled={creatingOrder}
                     className="px-6 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white font-bold rounded-lg shadow border border-[#D4AF37]/30 disabled:opacity-50"
                   >
-                    {creatingOrder ? 'Publishing...' : 'Submit'}
+                    {creatingOrder
+                      ? editingRequestOrder
+                        ? 'Saving...'
+                        : 'Publishing...'
+                      : editingRequestOrder
+                        ? 'Save Changes'
+                        : 'Submit'}
                   </button>
                 </div>
               </form>
@@ -1328,19 +1739,24 @@ export const MembersOrdersView: React.FC = () => {
           </div>
         )}
 
-        {/* ===================== ORDER COMPLETION FORM MODAL (ASSIGNED MEMBER / STAFF / ADMIN) ===================== */}
+        {/* ===================== ORDER COMPLETION / EDIT SUBMISSION MODAL ===================== */}
         {formOrder && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/70 backdrop-blur-sm" onClick={() => setFormOrder(null)}>
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/70 backdrop-blur-sm" onClick={() => { setFormOrder(null); setIsEditingSubmission(false); }}>
             <div
               className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="sticky top-0 z-10 bg-[#711612] text-white px-5 sm:px-6 py-4 flex items-center justify-between border-b border-[#D4AF37]/40">
                 <div>
-                  <h3 className="text-lg font-display font-bold">Complete Order Form</h3>
-                  <p className="text-xs text-white/80">Order {formOrder.orderCode}</p>
+                  <h3 className="text-lg font-display font-bold">
+                    {isEditingSubmission ? 'Edit Member Submission' : 'Complete Order Form'}
+                  </h3>
+                  <p className="text-xs text-white/80">
+                    Order {formOrder.orderCode}
+                    {isEditingSubmission ? ' · Updates existing submission in place' : ''}
+                  </p>
                 </div>
-                <button onClick={() => setFormOrder(null)} className="p-1.5 rounded-lg hover:bg-white/10">
+                <button onClick={() => { setFormOrder(null); setIsEditingSubmission(false); }} className="p-1.5 rounded-lg hover:bg-white/10">
                   <X className="w-5 h-5" />
                 </button>
               </div>
@@ -1352,6 +1768,25 @@ export const MembersOrdersView: React.FC = () => {
                     <span>{submitFormError}</span>
                   </div>
                 )}
+
+                {isEditingSubmission &&
+                  (formOrder.isSold ||
+                    formOrder.rewardGranted ||
+                    formOrder.status === 'Completed' ||
+                    formOrder.status === 'Cancelled') && (
+                    <label className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={controlledSubmissionCorrection}
+                        onChange={(e) => setControlledSubmissionCorrection(e.target.checked)}
+                        className="mt-0.5 rounded border-amber-400 text-[#711612]"
+                      />
+                      <span>
+                        Controlled Super Admin correction on finalized/sold order (commissions, rewards, and balances
+                        will not be duplicated or reset).
+                      </span>
+                    </label>
+                  )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
@@ -1392,6 +1827,101 @@ export const MembersOrdersView: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Supplier & Shipping Details (Optional) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1.5">
+                      Supplier Info <span className="text-slate-400 font-normal">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={completionForm.supplierName || ''}
+                      onChange={(e) => setCompletionForm({ ...completionForm, supplierName: e.target.value })}
+                      placeholder="Supplier name / contact"
+                      className="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:border-[#711612]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1.5">
+                      Supplier Link <span className="text-slate-400 font-normal">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={completionForm.supplierLink || ''}
+                      onChange={(e) => setCompletionForm({ ...completionForm, supplierLink: e.target.value })}
+                      placeholder="https://supplier-link..."
+                      className="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:border-[#711612]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1.5">
+                    Shipping Information <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={completionForm.shippingInfo || ''}
+                    onChange={(e) => setCompletionForm({ ...completionForm, shippingInfo: e.target.value })}
+                    placeholder="Shipping method, cost, or delivery timeframe..."
+                    className="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:border-[#711612]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1.5">
+                    Product Specifications <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={completionForm.specifications || ''}
+                    onChange={(e) => setCompletionForm({ ...completionForm, specifications: e.target.value })}
+                    placeholder="Color, size, material, or product specifications..."
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:border-[#711612]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1.5">
+                    Product / Proof Image <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    ref={submissionProofInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) =>
+                      handleImageFileUpload(e.target.files, (dataUrl) =>
+                        setCompletionForm((prev) => ({ ...prev, proofImage: dataUrl }))
+                      )
+                    }
+                  />
+                  {completionForm.proofImage ? (
+                    <div className="relative rounded-xl overflow-hidden border border-slate-200 max-w-[220px]">
+                      <MemberOrderImagePreview src={completionForm.proofImage} alt="Proof image" showEnlargeHint={false} />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCompletionForm((prev) => ({ ...prev, proofImage: '' }));
+                          if (submissionProofInputRef.current) submissionProofInputRef.current.value = '';
+                        }}
+                        className="absolute top-2 right-2 px-2 py-0.5 bg-red-600 text-white rounded text-[10px] font-bold shadow"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => submissionProofInputRef.current?.click()}
+                      className="px-3 py-2 rounded-lg border border-dashed border-slate-300 hover:border-[#711612] text-slate-600 font-semibold flex items-center gap-1.5 bg-slate-50"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#711612]" />
+                      <span>Upload Product / Proof Image</span>
+                    </button>
+                  )}
+                </div>
+
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">
                     Note <span className="text-slate-400 font-normal">(Optional)</span>
@@ -1408,20 +1938,95 @@ export const MembersOrdersView: React.FC = () => {
                 <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
                   <button
                     type="button"
-                    onClick={() => setFormOrder(null)}
+                    onClick={() => { setFormOrder(null); setIsEditingSubmission(false); }}
                     className="px-4 py-2.5 rounded-lg border border-slate-300 font-bold text-slate-600 hover:bg-slate-50"
                   >
-                    Close
+                    Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={submittingForm}
                     className="px-6 py-2.5 bg-[#711612] hover:bg-[#57100d] text-white font-bold rounded-lg shadow border border-[#D4AF37]/30 disabled:opacity-50"
                   >
-                    {submittingForm ? 'Submitting...' : 'Save & Submit'}
+                    {submittingForm
+                      ? 'Saving...'
+                      : isEditingSubmission
+                        ? 'Save Changes'
+                        : 'Save & Submit'}
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* ===================== SUPER ADMIN EDIT HISTORY MODAL ===================== */}
+        {historyOrder && isAdmin && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm" onClick={() => setHistoryOrder(null)}>
+            <div
+              className="bg-white rounded-2xl max-w-2xl w-full max-h-[88vh] overflow-y-auto shadow-2xl border border-slate-200"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="sticky top-0 z-10 bg-[#711612] text-white px-6 py-4 flex items-center justify-between border-b border-[#D4AF37]/40">
+                <div>
+                  <h3 className="text-base font-display font-bold flex items-center gap-2">
+                    <History className="w-4 h-4 text-[#D4AF37]" />
+                    <span>Edit History — {historyOrder.orderCode}</span>
+                  </h3>
+                  <p className="text-[11px] text-white/80">Complete audit trail of request and submission modifications</p>
+                </div>
+                <button onClick={() => setHistoryOrder(null)} className="p-1.5 rounded-lg hover:bg-white/10">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-5 space-y-3 text-xs">
+                {historyError && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold">{historyError}</div>
+                )}
+                {loadingHistory ? (
+                  <div className="py-8 text-center text-slate-500">Loading edit history...</div>
+                ) : historyEntries.length === 0 ? (
+                  <div className="py-8 text-center text-slate-400">No modifications recorded for this order yet.</div>
+                ) : (
+                  historyEntries.map((entry) => (
+                    <div key={entry.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              entry.target === 'request'
+                                ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                : 'bg-purple-100 text-purple-900 border border-purple-300'
+                            }`}
+                          >
+                            {entry.target === 'request' ? 'Order Request' : 'Member Submission'}
+                          </span>
+                          <span className="font-bold text-slate-800">
+                            {entry.editedByName} <span className="text-slate-500 font-normal">({entry.editedByRole})</span>
+                          </span>
+                        </div>
+                        <span className="text-[10.5px] text-slate-500">{formatDateTime(entry.editedAt)}</span>
+                      </div>
+                      {entry.note && <div className="text-[11px] text-amber-800 font-semibold">{entry.note}</div>}
+                      <div className="space-y-1.5">
+                        {(entry.modifiedFields || []).map((field) => (
+                          <div key={field} className="bg-white rounded-lg border border-slate-200 p-2 text-[11px]">
+                            <div className="font-bold text-slate-700 uppercase text-[10px]">{field}</div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1">
+                              <div dir="auto" className="text-red-700 bg-red-50/70 rounded px-2 py-1 break-words">
+                                <span className="font-bold">Before:</span> {String(entry.previousValues?.[field] ?? '—') || '—'}
+                              </div>
+                              <div dir="auto" className="text-emerald-800 bg-emerald-50/70 rounded px-2 py-1 break-words">
+                                <span className="font-bold">After:</span> {String(entry.updatedValues?.[field] ?? '—') || '—'}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -1770,14 +2375,18 @@ export const MembersOrdersView: React.FC = () => {
         {/* Image Preview Lightbox */}
         {previewImage && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/85" onClick={() => setPreviewImage(null)}>
-            <div className="relative max-w-3xl max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
+            <div className="relative max-w-[92vw] max-h-[90vh] flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
               <button
                 onClick={() => setPreviewImage(null)}
-                className="absolute -top-3 -right-3 p-2 bg-white rounded-full text-slate-900 shadow-lg"
+                className="absolute -top-3 -right-3 p-2 bg-white rounded-full text-slate-900 shadow-lg z-10"
               >
                 <X className="w-4 h-4" />
               </button>
-              <img src={previewImage} alt="Order Preview" className="max-h-[85vh] rounded-xl shadow-2xl object-contain" />
+              <img
+                src={previewImage}
+                alt="Order Preview"
+                className="max-w-[90vw] max-h-[85vh] w-auto h-auto rounded-xl shadow-2xl object-contain"
+              />
             </div>
           </div>
         )}
