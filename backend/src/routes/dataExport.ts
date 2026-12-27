@@ -8,7 +8,7 @@ import { Readable } from 'stream';
 import archiver from 'archiver';
 import User from '../models/User';
 import MemberAccount from '../models/MemberAccount';
-import { adminOnly, AuthRequest, isMemberPortalToken } from '../middleware/auth';
+import { adminOnly, AuthRequest, isMemberPortalToken, requireAdminOrPermission } from '../middleware/auth';
 import { RateLimiter, sendTooManyRequests } from '../middleware/rateLimit';
 import { isFeatureOn, sendFeatureDisabled, FLAGS, FEATURE_FLAG_DEFAULTS } from '../utils/featureFlags';
 
@@ -103,7 +103,7 @@ async function verifyAdminPassword(req: AuthRequest, password: string): Promise<
 }
 
 // GET /api/admin/export/summary - what the ZIP will contain (counts per collection)
-router.get('/summary', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/summary', requireAdminOrPermission('reports.view', 'reports.export'), async (req: AuthRequest, res: Response) => {
   try {
     if (!(await guard(res))) return;
     const db = mongoose.connection.db;
@@ -127,7 +127,7 @@ router.get('/summary', adminOnly, async (req: AuthRequest, res: Response) => {
 
 // POST /api/admin/export/token {password} - the admin confirms the password; answers a
 // single-use token valid for 5 minutes, needed by /full (a stolen session alone is not enough)
-router.post('/token', adminOnly, async (req: AuthRequest, res: Response) => {
+router.post('/token', requireAdminOrPermission('reports.export'), async (req: AuthRequest, res: Response) => {
   try {
     if (!(await guard(res))) return;
     const key = adminKey(req);
@@ -262,7 +262,7 @@ function readme(exportedAt: string, collections: Array<{ name: string; count: nu
 
 // GET /api/admin/export/full - the ZIP. Needs the admin session AND the token from /token
 // (header X-Export-Token), single use.
-router.get('/full', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/full', requireAdminOrPermission('reports.export'), async (req: AuthRequest, res: Response) => {
   if (!(await guard(res))) return;
   const key = adminKey(req);
   const token = String(req.header('X-Export-Token') || '');

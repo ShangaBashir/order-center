@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Lock, Mail, Shield, AlertCircle, ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { getDashboardLandingRoute } from '../constants/adminStaffPermissions';
 
 export const AdminLogin: React.FC = () => {
   const { login, logout, isAuthenticated, user } = useAuth();
@@ -17,10 +18,9 @@ export const AdminLogin: React.FC = () => {
 
   useEffect(() => {
     if (!isAuthenticated || !user) return;
-    if (user.role === 'admin') {
-      navigate('/admin', { replace: true });
-    } else if (user.role === 'staff' || user.role === 'member') {
-      navigate('/admin/members/dashboard', { replace: true });
+    const role = String(user.role || '').toLowerCase();
+    if (role === 'admin' || role === 'admin_staff' || role === 'staff' || role === 'member') {
+      navigate(getDashboardLandingRoute(user), { replace: true });
     }
   }, [isAuthenticated, user, navigate]);
 
@@ -31,16 +31,12 @@ export const AdminLogin: React.FC = () => {
     try {
       const loggedIn = await login(email, password, 'dashboard');
       const role = (loggedIn?.role || '').toLowerCase();
-      if (role !== 'admin' && role !== 'staff' && role !== 'member') {
+      if (role !== 'admin' && role !== 'admin_staff' && role !== 'staff' && role !== 'member') {
         logout();
         setError('This account does not have dashboard access.');
         return;
       }
-      if (role === 'admin') {
-        navigate('/admin');
-      } else {
-        navigate('/admin/members/dashboard');
-      }
+      navigate(getDashboardLandingRoute(loggedIn));
     } catch (err: any) {
       setError(err.message || 'Login failed. Invalid credentials.');
     } finally {

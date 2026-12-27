@@ -1,8 +1,31 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  ShoppingBag, Warehouse, PlaneTakeoff, PackageCheck, CheckCircle2, XCircle, Plane, Clock, Calendar, Check
+  ShoppingBag, Warehouse, PlaneTakeoff, PackageCheck, CheckCircle2, XCircle, Plane, Ship, Package, Clock, Calendar, Check
 } from 'lucide-react';
 import { OrderStatus, StatusHistoryItem } from '../types';
+
+export type ShippingTransportType = 'air' | 'sea' | 'neutral';
+
+/**
+ * Determines the moving transport icon solely from the order's stored shippingMethod.
+ * Never infers Air or Sea for missing, ambiguous, or generic values like "Express Cargo".
+ */
+export const getShippingTransportType = (shippingMethod?: string): ShippingTransportType => {
+  const raw = String(shippingMethod || '').trim().toLowerCase();
+  if (!raw) return 'neutral';
+
+  const hasAir =
+    /\b(air|flight|plane|airplane|aviation|airfreight|aircargo)\b/i.test(raw) ||
+    /(ئاسمانی|فڕۆکە|جوي|طيران)/i.test(raw);
+  const hasSea =
+    /\b(sea|ocean|ship|vessel|maritime|seafreight|seacargo|container|ferry|boat)\b/i.test(raw) ||
+    /(دەریایی|کەشتی|بحري|سفينة)/i.test(raw);
+
+  if (hasAir && hasSea) return 'neutral';
+  if (hasSea) return 'sea';
+  if (hasAir) return 'air';
+  return 'neutral';
+};
 
 interface StatusTimelineProps {
   currentStatus: OrderStatus | string;
@@ -10,6 +33,7 @@ interface StatusTimelineProps {
   showNotes?: boolean;
   estimatedDelivery?: string;
   createdAt?: string;
+  shippingMethod?: string;
 }
 
 export const formatDateTime = (dateStr?: string | Date): string => {
@@ -105,9 +129,48 @@ export const StatusTimeline: React.FC<StatusTimelineProps> = ({
   showNotes = true,
   estimatedDelivery,
   createdAt,
+  shippingMethod,
 }) => {
   const currentStatus = normalizeStatus(rawStatus || 'Purchased');
   const isCanceled = currentStatus === 'Canceled';
+  const isDone = currentStatus === 'Done';
+
+  // Preserve the last valid transport icon during transient undefined shippingMethod updates
+  // (e.g., list -> full order hydration or background refresh), while updating immediately when
+  // shippingMethod is explicitly provided (including '' or unsupported values -> 'neutral').
+  const lastDefinedTransportRef = useRef<ShippingTransportType>('neutral');
+  const transportType: ShippingTransportType =
+    shippingMethod === undefined
+      ? lastDefinedTransportRef.current
+      : getShippingTransportType(shippingMethod);
+  useEffect(() => {
+    if (shippingMethod !== undefined) {
+      lastDefinedTransportRef.current = getShippingTransportType(shippingMethod);
+    }
+  }, [shippingMethod]);
+
+  // Adapt the 5-card grid to the component's own container width so desktop/modals keep
+  // the exact 5-column Admin Dashboard row while tablets wrap cleanly and phones stack.
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [gridColsClass, setGridColsClass] = useState<string>('grid-cols-1 sm:grid-cols-2 lg:grid-cols-5');
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const applyWidth = (width: number) => {
+      if (width >= 680) setGridColsClass('grid-cols-5');
+      else if (width >= 360) setGridColsClass('grid-cols-2');
+      else setGridColsClass('grid-cols-1');
+    };
+    applyWidth(el.getBoundingClientRect().width);
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        applyWidth(entry.contentRect.width);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Map history logs by normalized status
   const historyMap = new Map<string, StatusHistoryItem>();
@@ -157,12 +220,22 @@ export const StatusTimeline: React.FC<StatusTimelineProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 30000);
-    return () => window.clearInterval(timer);
-  }, [createdAt, estimatedDelivery]);
+    // Completed (Done) and Canceled orders do not need live time-based progress ticks
+    if (isDone || isCanceled) return;
+    const tick = () => setNowMs(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 30000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    window.addEventListener('focus', tick);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', tick);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [createdAt, estimatedDelivery, isDone, isCanceled]);
 
   const currentIndex = STEPS.findIndex((s) => s.status === currentStatus);
 
@@ -170,14 +243,26 @@ export const StatusTimeline: React.FC<StatusTimelineProps> = ({
   const lastEntry = statusHistory[statusHistory.length - 1];
   const startDate = firstEntry?.date || createdAt || '';
   const currentEntry = historyMap.get(currentStatus) || lastEntry;
-  const activePercent = calculateDeliveryProgress(createdAt || firstEntry?.date, estimatedDelivery, nowMs);
+  // Manually confirmed 'Done' orders always render at 100%; ETA never auto-changes status.
+  const activePercent = isDone
+    ? 100
+    : Math.min(100, Math.max(0, calculateDeliveryProgress(createdAt || firstEntry?.date, estimatedDelivery, nowMs)));
 
   return (
-    <div className="w-full space-y-6">
-      {/* ── FLIGHT TRACKER BAR (Order Center Colors & Airplane) ────────────────────── */}
+    <div
+      ref={containerRef}
+      dir="ltr"
+      role="group"
+      aria-label="Order Status Timeline & History"
+      data-testid="shared-order-tracking"
+      data-transport-type={transportType}
+      data-progress={activePercent.toFixed(2)}
+      className="w-full space-y-6 text-left"
+    >
+      {/* ── FLIGHT TRACKER BAR (Order Center Colors & Dynamic Transport Icon) ───────── */}
       <div className="bg-gradient-to-b from-[#FAF8F5] via-white to-[#FAF8F5] p-5 sm:p-7 rounded-2xl border border-[#D4AF37]/35 shadow-sm space-y-4">
         {/* Top Dates Bar */}
-        <div className="flex items-center justify-between text-xs font-bold gap-2">
+        <div className="flex flex-wrap items-center justify-between text-xs font-bold gap-2">
           <div className="flex items-center gap-1.5 text-slate-600">
             <Calendar className="w-3.5 h-3.5 text-[#711612]" />
             <span className="font-mono">{startDate ? formatDateTime(startDate) : 'Order Placed'}</span>
@@ -197,44 +282,81 @@ export const StatusTimeline: React.FC<StatusTimelineProps> = ({
 
         {/* The Flight Track Bar */}
         <div className="relative pt-3 pb-3">
-          <div className="h-9 sm:h-10 bg-slate-100 rounded-full border border-slate-200/90 relative p-1 flex items-center shadow-inner overflow-visible">
-            {/* The Gradient Progress Fill in Order Center Colors */}
-            <div
-              className={`h-full rounded-full transition-all duration-700 ease-out flex items-center justify-between relative ${
-                activePercent > 0 ? 'shadow-md' : ''
-              } ${
-                isCanceled
-                  ? 'bg-gradient-to-r from-red-900 via-red-700 to-rose-600 shadow-red-900/30'
-                  : 'bg-gradient-to-r from-[#711612] via-[#94201C] to-[#D4AF37] shadow-[#711612]/30'
-              }`}
-              style={{ width: `${activePercent}%` }}
-            />
-
+          <div className="h-9 sm:h-10 bg-slate-100 rounded-full border border-slate-200/90 relative p-1 shadow-inner overflow-visible [--track-icon:28px] sm:[--track-icon:32px]">
             {/* Start Dot Pin */}
             <div className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white flex items-center justify-center shadow-xs pointer-events-none z-10">
               <div className={`w-1.5 h-1.5 rounded-full ${isCanceled ? 'bg-red-700' : 'bg-[#711612]'}`} />
             </div>
 
-            {/* Airplane Gliding Icon at Progress Head */}
-            <div
-              className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center z-20 transition-all duration-700 ease-out"
-              style={{ left: `calc(18px + (100% - 36px) * ${activePercent / 100})` }}
-            >
-              <div
-                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform duration-300 transform -rotate-12 hover:rotate-0 ${
-                  isCanceled
-                    ? 'bg-red-800 border-white text-white shadow-red-900/40'
-                    : 'bg-[#711612] border-[#D4AF37] text-[#D4AF37] shadow-[#711612]/40 ring-2 ring-[#D4AF37]/40 animate-pulse'
-                }`}
-                title={`Current Status: ${currentStatus}`}
-              >
-                <Plane className="w-4 h-4 sm:w-5 sm:h-5 transform rotate-45" />
-              </div>
-            </div>
-
             {/* Target Ring Destination at end of Track */}
             <div className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full border-2 border-slate-300 bg-white flex items-center justify-center pointer-events-none z-10">
               <div className={`w-2 h-2 rounded-full ${currentIndex === 4 ? (isCanceled ? 'bg-red-600' : 'bg-[#15803d]') : 'bg-slate-300'}`} />
+            </div>
+
+            {/* Unified Inner Track: Transportation Indicator is anchored directly to the Fill endpoint */}
+            <div className="relative w-full h-full">
+              <div
+                data-testid="tracking-progress-fill"
+                className={`h-full rounded-full transition-[width] duration-700 ease-out relative z-20 flex items-center justify-end ${
+                  activePercent > 0 ? 'shadow-md' : ''
+                } ${
+                  activePercent <= 0
+                    ? 'bg-transparent'
+                    : isCanceled
+                    ? 'bg-gradient-to-r from-red-900 via-red-700 to-rose-600 shadow-red-900/30'
+                    : 'bg-gradient-to-r from-[#711612] via-[#94201C] to-[#D4AF37] shadow-[#711612]/30'
+                }`}
+                style={{
+                  width:
+                    activePercent >= 100
+                      ? '100%'
+                      : `calc(var(--track-icon) + (100% - var(--track-icon)) * ${activePercent / 100})`,
+                }}
+              >
+                {/* Transportation Indicator attached flush to the exact right edge of the fill */}
+                <div
+                  data-testid="tracking-transport-indicator"
+                  className="absolute right-0 top-1/2 -translate-y-1/2 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center shrink-0"
+                  title={`Current Status: ${currentStatus}`}
+                >
+                  {!isCanceled && !isDone && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-full ring-2 ring-[#D4AF37]/40 animate-pulse pointer-events-none"
+                    />
+                  )}
+                  <div
+                    className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform duration-300 -rotate-12 hover:rotate-0 opacity-100 ${
+                      isCanceled
+                        ? 'bg-red-800 border-white text-white shadow-red-900/40'
+                        : 'bg-[#711612] border-[#D4AF37] text-[#D4AF37] shadow-[#711612]/40 ring-2 ring-[#D4AF37]/40'
+                    }`}
+                  >
+                    {transportType === 'air' ? (
+                      <Plane
+                        key="air"
+                        className="w-4 h-4 sm:w-5 sm:h-5 transform rotate-45 shrink-0 block opacity-100"
+                        data-testid="transport-icon-air"
+                        aria-label="Air Shipping"
+                      />
+                    ) : transportType === 'sea' ? (
+                      <Ship
+                        key="sea"
+                        className="w-4 h-4 sm:w-5 sm:h-5 transform rotate-12 shrink-0 block opacity-100"
+                        data-testid="transport-icon-sea"
+                        aria-label="Sea Shipping"
+                      />
+                    ) : (
+                      <Package
+                        key="neutral"
+                        className="w-4 h-4 sm:w-5 sm:h-5 transform rotate-12 shrink-0 block opacity-100"
+                        data-testid="transport-icon-neutral"
+                        aria-label="Shipping"
+                      />
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -269,7 +391,7 @@ export const StatusTimeline: React.FC<StatusTimelineProps> = ({
       </div>
 
       {/* ── DETAILED MILESTONE STEPPERS ────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+      <div className={`grid ${gridColsClass} gap-3`}>
         {STEPS.map((step, index) => {
           const isDoneStep = step.status === 'Done';
           const isCancelStep = step.status === 'Canceled';
@@ -303,6 +425,8 @@ export const StatusTimeline: React.FC<StatusTimelineProps> = ({
           return (
             <div
               key={step.status}
+              data-status-card={step.status}
+              aria-current={isCurrent ? 'step' : undefined}
               className={`p-3.5 rounded-xl border flex flex-col justify-between transition-all duration-300 ${cardStyle}`}
             >
               <div>

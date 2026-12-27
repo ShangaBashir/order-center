@@ -27,10 +27,12 @@ const AdminLinkRequests = lazy(() => import('./pages/AdminLinkRequests').then((m
 const AddCustomerPage = lazy(() => import('./pages/AddCustomerPage').then((m) => ({ default: m.AddCustomerPage })));
 const AdminDataExport = lazy(() => import('./pages/AdminDataExport').then((m) => ({ default: m.AdminDataExport })));
 const AdminSettings = lazy(() => import('./pages/AdminSettings').then((m) => ({ default: m.AdminSettings })));
-import { RequireAdmin } from './components/AdminLayout';
+import { RequireAdmin, RequireAdminAccess } from './components/AdminLayout';
 const AdminWebsiteContent = lazy(() => import('./pages/AdminWebsiteContent').then((m) => ({ default: m.AdminWebsiteContent })));
 const PublicTrackingPage = lazy(() => import('./pages/PublicTrackingPage').then((m) => ({ default: m.PublicTrackingPage })));
 const MembersPage = lazy(() => import('./pages/MembersPage').then((m) => ({ default: m.MembersPage })));
+const AdminStaffManagement = lazy(() => import('./pages/AdminStaffManagement').then((m) => ({ default: m.AdminStaffManagement })));
+const AdminStaffHome = lazy(() => import('./pages/AdminStaffHome').then((m) => ({ default: m.AdminStaffHome })));
 
 const CustomerAuthPage = lazy(() => import('./pages/CustomerAuthPage').then((m) => ({ default: m.CustomerAuthPage })));
 const UserAccountPage = lazy(() => import('./pages/UserAccountPage').then((m) => ({ default: m.UserAccountPage })));
@@ -81,19 +83,22 @@ function MainLayout() {
         <Routes>
           {/* Admin Dashboard Routes */}
           <Route path="/admin/login" element={<AdminLogin />} />
-          <Route path="/admin" element={<RequireAdmin><AdminDashboard /></RequireAdmin>} />
-          <Route path="/admin/orders" element={<RequireAdmin><AdminOrders /></RequireAdmin>} />
-          <Route path="/admin/orders/:orderId/edit" element={<RequireAdmin><AdminAddOrder /></RequireAdmin>} />
-          <Route path="/admin/add-order" element={<RequireAdmin><AdminAddOrder /></RequireAdmin>} />
-          <Route path="/admin/tracking" element={<RequireAdmin><AdminTracking /></RequireAdmin>} />
-          <Route path="/admin/invoices" element={<RequireAdmin><AdminInvoices /></RequireAdmin>} />
-          <Route path="/admin/customers" element={<RequireAdmin><AdminCustomers /></RequireAdmin>} />
+          <Route path="/admin/staff-home" element={<RequireAdminAccess><AdminStaffHome mode="workspace" /></RequireAdminAccess>} />
+          <Route path="/admin/my-tasks" element={<RequireAdminAccess permissions={['tasks.view', 'tasks.manage']}><AdminStaffHome mode="tasks" /></RequireAdminAccess>} />
+          <Route path="/admin" element={<RequireAdminAccess permissions={['dashboard.view']}><AdminDashboard /></RequireAdminAccess>} />
+          <Route path="/admin/orders" element={<RequireAdminAccess permissions={['orders.view', 'orders.create', 'orders.edit', 'orders.status']}><AdminOrders /></RequireAdminAccess>} />
+          <Route path="/admin/orders/:orderId/edit" element={<RequireAdminAccess permissions={['orders.edit']}><AdminAddOrder /></RequireAdminAccess>} />
+          <Route path="/admin/add-order" element={<RequireAdminAccess permissions={['orders.create']}><AdminAddOrder /></RequireAdminAccess>} />
+          <Route path="/admin/tracking" element={<RequireAdminAccess permissions={['tracking.view', 'tracking.update']}><AdminTracking /></RequireAdminAccess>} />
+          <Route path="/admin/invoices" element={<RequireAdminAccess permissions={['invoices.view', 'invoices.create', 'invoices.edit', 'invoices.export', 'payments.view', 'payments.record', 'payments.refund']}><AdminInvoices /></RequireAdminAccess>} />
+          <Route path="/admin/customers" element={<RequireAdminAccess permissions={['customers.view', 'customers.create', 'customers.edit']}><AdminCustomers /></RequireAdminAccess>} />
           <Route path="/admin/link-requests" element={<RequireAdmin><AdminLinkRequests /></RequireAdmin>} />
-          <Route path="/admin/add-customer" element={<RequireAdmin><AddCustomerPage /></RequireAdmin>} />
-          <Route path="/admin/website" element={<RequireAdmin><AdminWebsiteContent /></RequireAdmin>} />
-          <Route path="/admin/website-content" element={<RequireAdmin><AdminWebsiteContent /></RequireAdmin>} />
+          <Route path="/admin/add-customer" element={<RequireAdminAccess permissions={['customers.create']}><AddCustomerPage /></RequireAdminAccess>} />
+          <Route path="/admin/website" element={<RequireAdminAccess permissions={['website.view', 'website.edit']}><AdminWebsiteContent /></RequireAdminAccess>} />
+          <Route path="/admin/website-content" element={<RequireAdminAccess permissions={['website.view', 'website.edit']}><AdminWebsiteContent /></RequireAdminAccess>} />
           <Route path="/admin/settings" element={<RequireAdmin><AdminSettings /></RequireAdmin>} />
-          <Route path="/admin/data" element={<RequireAdmin><AdminDataExport /></RequireAdmin>} />
+          <Route path="/admin/data" element={<RequireAdminAccess permissions={['reports.view', 'reports.export']}><AdminDataExport /></RequireAdminAccess>} />
+          <Route path="/admin/staff" element={<RequireAdmin><AdminStaffManagement /></RequireAdmin>} />
 
           {/* Members Management System Routes */}
           <Route path="/admin/members" element={<MembersPage />} />

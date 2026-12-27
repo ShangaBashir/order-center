@@ -1,35 +1,111 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
-import { Menu, LogIn } from 'lucide-react';
+import { Navigate, useNavigate, Link } from 'react-router-dom';
+import { Menu, LogIn, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigationGuard } from '../context/NavigationGuardContext';
 import { ADMIN_SESSION_EXPIRED_EVENT } from '../api';
 import { Sidebar } from './Sidebar';
 import { Skeleton, SkeletonRegion } from './skeleton';
+import { getDashboardLandingRoute, hasUserPermission } from '../constants/adminStaffPermissions';
 
 export const SESSION_EXPIRED_LOGIN_PATH = '/admin/login?expired=1';
 
-// Route guard: an admin page is only mounted (and only fetches data) with a signed-in admin.
-// Logged-out visitors go straight to the login page, before any request is sent.
+const AccessDeniedView: React.FC<{
+  title?: string;
+  message?: string;
+  required?: string[];
+  backTo: string;
+}> = ({
+  title = 'Access Denied',
+  message = 'Your Administrative Staff account does not have permission to access this section. Your session remains active.',
+  required,
+  backTo,
+}) => (
+  <AdminLayout title={title}>
+    <div className="max-w-lg mx-auto my-12 bg-white rounded-2xl border border-red-200 shadow-sm p-8 text-center space-y-4" data-testid="access-denied-view">
+      <div className="w-14 h-14 mx-auto rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center text-red-600">
+        <ShieldAlert className="w-7 h-7" />
+      </div>
+      <h2 className="text-xl font-bold text-slate-900">{title}</h2>
+      <p className="text-sm text-slate-600 leading-relaxed">{message}</p>
+      {required && required.length > 0 && (
+        <div className="text-[11px] font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-600">
+          Required permission: {required.join(' or ')}
+        </div>
+      )}
+      <div className="pt-2 flex justify-center">
+        <Link
+          to={backTo}
+          className="px-5 py-2.5 rounded-xl bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold shadow border border-[#D4AF37]/40 transition"
+        >
+          Back to Authorized Workspace
+        </Link>
+      </div>
+    </div>
+  </AdminLayout>
+);
+
+// Route guard: strictly Main Admin ONLY (Staff Management, Global Settings, Link Requests).
 export const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated, user, loading } = useAuth();
   if (loading) return null;
-  if (!isAuthenticated || user?.role !== 'admin') {
+  if (!isAuthenticated) {
     return <Navigate to="/admin/login" replace />;
   }
-  return <>{children}</>;
+  const role = String(user?.role || '').toLowerCase();
+  if (role === 'admin') return <>{children}</>;
+  if (role === 'admin_staff') {
+    return (
+      <AccessDeniedView
+        title="Access Denied — Main Admin Only"
+        message="This section is restricted to the Main Admin. Contact the Main Admin if you need access changes. Your session remains active."
+        backTo={getDashboardLandingRoute(user)}
+      />
+    );
+  }
+  return <Navigate to="/admin/login" replace />;
+};
+
+// Route guard: Main Admin OR Administrative Staff with at least one explicitly granted permission.
+// Procurement Members & Procurement Staff ('member' / 'staff') are kept on their Members Portal.
+export const RequireAdminAccess: React.FC<{
+  children: React.ReactNode;
+  permissions?: string[];
+}> = ({ children, permissions = [] }) => {
+  const { isAuthenticated, user, loading } = useAuth();
+  if (loading) return null;
+  if (!isAuthenticated || !user) {
+    return <Navigate to="/admin/login" replace />;
+  }
+  const role = String(user.role || '').toLowerCase();
+  if (role === 'admin') return <>{children}</>;
+  if (role === 'admin_staff') {
+    if (permissions.length === 0 || hasUserPermission(user, permissions)) {
+      return <>{children}</>;
+    }
+    return (
+      <AccessDeniedView
+        required={permissions}
+        backTo={getDashboardLandingRoute(user)}
+      />
+    );
+  }
+  if (role === 'staff' || role === 'member') {
+    return <Navigate to="/admin/members/dashboard" replace />;
+  }
+  return <Navigate to="/admin/login" replace />;
 };
 
 interface AdminLayoutProps {
   children: React.ReactNode;
   title?: string;
-  allowedRoles?: Array<'admin' | 'staff' | 'member'>;
+  allowedRoles?: Array<'admin' | 'admin_staff' | 'staff' | 'member'>;
 }
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({
   children,
   title = 'Dashboard',
-  allowedRoles = ['admin'],
+  allowedRoles = ['admin', 'admin_staff'],
 }) => {
   const { isAuthenticated, user, loading, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -87,17 +163,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     );
   }
 
-  const role = (user?.role || '').toLowerCase() as 'admin' | 'staff' | 'member' | string;
-  const isDashboardUser = role === 'admin' || role === 'staff' || role === 'member';
+  const role = (user?.role || '').toLowerCase() as 'admin' | 'admin_staff' | 'staff' | 'member' | string;
+  const isDashboardUser = role === 'admin' || role === 'admin_staff' || role === 'staff' || role === 'member';
 
   // Customer accounts can't open the admin dashboard or the Members portal
   if (!isAuthenticated || !isDashboardUser) {
     return <Navigate to={expiredRef.current ? SESSION_EXPIRED_LOGIN_PATH : '/admin/login'} replace />;
   }
 
-  // Members and Staff can only open the Members portal (no admin pages by direct URL)
+  // Keep each account classification inside its own workspace
   if (!allowedRoles.includes(role as any)) {
-    return <Navigate to="/admin/members/dashboard" replace />;
+    return <Navigate to={getDashboardLandingRoute(user)} replace />;
   }
 
   // The admin panel is English only: it stays left-to-right even when a visitor chose Kurdish or

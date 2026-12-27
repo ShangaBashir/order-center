@@ -11,6 +11,8 @@ import { AdminOrder, Customer, OrderStatus } from '../types';
 import { OrderDetailsModal } from '../components/OrderDetailsModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useSettings } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
+import { hasUserPermission } from '../constants/adminStaffPermissions';
 import { useRealtimeOrders, broadcastLocalOrderEvent } from '../utils/realtime';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
 import { getStatusBadgeClass } from '../utils/orderStatus';
@@ -24,6 +26,9 @@ export const AdminOrders: React.FC = () => {
   // Phones and tablets: order/customer cards instead of a wide table (status and actions always visible)
   const showCards = useAdminCards();
   const { formatPriceWithIqd } = useSettings();
+  const { user } = useAuth();
+  const canEditOrders = hasUserPermission(user, ['orders.edit']);
+  const canDeleteOrders = hasUserPermission(user, ['orders.delete']);
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -44,6 +49,10 @@ export const AdminOrders: React.FC = () => {
   const [activeCustomerError, setActiveCustomerError] = useState<string | null>(null);
 
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
+  const selectedOrderIdRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    selectedOrderIdRef.current = selectedOrder?.orderId || null;
+  }, [selectedOrder]);
   const [deleteFirstConfirm, setDeleteFirstConfirm] = useState<AdminOrder | null>(null);
   const [deleteSecondConfirm, setDeleteSecondConfirm] = useState<AdminOrder | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -189,8 +198,19 @@ export const AdminOrders: React.FC = () => {
   }, [location.state]);
 
   // Listen to realtime updates across browser tabs & backend SSE
-  useRealtimeOrders(() => {
+  useRealtimeOrders(async (event) => {
     loadOrders(true);
+    const openId = selectedOrderIdRef.current;
+    if (openId) {
+      if (event.type === 'ORDER_DELETED' && event.orderId?.toLowerCase() === openId.toLowerCase()) {
+        setSelectedOrder(null);
+      } else if (!event.orderId || event.orderId.toLowerCase() === openId.toLowerCase()) {
+        try {
+          const fresh = await orderApi.getOrder(openId);
+          setSelectedOrder(prev => (prev && prev.orderId === fresh.orderId ? fresh : prev));
+        } catch (e) {}
+      }
+    }
   });
 
   const handleOpenEdit = (ord: AdminOrder) => {
@@ -567,22 +587,28 @@ export const AdminOrders: React.FC = () => {
                       >
                         <Eye className="w-4 h-4" />
                       </button>
-                      <button
-                        onClick={() => handleOpenEdit(ord)}
-                        className="w-10 h-10 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-[#711612] hover:text-white transition"
-                        title="Edit Order Info"
-                        aria-label="Edit Order Info"
-                      >
-                        <Edit className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => setDeleteFirstConfirm(ord)}
-                        className="w-10 h-10 flex items-center justify-center rounded bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
-                        title="Delete Order"
-                        aria-label="Delete Order"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {canEditOrders && (
+                        <button
+                          onClick={() => handleOpenEdit(ord)}
+                          data-testid={`edit-order-card-${ord.orderId}`}
+                          className="w-10 h-10 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-[#711612] hover:text-white transition"
+                          title="Edit Order Info"
+                          aria-label="Edit Order Info"
+                        >
+                          <Edit className="w-4 h-4" />
+                        </button>
+                      )}
+                      {canDeleteOrders && (
+                        <button
+                          onClick={() => setDeleteFirstConfirm(ord)}
+                          data-testid={`delete-order-card-${ord.orderId}`}
+                          className="w-10 h-10 flex items-center justify-center rounded bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
+                          title="Delete Order"
+                          aria-label="Delete Order"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -718,20 +744,26 @@ export const AdminOrders: React.FC = () => {
                           >
                             <Eye className="w-4 h-4" />
                           </button>
-                          <button
-                            onClick={() => handleOpenEdit(ord)}
-                            className="w-10 h-10 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-[#711612] hover:text-white transition"
-                            title="Edit Order Info"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => setDeleteFirstConfirm(ord)}
-                            className="w-10 h-10 flex items-center justify-center rounded bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
-                            title="Delete Order"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {canEditOrders && (
+                            <button
+                              onClick={() => handleOpenEdit(ord)}
+                              data-testid={`edit-order-row-${ord.orderId}`}
+                              className="w-10 h-10 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-[#711612] hover:text-white transition"
+                              title="Edit Order Info"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                          )}
+                          {canDeleteOrders && (
+                            <button
+                              onClick={() => setDeleteFirstConfirm(ord)}
+                              data-testid={`delete-order-row-${ord.orderId}`}
+                              className="w-10 h-10 flex items-center justify-center rounded bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
+                              title="Delete Order"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

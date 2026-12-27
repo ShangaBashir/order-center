@@ -10,6 +10,25 @@ import {
   findChromiumExecutable,
   generateInvoicePdfWithChromium,
 } from './chromiumPdfService';
+import { resolveInvoiceApprovalImages } from './stampSignatureService';
+import { paginateInvoiceSmart } from '../utils/invoicePagination';
+
+const parseImageDataUri = (dataUri: string | null | undefined, label: string): Buffer | null => {
+  if (!dataUri || typeof dataUri !== 'string') return null;
+  const match = /^data:image\/(png|jpe?g|webp);base64,(.+)$/i.exec(dataUri.trim());
+  if (!match) return null;
+  const fmt = match[1].toLowerCase();
+  if (fmt === 'webp') {
+    console.warn(`[InvoicePDF] PDFKit cannot natively decode WebP ${label} image. Upload a PNG or install Chromium for WebP support.`);
+    return null;
+  }
+  try {
+    return Buffer.from(match[2], 'base64');
+  } catch (e) {
+    console.error(`[InvoicePDF] Failed to decode ${label} image data URI:`, e);
+    return null;
+  }
+};
 
 const A4_W = 595.28; // 210mm in PDF points
 const A4_H = 841.89; // 297mm in PDF points
@@ -146,9 +165,12 @@ export function buildSafeInvoiceFilename(invoice: Pick<IInvoice, 'invoiceId' | '
   return `Invoice_${invoice.invoiceId}_${safeCustomer}.pdf`;
 }
 
-function computeInvoiceRevisionHash(invoice: IInvoice): string {
+function computeInvoiceRevisionHash(
+  invoice: IInvoice,
+  livePlacement?: { stamp?: any; signature?: any }
+): string {
   const digestInput = JSON.stringify({
-    layoutVersion: 11,
+    layoutVersion: 14,
     invoiceId: invoice.invoiceId,
     invoiceDate: invoice.invoiceDate,
     customerName: invoice.customerName,
@@ -177,8 +199,8 @@ function computeInvoiceRevisionHash(invoice: IInvoice): string {
           signatureApplied: Boolean(invoice.approval.signatureApplied),
           stampVersionId: invoice.approval.stampVersionId || null,
           signatureVersionId: invoice.approval.signatureVersionId || null,
-          stampPlacement: invoice.approval.stampPlacement || null,
-          signaturePlacement: invoice.approval.signaturePlacement || null,
+          stampPlacement: invoice.approval.stampApplied ? (livePlacement?.stamp || invoice.approval.stampPlacement || null) : null,
+          signaturePlacement: invoice.approval.signatureApplied ? (livePlacement?.signature || invoice.approval.signaturePlacement || null) : null,
         }
       : null,
   });
@@ -206,6 +228,13 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
   const hasNrtFont = fs.existsSync(FONT_NRT_PATH);
   const hasBgImg = fs.existsSync(BG_IMG_PATH);
   const hasLogoImg = fs.existsSync(LOGO_IMG_PATH);
+  const approvalAssets = await resolveInvoiceApprovalImages(invoice.approval || null);
+  const signatureImgBuf = invoice.approval?.signatureApplied
+    ? parseImageDataUri(approvalAssets.signatureDataUri, 'signature')
+    : null;
+  const stampImgBuf = invoice.approval?.stampApplied
+    ? parseImageDataUri(approvalAssets.stampDataUri, 'stamp')
+    : null;
 
   const items = Array.isArray(invoice.items) ? invoice.items : [];
   const subtotalUsd = Number(invoice.subtotalUsd) || 0;
@@ -353,6 +382,45 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
           align: 'center',
         });
 
+      // Overlay applied Authorized Signature & Company Stamp using exact CSS-to-PDFKit scale (794px -> 595.28pt)
+      const scale = A4_W / 794;
+      const boxLeftPt = 78 * scale;
+      const boxBottomFromPageBottomPt = 92 * scale;
+      const drawApprovalImg = (
+        imgBuf: Buffer | null,
+        placement: { widthPx?: number; offsetX?: number; offsetY?: number } | undefined,
+        baseBottomPx: number,
+        maxHeightPx: number,
+        label: string
+      ) => {
+        if (!imgBuf) return;
+        try {
+          const widthPx = Number(placement?.widthPx) || (label === 'stamp' ? 120 : 140);
+          const offsetX = Number(placement?.offsetX) || 0;
+          const offsetY = Number(placement?.offsetY) || 0;
+          const fitW = Math.max(20, widthPx * scale);
+          const fitH = maxHeightPx * scale;
+          const leftPt = boxLeftPt + offsetX * scale;
+          const bottomFromBottomPt = boxBottomFromPageBottomPt + (baseBottomPx - offsetY) * scale;
+          const topPt = A4_H - bottomFromBottomPt - fitH;
+          doc.image(imgBuf, leftPt, topPt, {
+            fit: [fitW, fitH],
+            align: 'center',
+            valign: 'bottom',
+          });
+        } catch (imgErr) {
+          console.error(`[InvoicePDF] Failed to embed ${label} image into PDF:`, imgErr);
+        }
+      };
+
+      const sigPlacementActive = approvalAssets.signaturePlacement || invoice.approval?.signaturePlacement;
+      const stPlacementActive = approvalAssets.stampPlacement || invoice.approval?.stampPlacement;
+      const sigMaxH = Math.min(220, Math.round((Number(sigPlacementActive?.widthPx) || 140) * 0.79));
+      const stMaxH = Math.min(260, Math.round((Number(stPlacementActive?.widthPx) || 120) * 1.17));
+
+      drawApprovalImg(signatureImgBuf, sigPlacementActive, 38, sigMaxH, 'signature');
+      drawApprovalImg(stampImgBuf, stPlacementActive, 16, stMaxH, 'stamp');
+
       // Maroon circular logo + Kurdish address (bottom-right)
       const logoSize = 42;
       const logoX = A4_W - marginX - logoSize;
@@ -494,355 +562,400 @@ export async function generateInvoicePdfBuffer(invoice: IInvoice): Promise<Buffe
       return y + h;
     };
 
-    let y = drawPageChrome(true);
-    let tableHeaderDrawn = false;
-
-    const ensurePageSpace = (neededH: number, reserveFooter = false) => {
-      const limit = reserveFooter ? pageBottomWithFooter : pageBottomNoFooter;
-      if (y + neededH > limit) {
-        doc.addPage({ size: 'A4', margin: 0 });
-        y = drawPageChrome(false);
-        tableHeaderDrawn = false;
-      }
-    };
-
-    // 1. Products Table
-    if (items.length === 0) {
-      y = drawTableHeader(y);
-      doc.fillColor('#9ca3af').font(kuFont).fontSize(9.5).text(toPdfKitRtl('هیچ کاڵایەک زیاد نەکراوە'), marginX, y + 10, {
-        width: contentW,
-        align: 'center',
-      });
-      y += 34;
-    } else {
-      items.forEach((item, idx) => {
-        const nameStr = String(item.productName || '');
-        const useKu = hasRtlChars(nameStr);
-        doc.font(useKu ? kuFont : enReg).fontSize(9.5);
-        const textH = doc.heightOfString(nameStr || ' ', { width: colNameW - 14, align: 'center' });
-        const rowH = Math.max(27, textH + 14);
-
-        ensurePageSpace(rowH + (tableHeaderDrawn ? 0 : 30));
-        if (!tableHeaderDrawn) {
-          y = drawTableHeader(y);
-          tableHeaderDrawn = true;
-        }
-
-        doc.save();
-        doc.rect(marginX, y, contentW, rowH).fill(idx % 2 === 0 ? '#ffffff' : '#f2f2f2');
-        doc.strokeColor('#dedede').lineWidth(0.6);
-        doc.moveTo(colUnitX, y).lineTo(colUnitX, y + rowH).stroke();
-        doc.moveTo(colQtyX, y).lineTo(colQtyX, y + rowH).stroke();
-        doc.moveTo(colNameX, y).lineTo(colNameX, y + rowH).stroke();
-        doc.restore();
-
-        doc.fillColor('#333333').font(enReg).fontSize(9.5);
-        const midY = centeredTextY(y, rowH, false);
-        doc.text(fmtUsdClean(item.totalUsd), colTotalX, midY, { width: colTotalW, align: 'center', lineBreak: false });
-        doc.text(fmtUsdClean(item.unitPriceUsd), colUnitX, midY, { width: colUnitW, align: 'center', lineBreak: false });
-        doc.text(fmtUsdClean(item.quantity), colQtyX, midY, { width: colQtyW, align: 'center', lineBreak: false });
-
-        doc
-          .fillColor('#333333')
-          .font(useKu ? kuFont : enReg)
-          .fontSize(9.5)
-          .text(useKu ? toPdfKitRtl(nameStr) : nameStr, colNameX + 7, y + Math.max(5, (rowH - textH) / 2 + (useKu ? -0.5 : 0.6)), {
-            width: colNameW - 14,
-            align: 'center',
-          });
-
-        y += rowH;
-      });
-    }
-
-    // 2. Financial Summary (ڕاپۆرتی کڕین:)
-    const summaryH = 92;
-    ensurePageSpace(summaryH + 14);
-    y += 14;
-
-    doc.fillColor('#333333').font(kuFont).fontSize(10).text(toPdfKitRtl('ڕاپۆرتی کڕین:'), marginX, y, {
-      width: contentW,
-      align: 'right',
+    // Measure actual block heights in PDFKit points and run the shared smart A4 keep-together planner
+    const itemMeasuredHeights = items.map((item) => {
+      const nameStr = String(item.productName || '');
+      const useKu = hasRtlChars(nameStr);
+      doc.font(useKu ? kuFont : enReg).fontSize(9.5);
+      const textH = doc.heightOfString(nameStr || ' ', { width: colNameW - 14, align: 'center' });
+      return Math.max(27, textH + 14);
     });
-    y += 20;
+
+    const trimmedNotes = (invoice.notes || '').replace(/\r\n/g, '\n').trim();
+    const noteParagraphs = trimmedNotes ? trimmedNotes.split('\n') : [];
+    const noteMeasuredLines = noteParagraphs.map((line) => {
+      const isKu = hasRtlChars(line);
+      doc.font(isKu ? kuFont : enReg).fontSize(9);
+      const h = line.trim()
+        ? Math.max(13, doc.heightOfString(line, { width: contentW - 24, lineGap: 3 }) + 3)
+        : 10;
+      return { text: line, height: h };
+    });
+
+    const refundSummaryStripH = hasRefunds ? 44 : 0;
+    const trailEntryHeights = displayTrail.map((e) => (e.kind === 'refund' ? 48 : 38));
+
+    // Exact usable body heights in PDFKit points for Page 1 (chrome ends ~209pt) & Page 2+ (chrome ends ~108pt)
+    const plan = paginateInvoiceSmart({
+      limits: {
+        page1WithFooter: A4_H - 209 - footerReserve,
+        page1NoFooter: A4_H - 209 - 32,
+        pageNextNoFooter: A4_H - 108 - 32,
+        pageNextWithFooter: A4_H - 108 - footerReserve,
+      },
+      tableTopMargin: 0,
+      tableHeaderHeight: 30,
+      emptyTableBodyHeight: 34,
+      itemHeights: itemMeasuredHeights,
+      summaryHeight: 106,
+      paymentTrail: {
+        visible: true,
+        topMargin: 10,
+        chromeHeight: 58 + refundSummaryStripH,
+        entryHeights: trailEntryHeights,
+      },
+      notes: {
+        topMargin: 12,
+        chromeHeight: 34,
+        lines: noteMeasuredLines,
+      },
+    });
 
     const halfW = (contentW - 8) / 2;
     const cellH = 26;
-    const summaryCells = [
-      // Row 1: Right = Total USD, Left = Discount
-      { x: marginX + halfW + 8, y, label: 'کۆی گشتی بە دۆلار:', value: fmtUsdClean(subtotalUsd) },
-      { x: marginX, y, label: 'داشکاندن', value: fmtUsdClean(discountUsd) },
-      // Row 2: Right = Advance Payment, Left = Remaining Balance
-      { x: marginX + halfW + 8, y: y + cellH + 8, label: 'بڕی پێشەکی:', value: fmtUsdClean(advanceUsd) },
-      { x: marginX, y: y + cellH + 8, label: 'بڕی ماوە:', value: fmtUsdClean(remainingUsd) },
-    ];
 
-    summaryCells.forEach((cell) => {
-      doc.save();
-      doc.rect(cell.x, cell.y, halfW, cellH).fill('#f2f2f2');
-      doc.restore();
-      doc.fillColor('#2c2c2c').font(enBold).fontSize(9.5);
-      doc.text(cell.value, cell.x + 10, centeredTextY(cell.y, cellH, false), {
-        width: halfW * 0.45,
-        align: 'left',
-        lineBreak: false,
-      });
-      doc.fillColor('#2c2c2c').font(kuFont).fontSize(9.5);
-      doc.text(toPdfKitRtl(cell.label), cell.x + halfW * 0.42, centeredTextY(cell.y, cellH, true), {
-        width: halfW * 0.58 - 10,
-        align: 'right',
-        lineBreak: false,
-      });
-    });
-    y += cellH * 2 + 16;
+    plan.forEach((pagePlan, pageIdx) => {
+      if (pageIdx > 0) {
+        doc.addPage({ size: 'A4', margin: 0 });
+      }
+      let y = drawPageChrome(pageIdx === 0);
 
-    // 3. Payment Trail + Notes ALWAYS kept together above the footer
-    const trimmedNotes = (invoice.notes || '').trim();
-    const trailRowsH = displayTrail.reduce((sum, e) => sum + (e.kind === 'refund' ? 48 : 38), 0);
-    const refundSummaryStripH = hasRefunds ? 44 : 0;
-    const trailH = 58 + trailRowsH + refundSummaryStripH;
-    let notesH = 0;
-    if (trimmedNotes) {
-      doc.font(hasRtlChars(trimmedNotes) ? kuFont : enReg).fontSize(9);
-      const textH = doc.heightOfString(trimmedNotes, { width: contentW - 22 });
-      notesH = Math.max(46, textH + 30);
-    }
+      // 1. Products Table (with repeated header on continuation pages)
+      if (pagePlan.showItemsTable) {
+        if (items.length === 0) {
+          y = drawTableHeader(y);
+          doc.fillColor('#9ca3af').font(kuFont).fontSize(9.5).text(toPdfKitRtl('هیچ کاڵایەک زیاد نەکراوە'), marginX, y + 10, {
+            width: contentW,
+            align: 'center',
+          });
+          y += 34;
+        } else if (pagePlan.itemIndices.length > 0) {
+          y = drawTableHeader(y);
+          pagePlan.itemIndices.forEach((itemIdx) => {
+            const item = items[itemIdx];
+            const nameStr = String(item.productName || '');
+            const useKu = hasRtlChars(nameStr);
+            doc.font(useKu ? kuFont : enReg).fontSize(9.5);
+            const textH = doc.heightOfString(nameStr || ' ', { width: colNameW - 14, align: 'center' });
+            const rowH = Math.max(27, textH + 14);
 
-    // Reserve space for Payment Trail + Notes + Footer together so they stay on the same page above the footer
-    const combinedBottomH = trailH + (notesH > 0 ? notesH + 12 : 0) + 12;
-    if (y + combinedBottomH > pageBottomWithFooter) {
-      doc.addPage({ size: 'A4', margin: 0 });
-      y = drawPageChrome(false);
-    } else {
-      y += 10;
-    }
+            doc.save();
+            doc.rect(marginX, y, contentW, rowH).fill(itemIdx % 2 === 0 ? '#ffffff' : '#f2f2f2');
+            doc.strokeColor('#dedede').lineWidth(0.6);
+            doc.moveTo(colUnitX, y).lineTo(colUnitX, y + rowH).stroke();
+            doc.moveTo(colQtyX, y).lineTo(colQtyX, y + rowH).stroke();
+            doc.moveTo(colNameX, y).lineTo(colNameX, y + rowH).stroke();
+            doc.restore();
 
-    // Draw Payment Trail Card (USD only; Admin notes & IQD exchange rates NEVER included)
-    const cardTop = y;
-    doc.save();
-    doc.rect(marginX, cardTop, contentW, trailH).fill('#ffffff');
-    doc.rect(marginX, cardTop, contentW, trailH).strokeColor('#dedede').lineWidth(0.8).stroke();
-    doc.rect(marginX, cardTop, 3, trailH).fill('#7a1c24');
-    doc.restore();
+            doc.fillColor('#333333').font(enReg).fontSize(9.5);
+            const midY = centeredTextY(y, rowH, false);
+            doc.text(fmtUsdClean(item.totalUsd), colTotalX, midY, { width: colTotalW, align: 'center', lineBreak: false });
+            doc.text(fmtUsdClean(item.unitPriceUsd), colUnitX, midY, { width: colUnitW, align: 'center', lineBreak: false });
+            doc.text(fmtUsdClean(item.quantity), colQtyX, midY, { width: colQtyW, align: 'center', lineBreak: false });
 
-    // Maroon count circle
-    doc.save();
-    doc.circle(marginX + 24, cardTop + 24, 11).fill('#7a1c24');
-    doc.restore();
-    doc.fillColor('#ffffff').font(enBold).fontSize(9);
-    doc.text(String(displayTrail.length), marginX + 13, centeredTextY(cardTop + 13, 22, false), {
-      width: 22,
-      align: 'center',
-      lineBreak: false,
-    });
+            doc
+              .fillColor('#333333')
+              .font(useKu ? kuFont : enReg)
+              .fontSize(9.5)
+              .text(useKu ? toPdfKitRtl(nameStr) : nameStr, colNameX + 7, y + Math.max(5, (rowH - textH) / 2 + (useKu ? -0.5 : 0.6)), {
+                width: colNameW - 14,
+                align: 'center',
+              });
 
-    doc
-      .fillColor('#222222')
-      .font(enBold)
-      .fontSize(9.8)
-      .text(
-        `Payment trail · ${displayTrail.length} ${displayTrail.length === 1 ? 'entry' : 'entries'}`,
-        marginX + 44,
-        cardTop + 14,
-        { lineBreak: false }
-      );
-    doc
-      .fillColor('#777777')
-      .font(enReg)
-      .fontSize(8.5)
-      .text(
-        remainingUsd > 0 ? `$${fmtUsdClean(remainingUsd)} still open` : 'Paid in full — $0 open',
-        marginX + 44,
-        cardTop + 27,
-        { lineBreak: false }
-      );
-
-    // Progress bar (right side)
-    const barW = 115;
-    const barX = marginX + contentW - barW - 14;
-    const barY = cardTop + 18;
-    doc.save();
-    doc.roundedRect(barX, barY, barW, 4, 2).fill('#e6e6e6');
-    if (collectedPct > 0) {
-      doc.roundedRect(barX, barY, (barW * collectedPct) / 100, 4, 2).fill('#7a1c24');
-    }
-    doc.restore();
-    doc
-      .fillColor('#666666')
-      .font(enReg)
-      .fontSize(8)
-      .text(`${collectedPct}% collected`, barX, barY + 8, { width: barW, align: 'right', lineBreak: false });
-
-    let py = cardTop + 48;
-
-    // Payment Trail Summary Strip (distinguishing incoming payments vs outgoing refunds — USD ONLY)
-    if (hasRefunds) {
-      const sumBoxY = py - 2;
-      const sumBoxH = 34;
-      const sumInnerW = contentW - 28;
-      const colW = sumInnerW / 4;
-      doc.save();
-      doc.rect(marginX + 14, sumBoxY, sumInnerW, sumBoxH).fillAndStroke('#fafafa', '#ececec');
-      doc.restore();
-
-      const summaryMetrics = [
-        { label: 'Payments Received', value: `$${totalPaymentsReceivedUsd.toFixed(2)}`, color: '#166534' },
-        { label: 'Customer Refunds', value: `-$${totalRefundedUsd.toFixed(2)}`, color: '#b91c1c' },
-        { label: 'Net Retained', value: `$${netPaymentsRetainedUsd.toFixed(2)}`, color: '#222222' },
-        { label: 'Remaining Due', value: `$${remainingUsd.toFixed(2)}`, color: remainingUsd > 0 ? '#7a1c24' : '#166534' },
-      ];
-      summaryMetrics.forEach((m, mIdx) => {
-        const cx = marginX + 14 + mIdx * colW;
-        if (mIdx > 0) {
-          doc.save();
-          doc.rect(cx, sumBoxY + 5, 0.6, sumBoxH - 10).fill('#e5e5e5');
-          doc.restore();
+            y += rowH;
+          });
         }
-        doc.fillColor('#777777').font(enReg).fontSize(6.8).text(m.label, cx + 6, sumBoxY + 6, {
-          width: colW - 12,
-          align: 'left',
-          lineBreak: false,
-        });
-        doc.fillColor(m.color).font(enBold).fontSize(8.5).text(m.value, cx + 6, sumBoxY + 17, {
-          width: colW - 12,
-          align: 'left',
-          lineBreak: false,
-        });
-      });
-
-      py += refundSummaryStripH;
-    }
-
-    displayTrail.forEach((entry, idx) => {
-      if (idx > 0) {
-        doc.save();
-        doc.rect(marginX + 14, py - 4, contentW - 28, 0.6).fill('#f0f0f0');
-        doc.restore();
       }
 
-      if (entry.kind === 'refund') {
+      // 2. Financial Summary (ڕاپۆرتی کڕین:) — indivisible block
+      if (pagePlan.showSummary) {
+        y += 14;
+        doc.fillColor('#333333').font(kuFont).fontSize(10).text(toPdfKitRtl('ڕاپۆرتی کڕین:'), marginX, y, {
+          width: contentW,
+          align: 'right',
+        });
+        y += 20;
+
+        const summaryCells = [
+          { x: marginX + halfW + 8, y, label: 'کۆی گشتی بە دۆلار:', value: fmtUsdClean(subtotalUsd) },
+          { x: marginX, y, label: 'داشکاندن', value: fmtUsdClean(discountUsd) },
+          { x: marginX + halfW + 8, y: y + cellH + 8, label: 'بڕی پێشەکی:', value: fmtUsdClean(advanceUsd) },
+          { x: marginX, y: y + cellH + 8, label: 'بڕی ماوە:', value: fmtUsdClean(remainingUsd) },
+        ];
+
+        summaryCells.forEach((cell) => {
+          doc.save();
+          doc.rect(cell.x, cell.y, halfW, cellH).fill('#f2f2f2');
+          doc.restore();
+          doc.fillColor('#2c2c2c').font(enBold).fontSize(9.5);
+          doc.text(cell.value, cell.x + 10, centeredTextY(cell.y, cellH, false), {
+            width: halfW * 0.45,
+            align: 'left',
+            lineBreak: false,
+          });
+          doc.fillColor('#2c2c2c').font(kuFont).fontSize(9.5);
+          doc.text(toPdfKitRtl(cell.label), cell.x + halfW * 0.42, centeredTextY(cell.y, cellH, true), {
+            width: halfW * 0.58 - 10,
+            align: 'right',
+            lineBreak: false,
+          });
+        });
+        y += cellH * 2 + 16;
+      }
+
+      // 3. Payment Trail Card (USD only; Admin notes & IQD exchange rates NEVER included)
+      if (pagePlan.showPaymentTrail) {
+        y += 10;
+        const pageEntries = pagePlan.paymentEntryIndices;
+        const trailRowsH = pageEntries.reduce((sum, idx) => sum + (displayTrail[idx]?.kind === 'refund' ? 48 : 38), 0);
+        const trailH = 58 + trailRowsH + refundSummaryStripH;
+        const cardTop = y;
+
         doc.save();
-        doc.circle(marginX + 24, py + 14, 8.5).fillAndStroke('#fef2f2', '#fca5a5');
+        doc.rect(marginX, cardTop, contentW, trailH).fill('#ffffff');
+        doc.rect(marginX, cardTop, contentW, trailH).strokeColor('#dedede').lineWidth(0.8).stroke();
+        doc.rect(marginX, cardTop, 3, trailH).fill('#7a1c24');
         doc.restore();
-        doc.fillColor('#b91c1c').font(enBold).fontSize(8);
-        doc.text(String(idx + 1), marginX + 15.5, centeredTextY(py + 5.5, 17, false), {
-          width: 17,
+
+        // Maroon count circle
+        doc.save();
+        doc.circle(marginX + 24, cardTop + 24, 11).fill('#7a1c24');
+        doc.restore();
+        doc.fillColor('#ffffff').font(enBold).fontSize(9);
+        doc.text(String(displayTrail.length), marginX + 13, centeredTextY(cardTop + 13, 22, false), {
+          width: 22,
           align: 'center',
           lineBreak: false,
         });
 
-        doc.fillColor('#222222').font(enBold).fontSize(9).text(entry.dateLabel, marginX + 44, py + 1, { lineBreak: false });
-        doc
-          .fillColor('#b91c1c')
-          .font(enBold)
-          .fontSize(9)
-          .text(`-$${entry.amountUsd.toFixed(2)}`, marginX + 44, py + 13, { lineBreak: false });
-
-        const reasonUseKu = hasRtlChars(entry.reason);
-        doc
-          .fillColor('#666666')
-          .font(reasonUseKu ? kuFont : enReg)
-          .fontSize(7.8)
-          .text(
-            reasonUseKu ? `Reason: ${toPdfKitRtl(entry.reason)}` : `Reason: ${entry.reason}`,
-            marginX + 44,
-            py + 25,
-            { width: contentW - 220, ellipsis: true, lineBreak: false }
-          );
-
-        const badgeW = 50;
-        const badgeX = marginX + contentW - badgeW - 14;
-        doc.save();
-        doc.rect(badgeX, py + 1, badgeW, 14).fillAndStroke('#fef2f2', '#fca5a5');
-        doc.restore();
-        doc.fillColor('#b91c1c').font(enBold).fontSize(7.5);
-        doc.text('REFUND', badgeX, centeredTextY(py + 1, 14, false), {
-          width: badgeW,
-          align: 'center',
-          lineBreak: false,
-        });
-
-        doc
-          .fillColor('#888888')
-          .font(enReg)
-          .fontSize(8)
-          .text(entry.refundRef, marginX + contentW - 160 - 14, py + 18, { width: 160, align: 'right', lineBreak: false });
-
-        py += 48;
-      } else {
-        doc.save();
-        doc.circle(marginX + 24, py + 11, 8.5).fillAndStroke('#ffffff', '#d4d4d4');
-        doc.restore();
-        doc.fillColor('#555555').font(enReg).fontSize(8);
-        doc.text(String(idx + 1), marginX + 15.5, centeredTextY(py + 2.5, 17, false), {
-          width: 17,
-          align: 'center',
-          lineBreak: false,
-        });
-
-        doc.fillColor('#222222').font(enBold).fontSize(9).text(entry.dateLabel, marginX + 44, py + 2, { lineBreak: false });
         doc
           .fillColor('#222222')
           .font(enBold)
-          .fontSize(9)
-          .text(`$${fmtUsdClean(entry.amountUsd)}`, marginX + 44, py + 14, { lineBreak: false });
+          .fontSize(9.8)
+          .text(
+            pagePlan.isContinuedPaymentTrail
+              ? `Payment trail (continued) · ${displayTrail.length} ${displayTrail.length === 1 ? 'entry' : 'entries'}`
+              : `Payment trail · ${displayTrail.length} ${displayTrail.length === 1 ? 'entry' : 'entries'}`,
+            marginX + 44,
+            cardTop + 14,
+            { lineBreak: false }
+          );
+        doc
+          .fillColor('#777777')
+          .font(enReg)
+          .fontSize(8.5)
+          .text(
+            remainingUsd > 0 ? `$${fmtUsdClean(remainingUsd)} still open` : 'Paid in full — $0 open',
+            marginX + 44,
+            cardTop + 27,
+            { lineBreak: false }
+          );
 
-        const entryPaid = isPaid && (entry.payNum === paymentCountTotal || entry.isFull);
-        const badgeLabel = entryPaid ? 'PAID' : 'PARTIAL';
-        const badgeW = entryPaid ? 42 : 52;
-        const badgeX = marginX + contentW - badgeW - 14;
+        const barW = 115;
+        const barX = marginX + contentW - barW - 14;
+        const barY = cardTop + 18;
         doc.save();
-        doc
-          .rect(badgeX, py + 1, badgeW, 14)
-          .fillAndStroke(entryPaid ? '#f0fdf4' : '#fdf9f0', entryPaid ? '#86efac' : '#d4b072');
+        doc.roundedRect(barX, barY, barW, 4, 2).fill('#e6e6e6');
+        if (collectedPct > 0) {
+          doc.roundedRect(barX, barY, (barW * collectedPct) / 100, 4, 2).fill('#7a1c24');
+        }
         doc.restore();
-        doc.fillColor(entryPaid ? '#166534' : '#9a6b24').font(enBold).fontSize(7.5);
-        doc.text(badgeLabel, badgeX, centeredTextY(py + 1, 14, false), {
-          width: badgeW,
-          align: 'center',
-          lineBreak: false,
-        });
-
-        const refStr = `Cash · PAY-${invoiceYear}-${invoice.invoiceId}${paymentCountTotal > 1 ? `-${entry.payNum}` : ''}`;
         doc
-          .fillColor('#888888')
+          .fillColor('#666666')
           .font(enReg)
           .fontSize(8)
-          .text(refStr, marginX + contentW - 160 - 14, py + 18, { width: 160, align: 'right', lineBreak: false });
+          .text(`${collectedPct}% collected`, barX, barY + 8, { width: barW, align: 'right', lineBreak: false });
 
-        py += 38;
+        let py = cardTop + 48;
+
+        if (hasRefunds) {
+          const sumBoxY = py - 2;
+          const sumBoxH = 34;
+          const sumInnerW = contentW - 28;
+          const colW = sumInnerW / 4;
+          doc.save();
+          doc.rect(marginX + 14, sumBoxY, sumInnerW, sumBoxH).fillAndStroke('#fafafa', '#ececec');
+          doc.restore();
+
+          const summaryMetrics = [
+            { label: 'Payments Received', value: `$${totalPaymentsReceivedUsd.toFixed(2)}`, color: '#166534' },
+            { label: 'Customer Refunds', value: `-$${totalRefundedUsd.toFixed(2)}`, color: '#b91c1c' },
+            { label: 'Net Retained', value: `$${netPaymentsRetainedUsd.toFixed(2)}`, color: '#222222' },
+            { label: 'Remaining Due', value: `$${remainingUsd.toFixed(2)}`, color: remainingUsd > 0 ? '#7a1c24' : '#166534' },
+          ];
+          summaryMetrics.forEach((m, mIdx) => {
+            const cx = marginX + 14 + mIdx * colW;
+            if (mIdx > 0) {
+              doc.save();
+              doc.rect(cx, sumBoxY + 5, 0.6, sumBoxH - 10).fill('#e5e5e5');
+              doc.restore();
+            }
+            doc.fillColor('#777777').font(enReg).fontSize(6.8).text(m.label, cx + 6, sumBoxY + 6, {
+              width: colW - 12,
+              align: 'left',
+              lineBreak: false,
+            });
+            doc.fillColor(m.color).font(enBold).fontSize(8.5).text(m.value, cx + 6, sumBoxY + 17, {
+              width: colW - 12,
+              align: 'left',
+              lineBreak: false,
+            });
+          });
+
+          py += refundSummaryStripH;
+        }
+
+        pageEntries.forEach((globalIdx, localIdx) => {
+          const entry = displayTrail[globalIdx];
+          if (!entry) return;
+          if (localIdx > 0) {
+            doc.save();
+            doc.rect(marginX + 14, py - 4, contentW - 28, 0.6).fill('#f0f0f0');
+            doc.restore();
+          }
+
+          if (entry.kind === 'refund') {
+            doc.save();
+            doc.circle(marginX + 24, py + 14, 8.5).fillAndStroke('#fef2f2', '#fca5a5');
+            doc.restore();
+            doc.fillColor('#b91c1c').font(enBold).fontSize(8);
+            doc.text(String(globalIdx + 1), marginX + 15.5, centeredTextY(py + 5.5, 17, false), {
+              width: 17,
+              align: 'center',
+              lineBreak: false,
+            });
+
+            doc.fillColor('#222222').font(enBold).fontSize(9).text(entry.dateLabel, marginX + 44, py + 1, { lineBreak: false });
+            doc
+              .fillColor('#b91c1c')
+              .font(enBold)
+              .fontSize(9)
+              .text(`-$${entry.amountUsd.toFixed(2)}`, marginX + 44, py + 13, { lineBreak: false });
+
+            const reasonUseKu = hasRtlChars(entry.reason);
+            doc
+              .fillColor('#666666')
+              .font(reasonUseKu ? kuFont : enReg)
+              .fontSize(7.8)
+              .text(
+                reasonUseKu ? `Reason: ${toPdfKitRtl(entry.reason)}` : `Reason: ${entry.reason}`,
+                marginX + 44,
+                py + 25,
+                { width: contentW - 220, ellipsis: true, lineBreak: false }
+              );
+
+            const badgeW = 50;
+            const badgeX = marginX + contentW - badgeW - 14;
+            doc.save();
+            doc.rect(badgeX, py + 1, badgeW, 14).fillAndStroke('#fef2f2', '#fca5a5');
+            doc.restore();
+            doc.fillColor('#b91c1c').font(enBold).fontSize(7.5);
+            doc.text('REFUND', badgeX, centeredTextY(py + 1, 14, false), {
+              width: badgeW,
+              align: 'center',
+              lineBreak: false,
+            });
+
+            doc
+              .fillColor('#888888')
+              .font(enReg)
+              .fontSize(8)
+              .text(entry.refundRef, marginX + contentW - 160 - 14, py + 18, { width: 160, align: 'right', lineBreak: false });
+
+            py += 48;
+          } else {
+            doc.save();
+            doc.circle(marginX + 24, py + 11, 8.5).fillAndStroke('#ffffff', '#d4d4d4');
+            doc.restore();
+            doc.fillColor('#555555').font(enReg).fontSize(8);
+            doc.text(String(globalIdx + 1), marginX + 15.5, centeredTextY(py + 2.5, 17, false), {
+              width: 17,
+              align: 'center',
+              lineBreak: false,
+            });
+
+            doc.fillColor('#222222').font(enBold).fontSize(9).text(entry.dateLabel, marginX + 44, py + 2, { lineBreak: false });
+            doc
+              .fillColor('#222222')
+              .font(enBold)
+              .fontSize(9)
+              .text(`$${fmtUsdClean(entry.amountUsd)}`, marginX + 44, py + 14, { lineBreak: false });
+
+            const entryPaid = isPaid && (entry.payNum === paymentCountTotal || entry.isFull);
+            const badgeLabel = entryPaid ? 'PAID' : 'PARTIAL';
+            const badgeW = entryPaid ? 42 : 52;
+            const badgeX = marginX + contentW - badgeW - 14;
+            doc.save();
+            doc
+              .rect(badgeX, py + 1, badgeW, 14)
+              .fillAndStroke(entryPaid ? '#f0fdf4' : '#fdf9f0', entryPaid ? '#86efac' : '#d4b072');
+            doc.restore();
+            doc.fillColor(entryPaid ? '#166534' : '#9a6b24').font(enBold).fontSize(7.5);
+            doc.text(badgeLabel, badgeX, centeredTextY(py + 1, 14, false), {
+              width: badgeW,
+              align: 'center',
+              lineBreak: false,
+            });
+
+            const refStr = `Cash · PAY-${invoiceYear}-${invoice.invoiceId}${paymentCountTotal > 1 ? `-${entry.payNum}` : ''}`;
+            doc
+              .fillColor('#888888')
+              .font(enReg)
+              .fontSize(8)
+              .text(refStr, marginX + contentW - 160 - 14, py + 18, { width: 160, align: 'right', lineBreak: false });
+
+            py += 38;
+          }
+        });
+
+        y = cardTop + trailH + 12;
+      }
+
+      // 4. Customer-facing Notes (complete keep-together block unless physically > 1 A4 page)
+      if (pagePlan.noteLines.length > 0) {
+        const chunkText = pagePlan.noteLines.join('\n');
+        const noteUseKu = hasRtlChars(chunkText);
+        doc.font(noteUseKu ? kuFont : enReg).fontSize(9);
+        const measuredNoteH = pagePlan.noteLines.reduce((sum, line) => {
+          return sum + (line.trim() ? Math.max(13, doc.heightOfString(line, { width: contentW - 24, lineGap: 3 }) + 3) : 10);
+        }, 0);
+        const finalNotesH = Math.max(44, measuredNoteH + 34);
+
+        doc.save();
+        doc.rect(marginX, y, contentW, finalNotesH).fillAndStroke('#f7f7f7', '#e5e5e5');
+        doc.restore();
+
+        doc.fillColor('#333333').font(kuFont).fontSize(9.5).text(
+          toPdfKitRtl(pagePlan.isContinuedNotes ? 'تێبینی (بەردەوامی):' : 'تێبینی:'),
+          marginX + 12,
+          y + 8,
+          { width: contentW - 24, align: 'right' }
+        );
+        let ny = y + 25;
+        pagePlan.noteLines.forEach((line) => {
+          const lineUseKu = hasRtlChars(line);
+          doc.font(lineUseKu ? kuFont : enReg).fontSize(9);
+          if (!line.trim()) {
+            ny += 10;
+            return;
+          }
+          const lh = Math.max(13, doc.heightOfString(line, { width: contentW - 24, lineGap: 3 }) + 3);
+          doc
+            .fillColor('#4b5563')
+            .text(lineUseKu ? toPdfKitRtl(line) : line, marginX + 12, ny, {
+              width: contentW - 24,
+              align: noteUseKu ? 'right' : 'left',
+              lineGap: 3,
+            });
+          ny += lh;
+        });
+      }
+
+      // 5. Footer (Signature, Stamp, Name, Address & Logo) ONLY once on the final page
+      if (pageIdx === plan.length - 1) {
+        drawPageFooter();
       }
     });
-
-    y = cardTop + trailH + 12;
-
-    // 4. Customer-facing Notes (if present)
-    if (trimmedNotes) {
-      const noteUseKu = hasRtlChars(trimmedNotes);
-      doc.font(noteUseKu ? kuFont : enReg).fontSize(9);
-      const measuredNoteH = doc.heightOfString(trimmedNotes, { width: contentW - 24, lineGap: 3 });
-      const finalNotesH = Math.max(48, measuredNoteH + 34);
-      doc.save();
-      doc.rect(marginX, y, contentW, finalNotesH).fillAndStroke('#f7f7f7', '#e5e5e5');
-      doc.restore();
-
-      doc.fillColor('#333333').font(kuFont).fontSize(9.5).text(toPdfKitRtl('تێبینی:'), marginX + 12, y + 8, {
-        width: contentW - 24,
-        align: 'right',
-      });
-      doc
-        .fillColor('#4b5563')
-        .font(noteUseKu ? kuFont : enReg)
-        .fontSize(9)
-        .text(noteUseKu ? toPdfKitRtl(trimmedNotes) : trimmedNotes, marginX + 12, y + 25, {
-          width: contentW - 24,
-          align: noteUseKu ? 'right' : 'left',
-          lineGap: 3,
-        });
-    }
-
-    // 5. Footer (Signature, Name, Address & Logo) ONLY once on the last page
-    drawPageFooter();
 
     doc.end();
   });
@@ -860,7 +973,20 @@ export async function getOrGenerateInvoicePdf(
   }
 
   const filename = buildSafeInvoiceFilename(invoice);
-  const revHash = computeInvoiceRevisionHash(invoice);
+  let livePlacement: { stamp?: any; signature?: any } | undefined;
+  if (invoice.approval?.stampApplied || invoice.approval?.signatureApplied) {
+    try {
+      const cfg = await resolveInvoiceApprovalImages({
+        stampApplied: false,
+        signatureApplied: false,
+      });
+      livePlacement = {
+        stamp: cfg.stampPlacement,
+        signature: cfg.signaturePlacement,
+      };
+    } catch {}
+  }
+  const revHash = computeInvoiceRevisionHash(invoice, livePlacement);
   const storedName = `inv_${String(invoice.invoiceId || 'draft').replace(/[^\w-]/g, '')}_${revHash}.pdf`;
   const filePath = path.join(INVOICE_PDF_STORAGE_DIR, storedName);
 

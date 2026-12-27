@@ -13,8 +13,9 @@ import Invoice, {
 } from '../models/Invoice';
 import Customer from '../models/Customer';
 import { memoryStore } from '../memoryStore';
-import { adminOnly, authMiddleware, AuthRequest } from '../middleware/auth';
+import { adminOnly, authMiddleware, AuthRequest, requireAdminOrPermission } from '../middleware/auth';
 import { loadAccount, normId, phoneKey } from '../utils/orderAccess';
+import { realtimeHub } from '../realtime';
 import { getSettings, isFeatureOn, sendFeatureDisabled } from '../utils/featureFlags';
 import { getOrGenerateInvoicePdf } from '../services/invoicePdfService';
 import { renderHtmlToA4PdfBuffer } from '../services/chromiumPdfService';
@@ -328,6 +329,9 @@ export async function syncCustomerAcrossInvoices(
     }
   }
 
+  if (updatedCount > 0) {
+    broadcastInvoiceEvent('INVOICE_UPDATED');
+  }
   return updatedCount;
 }
 
@@ -740,7 +744,7 @@ router.use(async (_req, res, next) => {
 
 // POST /api/invoices/render-pdf - Unified Chromium HarfBuzz vector A4 PDF renderer (embedded NRT + Noto Sans Arabic + Inter)
 // Used by Invoice Preview download, Invoice row download, Financial Report PDF export, and WhatsApp attachments.
-router.post('/render-pdf', adminOnly, async (req: AuthRequest, res: Response) => {
+router.post('/render-pdf', requireAdminOrPermission('invoices.export'), async (req: AuthRequest, res: Response) => {
   try {
     const rawHtml = typeof req.body?.html === 'string' ? req.body.html : '';
     if (!rawHtml || rawHtml.trim().length < 20) {
@@ -775,7 +779,7 @@ router.post('/render-pdf', adminOnly, async (req: AuthRequest, res: Response) =>
 });
 
 // POST /api/invoices/:id/pdf - Store generated A4 PDF for WhatsApp sharing (and send via WhatsApp Cloud API if configured)
-router.post('/:id/pdf', adminOnly, async (req: AuthRequest, res: Response) => {
+router.post('/:id/pdf', requireAdminOrPermission('invoices.export'), async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id.trim();
     const { pdfBase64, filename, customerPhone } = req.body || {};
@@ -895,7 +899,7 @@ router.post('/:id/pdf', adminOnly, async (req: AuthRequest, res: Response) => {
 });
 
 // GET /api/invoices - list all invoices (supports optional ?search=)
-router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/', requireAdminOrPermission('invoices.view', 'invoices.create', 'invoices.edit', 'invoices.export', 'payments.view', 'payments.record', 'payments.refund'), async (req: AuthRequest, res: Response) => {
   try {
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
     let list: any[];
@@ -970,16 +974,114 @@ router.get('/my', authMiddleware, async (req: AuthRequest, res: Response) => {
   }
 });
 
+// Helper: find one invoice by Mongo _id or invoiceId (strips optional leading #) and verify customer ownership
+async function findAuthorizedCustomerInvoice(
+  rawIdInput: string,
+  account: { customerId?: string; phone?: string } | null
+): Promise<{ status: 200; invoice: any } | { status: 403 | 404; message: string }> {
+  if (!account || !account.customerId) {
+    return { status: 403, message: 'Please link your Customer ID to access your invoices.' };
+  }
+
+  const rawId = String(rawIdInput || '').trim().replace(/^#+/, '');
+  if (!rawId) {
+    return { status: 404, message: 'Invoice not found.' };
+  }
+
+  let found: any = null;
+  if (isDbConnected()) {
+    if (mongoose.Types.ObjectId.isValid(rawId)) {
+      found = await Invoice.findById(rawId).lean();
+    }
+    if (!found) {
+      found = await Invoice.findOne({ invoiceId: rawId }).sort({ createdAt: -1 }).lean();
+    }
+  } else {
+    const list = readLocalInvoices();
+    found = list.find((inv) => inv._id === rawId || inv.invoiceId === rawId) || null;
+  }
+
+  if (!found) {
+    return { status: 404, message: 'Invoice not found.' };
+  }
+
+  const [hydrated] = await hydrateInvoicesWithLiveCustomers([found]);
+  const target = hydrated || found;
+
+  if (!invoiceBelongsToCustomerAccount(target, account)) {
+    return { status: 403, message: 'Access denied. You can only access your own invoices.' };
+  }
+
+  return { status: 200, invoice: target };
+}
+
+// Helper: broadcast invoice changes over the existing SSE stream without exposing any private/customer data
+const broadcastInvoiceEvent = (type: 'INVOICE_CREATED' | 'INVOICE_UPDATED' | 'INVOICE_DELETED', invoiceId?: string) => {
+  try {
+    realtimeHub.broadcast({
+      type,
+      orderId: '',
+      invoiceId: invoiceId ? String(invoiceId) : undefined,
+    });
+  } catch (e) {}
+};
+
+// GET /api/invoices/my/:id - Authorized customer fetches one sanitized invoice + exact stamp/signature preview assets
+router.get('/my/:id', authMiddleware, async (req: AuthRequest, res: Response) => {
+  try {
+    const account = await loadAccount(req.user);
+    const result = await findAuthorizedCustomerInvoice(req.params.id, account);
+    if (result.status !== 200) {
+      return res.status(result.status).json({ message: result.message });
+    }
+    const target = result.invoice;
+    const approvalAssets =
+      target.approval?.stampApplied || target.approval?.signatureApplied
+        ? await resolveInvoiceApprovalImages(target.approval || null)
+        : null;
+    res.set('Cache-Control', 'private, no-store');
+    return res.json({
+      invoice: sanitizeInvoiceForCustomer(target),
+      approvalAssets,
+    });
+  } catch (err: any) {
+    console.error('Error loading customer invoice preview:', err);
+    return res.status(500).json({ message: 'Failed to load invoice preview.' });
+  }
+});
+
 // GET /api/invoices/my/:id/pdf - Authorized customer downloads their own approved A4 invoice PDF
 // Generates server-side vector PDF with embedded approved stamp & signature directly inside the PDF.
 router.get('/my/:id/pdf', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     const account = await loadAccount(req.user);
-    if (!account || !account.customerId) {
-      return res.status(403).json({ message: 'Please link your Customer ID to download your invoices.' });
+    const result = await findAuthorizedCustomerInvoice(req.params.id, account);
+    if (result.status !== 200) {
+      return res.status(result.status).json({ message: result.message });
     }
+    const target = result.invoice;
 
-    const rawId = req.params.id.trim();
+    const generated = await getOrGenerateInvoicePdf(target);
+    const asciiFallback = String(generated.filename || `Invoice_${target.invoiceId}.pdf`)
+      .replace(/[^\x20-\x7E]/g, '_')
+      .replace(/["\\]/g, '_');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(generated.filename)}`
+    );
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.send(generated.buffer);
+  } catch (err: any) {
+    console.error('Error generating customer invoice PDF:', err);
+    return res.status(500).json({ message: 'Failed to generate invoice PDF.' });
+  }
+});
+
+// GET /api/invoices/:id/pdf - Admin-only server-side A4 PDF download (works with or without Chromium, always includes applied stamp & signature)
+router.get('/:id/pdf', requireAdminOrPermission('invoices.export'), async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = String(req.params.id || '').trim().replace(/^#+/, '');
     let found: any = null;
     if (isDbConnected()) {
       if (mongoose.Types.ObjectId.isValid(rawId)) {
@@ -992,31 +1094,30 @@ router.get('/my/:id/pdf', authMiddleware, async (req: AuthRequest, res: Response
       const list = readLocalInvoices();
       found = list.find((inv) => inv._id === rawId || inv.invoiceId === rawId) || null;
     }
-
     if (!found) {
       return res.status(404).json({ message: 'Invoice not found.' });
     }
-
     const [hydrated] = await hydrateInvoicesWithLiveCustomers([found]);
     const target = hydrated || found;
-
-    if (!invoiceBelongsToCustomerAccount(target, account)) {
-      return res.status(403).json({ message: 'Access denied. You can only download your own invoices.' });
-    }
-
     const generated = await getOrGenerateInvoicePdf(target);
+    const asciiFallback = String(generated.filename || `Invoice_${target.invoiceId}.pdf`)
+      .replace(/[^\x20-\x7E]/g, '_')
+      .replace(/["\\]/g, '_');
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(generated.filename)}"`);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(generated.filename)}`
+    );
     res.setHeader('Cache-Control', 'private, no-store');
     return res.send(generated.buffer);
   } catch (err: any) {
-    console.error('Error generating customer invoice PDF:', err);
+    console.error('Error generating admin invoice PDF:', err);
     return res.status(500).json({ message: 'Failed to generate invoice PDF.' });
   }
 });
 
 // GET /api/invoices/:id/approval-assets - Admin-only exact versioned stamp/signature data URIs for preview/export
-router.get('/:id/approval-assets', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/:id/approval-assets', requireAdminOrPermission('invoices.view', 'invoices.edit', 'invoices.export'), async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id.trim();
     let found: any = null;
@@ -1044,7 +1145,7 @@ router.get('/:id/approval-assets', adminOnly, async (req: AuthRequest, res: Resp
 });
 
 // POST /api/invoices/:id/approval - Super Admin-only independent Stamp / Sign toggle (apply or remove)
-router.post('/:id/approval', adminOnly, async (req: AuthRequest, res: Response) => {
+router.post('/:id/approval', requireAdminOrPermission('invoices.edit'), async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id.trim();
     const action = req.body?.action;
@@ -1225,6 +1326,7 @@ router.post('/:id/approval', adminOnly, async (req: AuthRequest, res: Response) 
     });
 
     const approvalAssets = await resolveInvoiceApprovalImages(nextApproval);
+    broadcastInvoiceEvent('INVOICE_UPDATED', existing.invoiceId);
     return res.json({
       message: summaryMsg,
       invoice: updated,
@@ -1237,7 +1339,7 @@ router.post('/:id/approval', adminOnly, async (req: AuthRequest, res: Response) 
 });
 
 // GET /api/invoices/:id - get single invoice
-router.get('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/:id', requireAdminOrPermission('invoices.view', 'invoices.edit', 'invoices.export', 'payments.view', 'payments.record', 'payments.refund'), async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id.trim();
     let found: any = null;
@@ -1276,7 +1378,7 @@ router.get('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
 });
 
 // POST /api/invoices - create new invoice
-router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
+router.post('/', requireAdminOrPermission('invoices.create'), async (req: AuthRequest, res: Response) => {
   try {
     const validated = await buildValidatedInvoicePayload(req.body || {});
     if (!validated.ok) {
@@ -1314,6 +1416,7 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
       writeLocalInvoices([created, ...list]);
     }
 
+    broadcastInvoiceEvent('INVOICE_CREATED', created?.invoiceId);
     return res.status(201).json({
       message: 'Invoice created successfully.',
       invoice: created,
@@ -1325,7 +1428,7 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
 });
 
 // PUT /api/invoices/:id - update existing invoice
-router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
+router.put('/:id', requireAdminOrPermission('invoices.edit'), async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id.trim();
 
@@ -1446,6 +1549,7 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: 'Invoice not found.' });
     }
 
+    broadcastInvoiceEvent('INVOICE_UPDATED', updated?.invoiceId);
     return res.json({
       message: approvalInvalidated
         ? 'Invoice updated. Because financial details changed, the previous stamp/signature approval was invalidated and requires manual re-approval.'
@@ -1460,7 +1564,7 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
 });
 
 // PUT /api/invoices/:id/payments - save partial or full payment records for an invoice
-router.put('/:id/payments', adminOnly, async (req: AuthRequest, res: Response) => {
+router.put('/:id/payments', requireAdminOrPermission('payments.record'), async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id.trim();
 
@@ -1536,6 +1640,7 @@ router.put('/:id/payments', adminOnly, async (req: AuthRequest, res: Response) =
       return res.status(404).json({ message: 'Invoice not found.' });
     }
 
+    broadcastInvoiceEvent('INVOICE_UPDATED', updated?.invoiceId);
     return res.json({
       message: 'Invoice payments saved successfully.',
       invoice: updated,
@@ -1603,7 +1708,7 @@ async function generateNextRefundRef(dateIso?: string): Promise<string> {
 
 // POST /api/invoices/:id/refunds - Record a customer refund against an existing invoice (Admin ONLY)
 // Preserves original payment records, does NOT treat refund as unpaid balance, and reduces net retained & profit once.
-router.post('/:id/refunds', adminOnly, async (req: AuthRequest, res: Response) => {
+router.post('/:id/refunds', requireAdminOrPermission('payments.refund'), async (req: AuthRequest, res: Response) => {
   // Switch: Admin -> Settings -> Website sections -> invoiceRefunds
   if (!(await isFeatureOn('invoiceRefunds'))) return sendFeatureDisabled(res, 'invoiceRefunds');
   const rawId = req.params.id.trim();
@@ -1770,6 +1875,9 @@ router.post('/:id/refunds', adminOnly, async (req: AuthRequest, res: Response) =
       return res.status(result.statusCode).json({ message: result.error });
     }
 
+    if (!result.duplicate) {
+      broadcastInvoiceEvent('INVOICE_UPDATED', result.invoice?.invoiceId);
+    }
     return res.status(result.statusCode).json({
       duplicate: result.duplicate,
       message: result.duplicate
@@ -2182,7 +2290,7 @@ router.get('/:id/whatsapp-logs', adminOnly, async (req: AuthRequest, res: Respon
 });
 
 // DELETE /api/invoices/:id - delete invoice
-router.delete('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
+router.delete('/:id', requireAdminOrPermission('invoices.delete'), async (req: AuthRequest, res: Response) => {
   try {
     const id = req.params.id.trim();
     if (isDbConnected()) {
@@ -2206,6 +2314,7 @@ router.delete('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
       writeLocalInvoices(nextList);
     }
 
+    broadcastInvoiceEvent('INVOICE_DELETED', id);
     return res.json({ message: 'Invoice deleted successfully.' });
   } catch (err: any) {
     console.error('Error deleting invoice:', err);

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Mail, ShieldCheck, KeyRound, Coins, CheckCircle2,
-  AlertCircle, RefreshCw, Send, Lock
+  AlertCircle, RefreshCw, Send, Lock, MessageCircle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { membersApi } from '../api/membersApi';
@@ -40,6 +40,12 @@ export const MembersSettingsView: React.FC = () => {
   const [smtpError, setSmtpError] = useState('');
   const [smtpSuccess, setSmtpSuccess] = useState('');
 
+  // Member Activity WhatsApp Notification toggles (Main Admin only)
+  const [savingActivityNotif, setSavingActivityNotif] = useState(false);
+  const [activityNotifError, setActivityNotifError] = useState('');
+  const [activityNotifSuccess, setActivityNotifSuccess] = useState('');
+  const [activityLogs, setActivityLogs] = useState<any[]>([]);
+
   const loadSettings = useCallback(async () => {
     if (!isAdminOrStaff) {
       setLoading(false);
@@ -54,6 +60,11 @@ export const MembersSettingsView: React.FC = () => {
         setPendingEmail(data.pendingVerificationEmail);
       }
       setRewardInput(String(data.rewardPerOrder ?? 5000));
+      if (isAdmin) {
+        membersApi.getActivityNotificationLogs(10)
+          .then((r) => setActivityLogs(Array.isArray(r.logs) ? r.logs : []))
+          .catch(() => {});
+      }
     } catch (err: any) {
       setPageError(err.message || 'Failed to load settings.');
     } finally {
@@ -130,6 +141,35 @@ export const MembersSettingsView: React.FC = () => {
       setEmailError(err.message || 'Invalid verification code.');
     } finally {
       setVerifyingCode(false);
+    }
+  };
+
+  const handleToggleActivityNotif = async (
+    key: 'notifyOnTaskAccepted' | 'notifyOnTaskResponseSubmitted' | 'notifyOnTaskResponseUpdated',
+    nextVal: boolean
+  ) => {
+    if (!isAdmin || savingActivityNotif) return;
+    setActivityNotifError('');
+    setActivityNotifSuccess('');
+    setSavingActivityNotif(true);
+    try {
+      const updated = await membersApi.updateActivityNotificationSettings({ [key]: nextVal });
+      setSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              notifyOnTaskAccepted: updated.notifyOnTaskAccepted,
+              notifyOnTaskResponseSubmitted: updated.notifyOnTaskResponseSubmitted,
+              notifyOnTaskResponseUpdated: updated.notifyOnTaskResponseUpdated,
+            }
+          : prev
+      );
+      setActivityNotifSuccess('Notification settings updated.');
+      setTimeout(() => setActivityNotifSuccess(''), 3000);
+    } catch (err: any) {
+      setActivityNotifError(err?.message || 'Failed to update notification settings.');
+    } finally {
+      setSavingActivityNotif(false);
     }
   };
 
@@ -459,6 +499,117 @@ export const MembersSettingsView: React.FC = () => {
               )}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Card 3: Member Activity Notifications (Main Admin WhatsApp Alerts) */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" data-testid="member-activity-notifications-card">
+        <div className="px-6 py-4 bg-gradient-to-r from-[#711612] to-[#57100D] text-white flex items-center justify-between border-b border-[#D4AF37]/40">
+          <div className="flex items-center gap-2.5">
+            <MessageCircle className="w-5 h-5 text-[#D4AF37]" />
+            <div>
+              <h2 className="text-base font-display font-bold">Member Activity Notifications</h2>
+              <p className="text-[11px] text-white/80">
+                Automatic WhatsApp notifications sent to the Main Admin for task activities
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-6 space-y-4 text-xs">
+          {activityNotifError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 font-semibold flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <span>{activityNotifError}</span>
+            </div>
+          )}
+          {activityNotifSuccess && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+              <span>{activityNotifSuccess}</span>
+            </div>
+          )}
+
+          <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+            {([
+              {
+                key: 'notifyOnTaskAccepted' as const,
+                title: 'Notify when a task is accepted',
+                desc: 'Sends employee name, phone, role, Task ID, and acceptance timestamp.',
+                enabled: settings?.notifyOnTaskAccepted !== false,
+              },
+              {
+                key: 'notifyOnTaskResponseSubmitted' as const,
+                title: 'Notify when a task response is submitted',
+                desc: 'Sends all submitted non-empty product, pricing, supplier, link, and note fields.',
+                enabled: settings?.notifyOnTaskResponseSubmitted !== false,
+              },
+              {
+                key: 'notifyOnTaskResponseUpdated' as const,
+                title: 'Notify when a task response is updated',
+                desc: 'Sends only the changed fields and update timestamp when edits are saved.',
+                enabled: settings?.notifyOnTaskResponseUpdated !== false,
+              },
+            ]).map((item) => (
+              <label
+                key={item.key}
+                className="flex items-center justify-between gap-4 px-4 py-3.5 bg-white hover:bg-slate-50/70 transition cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900">{item.title}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{item.desc}</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={item.enabled}
+                  disabled={!isAdmin || savingActivityNotif}
+                  onChange={(e) => handleToggleActivityNotif(item.key, e.target.checked)}
+                  data-testid={`toggle-${item.key}`}
+                  className="w-4 h-4 accent-[#711612] rounded border-slate-300 flex-shrink-0 disabled:opacity-50"
+                />
+              </label>
+            ))}
+          </div>
+
+          {!isAdmin && (
+            <p className="text-[11px] text-slate-500 italic">
+              Only Main Admin can modify Member Activity Notification settings.
+            </p>
+          )}
+
+          {isAdmin && activityLogs.length > 0 && (
+            <div className="pt-2 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Recent Delivery Status ({activityLogs.length})
+              </div>
+              <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                {activityLogs.map((log) => (
+                  <div
+                    key={log.eventKey || log._id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/70 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-slate-800">{log.orderCode}</span>
+                      {log.errorMessage && (
+                        <span className="ml-2 text-red-600 truncate">{log.errorMessage}</span>
+                      )}
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold uppercase text-[10px] ${
+                        log.status === 'sent'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : log.status === 'pending'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-red-100 text-red-700'
+                      }`}
+                    >
+                      {log.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

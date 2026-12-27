@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { orderApi } from '../api';
 import { PublicTrackingData } from '../types';
-import { OrderProgressStepper, getProgressStepIndex } from '../components/OrderProgressStepper';
+import { StatusTimeline, normalizeStatus } from '../components/StatusTimeline';
 import { useRealtimeTracking } from '../utils/realtime';
 import { formatOrderPrice } from '../utils/formatters';
 import { useLocalDates } from '../utils/localDates';
@@ -144,7 +144,7 @@ export const PublicTrackingPage: React.FC = () => {
     }
   }, []);
 
-  const isCanceledOrder = !!activeShipment && getProgressStepIndex(activeShipment.status) === -1;
+  const isCanceledOrder = !!activeShipment && normalizeStatus(activeShipment.status) === 'Canceled';
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -314,7 +314,7 @@ export const PublicTrackingPage: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {shipmentsList.map((shipment) => {
                   const isSelected = activeShipment?.orderId === shipment.orderId;
-                  const shipmentCanceled = getProgressStepIndex(shipment.status) === -1;
+                  const shipmentCanceled = normalizeStatus(shipment.status) === 'Canceled';
                   return (
                     <button
                       key={shipment.orderId}
@@ -451,11 +451,13 @@ export const PublicTrackingPage: React.FC = () => {
                   {t('track.timeline')}
                 </h3>
 
-                <OrderProgressStepper
-                  status={activeShipment.status}
+                <StatusTimeline
+                  currentStatus={activeShipment.status}
                   statusHistory={activeShipment.statusHistory}
+                  showNotes={true}
                   estimatedDelivery={activeShipment.estimatedDelivery}
-                  variant="full"
+                  createdAt={activeShipment.createdAt}
+                  shippingMethod={activeShipment.shippingMethod}
                 />
               </div>
 

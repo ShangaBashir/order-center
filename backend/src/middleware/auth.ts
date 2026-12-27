@@ -7,6 +7,12 @@ import MemberAccount from '../models/MemberAccount';
 import { memoryStore } from '../memoryStore';
 import { memberStore } from '../memberStore';
 import { isFeatureOn, sendFeatureDisabled, FLAGS, FEATURE_FLAG_DEFAULTS } from '../utils/featureFlags';
+import {
+  ALL_TRUE_ADMIN_STAFF_PERMISSIONS,
+  DEFAULT_ADMIN_STAFF_PERMISSIONS,
+  hasAnyPermission,
+  normalizeAdminStaffPermissions,
+} from '../constants/adminStaffPermissions';
 
 export interface AuthRequest extends Request {
   user?: {
@@ -15,10 +21,18 @@ export interface AuthRequest extends Request {
     role: string;
     email?: string;
     name?: string;
+    jobTitle?: string;
     isCustomer?: boolean;
     customerId?: string;
     isMemberAccount?: boolean;
+    permissions?: Record<string, boolean>;
   };
+}
+
+export const DEFAULT_STAFF_PERMISSIONS: Record<string, boolean> = DEFAULT_ADMIN_STAFF_PERMISSIONS;
+
+export function normalizeStaffPermissions(raw?: any): Record<string, boolean> {
+  return normalizeAdminStaffPermissions(raw);
 }
 
 // Accounts with these emails get admin access. Public sign-up refuses them (routes/auth.ts),
@@ -66,7 +80,14 @@ export async function resolvePortalUser(user: any): Promise<any | null> {
     role: String(acc.role || 'member').toLowerCase(),
     email: acc.email,
     name: acc.name,
+    jobTitle: acc.jobTitle || '',
     isMemberAccount: true,
+    permissions:
+      String(acc.role || '').toLowerCase() === 'admin'
+        ? { ...ALL_TRUE_ADMIN_STAFF_PERMISSIONS }
+        : String(acc.role || '').toLowerCase() === 'admin_staff'
+          ? normalizeAdminStaffPermissions(acc.permissions)
+          : {},
   };
 }
 
@@ -122,6 +143,35 @@ export const adminOnly = (req: AuthRequest, res: Response, next: NextFunction) =
   });
 };
 
+// Main Admin OR an active Administrative Staff account with at least one explicitly granted permission.
+// Procurement Members & Procurement Staff ('member' / 'staff') and website customers are ALWAYS denied.
+export const requireAdminOrPermission = (...requiredPermissions: string[]) => {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    authMiddleware(req, res, async () => {
+      try {
+        const role = getEffectiveRole(req.user);
+        if (role === 'admin') {
+          return next();
+        }
+        if (role === 'admin_staff') {
+          const livePerms = normalizeAdminStaffPermissions(req.user?.permissions);
+          if (requiredPermissions.length === 0 || hasAnyPermission(livePerms, requiredPermissions)) {
+            return next();
+          }
+          return res.status(403).json({
+            message: 'You do not have permission to perform this action. Contact the Main Admin to update your Administrative Staff permissions.',
+          });
+        }
+        return res.status(403).json({
+          message: 'Administrative access required.',
+        });
+      } catch (err) {
+        return res.status(500).json({ message: 'Authorization verification failed' });
+      }
+    });
+  };
+};
+
 // Role-based access control for the Members Management System (admin, staff, member).
 // The role and active status are read live from storage on every request, so role changes or
 // deactivations take effect immediately. Website customer accounts never get a portal role.
@@ -162,7 +212,14 @@ export const requireDashboardRoles = (...allowedRoles: Array<'admin' | 'staff' |
             role: accRole,
             email: memberAcc.email,
             name: memberAcc.name,
-            isMemberAccount: true
+            jobTitle: memberAcc.jobTitle || '',
+            isMemberAccount: true,
+            permissions:
+              accRole === 'admin'
+                ? { ...ALL_TRUE_ADMIN_STAFF_PERMISSIONS }
+                : (accRole as string) === 'admin_staff'
+                  ? normalizeAdminStaffPermissions(memberAcc.permissions)
+                  : {},
           };
           if (!allowedRoles.includes(accRole)) {
             return res.status(403).json({ message: `Access denied. Required role: ${allowedRoles.join(' or ')}.` });

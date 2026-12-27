@@ -1,8 +1,16 @@
 import { Response } from 'express';
 
 export interface RealtimeOrderEvent {
-  type: 'ORDER_CREATED' | 'ORDER_UPDATED' | 'ORDER_STATUS_UPDATED' | 'ORDER_DELETED';
+  type:
+    | 'ORDER_CREATED'
+    | 'ORDER_UPDATED'
+    | 'ORDER_STATUS_UPDATED'
+    | 'ORDER_DELETED'
+    | 'INVOICE_CREATED'
+    | 'INVOICE_UPDATED'
+    | 'INVOICE_DELETED';
   orderId: string;
+  invoiceId?: string;
   trackingNumber?: string;
   status?: string;
   order?: any;

@@ -9,7 +9,8 @@ import { memberStore } from '../memberStore';
 import { sendPasswordResetEmail } from '../utils/mailer';
 import { RateLimiter, getClientIp, sendTooManyRequests } from '../middleware/rateLimit';
 import crypto from 'crypto';
-import { RESERVED_ADMIN_EMAILS, isMemberPortalToken } from '../middleware/auth';
+import { RESERVED_ADMIN_EMAILS, isMemberPortalToken, normalizeStaffPermissions } from '../middleware/auth';
+import { ALL_TRUE_ADMIN_STAFF_PERMISSIONS } from '../constants/adminStaffPermissions';
 import mongoose from 'mongoose';
 // Last 10 digits (0770..., +964 770..., Arabic-Indic digits all compare equal), shared with the order routes
 import { phoneKey } from '../utils/orderAccess';
@@ -166,8 +167,9 @@ router.post('/login', async (req: Request, res: Response) => {
       }
 
       if (memberAcc) {
-        // Owner switch: Admin -> Settings -> Website sections -> "Members portal"
-        if (!(await isFeatureOn(FLAGS.membersPortal, FEATURE_FLAG_DEFAULTS.membersPortal))) {
+        const accRole = String(memberAcc.role || 'member').toLowerCase();
+        // Administrative Staff are NOT part of the Members portal, so the membersPortal switch never blocks them
+        if (accRole !== 'admin_staff' && !(await isFeatureOn(FLAGS.membersPortal, FEATURE_FLAG_DEFAULTS.membersPortal))) {
           return sendFeatureDisabled(res, FLAGS.membersPortal);
         }
         if (memberAcc.isActive === false) {
@@ -183,10 +185,19 @@ router.post('/login', async (req: Request, res: Response) => {
         loginFailuresByEmail.clear(cleanEmail, ip);
 
         const accId = String(memberAcc._id || memberAcc.id);
+        const nowIso = new Date().toISOString();
+        try {
+          if (mongoose.connection.readyState === 1 && mongoose.Types.ObjectId.isValid(accId)) {
+            await MemberAccount.findByIdAndUpdate(accId, { $set: { lastLoginAt: new Date(nowIso) } });
+          } else {
+            memberStore.updateAccount(accId, { lastLoginAt: nowIso });
+          }
+        } catch {}
+
         const token = jwt.sign(
           {
             id: accId,
-            role: memberAcc.role,
+            role: accRole,
             email: memberAcc.email,
             name: memberAcc.name,
             portal: 'dashboard'
@@ -195,6 +206,13 @@ router.post('/login', async (req: Request, res: Response) => {
           { expiresIn: '7d' }
         );
 
+        const userPerms =
+          accRole === 'admin_staff'
+            ? normalizeStaffPermissions(memberAcc.permissions)
+            : accRole === 'admin'
+              ? { ...ALL_TRUE_ADMIN_STAFF_PERMISSIONS }
+              : {};
+
         return res.json({
           token,
           user: {
@@ -202,7 +220,9 @@ router.post('/login', async (req: Request, res: Response) => {
             name: memberAcc.name,
             email: memberAcc.email,
             phone: memberAcc.phone || '',
-            role: memberAcc.role
+            role: accRole,
+            jobTitle: memberAcc.jobTitle || '',
+            permissions: userPerms,
           }
         });
       }
@@ -444,13 +464,21 @@ router.get('/me', async (req: Request, res: Response) => {
         return res.status(401).json({ message: 'Your account has been deactivated.' });
       }
       if (memberAcc) {
+        const accRole = String(memberAcc.role || 'member').toLowerCase();
         return res.json({
           user: {
             id: String(memberAcc._id || memberAcc.id),
             name: memberAcc.name,
             email: memberAcc.email,
             phone: memberAcc.phone || '',
-            role: memberAcc.role
+            role: accRole,
+            jobTitle: memberAcc.jobTitle || '',
+            permissions:
+              accRole === 'admin_staff'
+                ? normalizeStaffPermissions(memberAcc.permissions)
+                : accRole === 'admin'
+                  ? { ...ALL_TRUE_ADMIN_STAFF_PERMISSIONS }
+                  : {},
           }
         });
       }

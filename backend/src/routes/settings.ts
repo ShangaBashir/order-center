@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { adminOnly, AuthRequest } from '../middleware/auth';
+import { adminOnly, AuthRequest, requireAdminOrPermission } from '../middleware/auth';
 import { FEATURE_FLAG_DEFAULTS, getSettings, saveSettings, normalizeShippingMethods } from '../utils/featureFlags';
 import {
   getAdminStampSignatureSettingsView,
@@ -27,7 +27,7 @@ router.get('/public', async (req: Request, res: Response) => {
 });
 
 // GET /api/settings/shipping-methods - admin list of shipping methods
-router.get('/shipping-methods', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/shipping-methods', requireAdminOrPermission('orders.view', 'orders.create', 'orders.edit', 'tracking.view', 'tracking.update'), async (req: AuthRequest, res: Response) => {
   try {
     const s = await getSettings(true);
     return res.json({ shippingMethods: s.shippingMethods });
@@ -171,7 +171,7 @@ router.put('/', adminOnly, async (req: AuthRequest, res: Response) => {
 // =========================================================================
 
 // GET /api/settings/stamp-signature - Admin-only active stamp, signature, layout & audit history
-router.get('/stamp-signature', adminOnly, async (_req: AuthRequest, res: Response) => {
+router.get('/stamp-signature', requireAdminOrPermission('invoices.view', 'invoices.create', 'invoices.edit', 'invoices.export'), async (_req: AuthRequest, res: Response) => {
   try {
     const data = await getAdminStampSignatureSettingsView();
     res.set('Cache-Control', 'no-store');
@@ -265,7 +265,7 @@ router.put('/stamp-signature/layout', adminOnly, async (req: AuthRequest, res: R
 });
 
 // GET /api/settings/stamp-signature/asset/:versionId - Admin-only versioned asset lookup for historical invoice previews
-router.get('/stamp-signature/asset/:versionId', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/stamp-signature/asset/:versionId', requireAdminOrPermission('invoices.view', 'invoices.create', 'invoices.edit', 'invoices.export'), async (req: AuthRequest, res: Response) => {
   try {
     const versionId = String(req.params.versionId || '').trim();
     if (!/^(stamp|signature)_[a-z0-9_]+$/i.test(versionId)) {

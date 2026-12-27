@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { PublicTrackingData } from '../types';
 import { orderApi } from '../api';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
-import { OrderProgressStepper } from './OrderProgressStepper';
+import { StatusTimeline } from './StatusTimeline';
 import { accessErrorText, isAccountFixable } from '../utils/accessError';
 import { Skeleton, SkeletonRegion, SkeletonStepper } from './skeleton';
 
@@ -106,7 +106,7 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   return (
     <div className="overlay" onClick={handleCloseTracking} data-testid="tracking-popup">
       <div
-        className="modal w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto"
+        className="modal w-full max-w-4xl mx-4 max-h-[90vh] overflow-y-auto"
         role="dialog"
         aria-modal="true"
         aria-label={t('tracking.title')}
@@ -339,11 +339,13 @@ const TrackingModalBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                   <Clock className="w-4 h-4 text-brand" />
                   Order Timeline
                 </h3>
-                <OrderProgressStepper
-                  status={activeShipment.status}
+                <StatusTimeline
+                  currentStatus={activeShipment.status}
                   statusHistory={activeShipment.statusHistory}
+                  showNotes={true}
                   estimatedDelivery={activeShipment.estimatedDelivery}
-                  variant="full"
+                  createdAt={activeShipment.createdAt}
+                  shippingMethod={activeShipment.shippingMethod}
                 />
               </div>
 

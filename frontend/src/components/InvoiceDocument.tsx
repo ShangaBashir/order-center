@@ -1,5 +1,9 @@
 import React from 'react';
 import { AdminInvoice, InvoiceItem, ResolvedInvoiceApprovalAssets } from '../types';
+import {
+  DEFAULT_A4_LIMITS,
+  paginateInvoiceSmart,
+} from '../utils/invoicePagination';
 
 export interface InvoiceBusinessInfo {
   companyNameEn: string;
@@ -33,6 +37,8 @@ interface InvoicePageSlice {
   showItemsTable: boolean;
   showSummary: boolean;
   showPaymentTrail: boolean;
+  paymentEntryIndices: number[];
+  isContinuedPaymentTrail: boolean;
   noteLines: string[];
   isContinuedNotes: boolean;
   usedHeight: number;
@@ -87,174 +93,61 @@ const estimateItemRowHeight = (item: InvoiceItem): number => {
   return 22 + wrappedLines * 21;
 };
 
-// Paginate invoice blocks cleanly across full-page sheets (fits both A4 210x297mm and Letter 215.9x279.4mm without bottom clipping).
-// Footer ONLY renders on the LAST page, so non-last pages use the full height cleanly.
+// Shared smart A4 keep-together pagination delegating to utils/invoicePagination.ts.
+// Keeps Customer Info, each product row, Financial Summary, and the unified final group
+// (Payment Trail + complete Notes + Stamp + Signature + Footer) intact whenever physically possible.
 const paginateInvoice = (
   items: InvoiceItem[],
   paymentEntryCount: number,
   refundEntryCount: number,
   rawNotes: string
 ): InvoicePageSlice[] => {
-  const PAGE_1_WITH_FOOTER = 555;
-  const PAGE_1_NO_FOOTER = 690;
-  const PAGE_NEXT_NO_FOOTER = 835;
-  const PAGE_NEXT_WITH_FOOTER = 695;
-
   const TABLE_TOP_MARGIN = 22;
-  const TABLE_HEADER_H = 46;
-  const SUMMARY_H = 138;
-  const totalTrailEntries = paymentEntryCount + refundEntryCount;
-  const refundSummaryH = refundEntryCount > 0 ? 64 : 0;
-  const PAYMENT_TRAIL_H =
-    totalTrailEntries > 0
-      ? 92 + paymentEntryCount * 62 + refundEntryCount * 78 + refundSummaryH
-      : 88;
-  const NOTES_OVERHEAD_H = 54;
-  const NOTE_LINE_H = 20;
+  const TABLE_HEADER_H = 44;
+  const SUMMARY_H = 154; // marginTop(20) + label(28) + 2 rows(38) + gap(10) + breathing(20)
+  const trimmedNotes = (rawNotes || '').trim();
+  const noteParagraphs = trimmedNotes.length > 0 ? splitNoteParagraphs(trimmedNotes) : [];
 
-  const runLayout = (page1Max: number, pageNextMax: number): InvoicePageSlice[] => {
-    const pages: InvoicePageSlice[] = [];
-    const createPage = (): InvoicePageSlice => ({
-      items: [],
-      itemStartIndex: 0,
-      showItemsTable: false,
-      showSummary: false,
-      showPaymentTrail: false,
-      noteLines: [],
-      isContinuedNotes: false,
-      usedHeight: 0,
-    });
+  const entryHeights: number[] = [];
+  for (let i = 0; i < paymentEntryCount; i++) entryHeights.push(48);
+  for (let i = 0; i < refundEntryCount; i++) entryHeights.push(64);
+  const refundSummaryH = refundEntryCount > 0 ? 58 : 0;
 
-    let currentPage = createPage();
-    let pageIndex = 0;
+  const plan = paginateInvoiceSmart({
+    limits: DEFAULT_A4_LIMITS,
+    tableTopMargin: TABLE_TOP_MARGIN,
+    tableHeaderHeight: TABLE_HEADER_H,
+    emptyTableBodyHeight: 54,
+    itemHeights: items.map(estimateItemRowHeight),
+    summaryHeight: SUMMARY_H,
+    paymentTrail: {
+      visible: true,
+      topMargin: 18,
+      chromeHeight: 62 + refundSummaryH,
+      entryHeights,
+    },
+    notes: {
+      topMargin: 14,
+      chromeHeight: 52,
+      lines: noteParagraphs.map((text) => ({
+        text,
+        height: estimateNoteParagraphLines(text) * 23,
+      })),
+    },
+  });
 
-    const maxForCurrent = () => (pageIndex === 0 ? page1Max : pageNextMax);
-
-    const pushAndStartNextPage = () => {
-      pages.push(currentPage);
-      currentPage = createPage();
-      pageIndex += 1;
-    };
-
-    // 1. Paginate Product Rows
-    if (items.length === 0) {
-      currentPage.showItemsTable = true;
-      currentPage.usedHeight += TABLE_TOP_MARGIN + TABLE_HEADER_H + 54;
-    } else {
-      let idx = 0;
-      while (idx < items.length) {
-        const rowH = estimateItemRowHeight(items[idx]);
-        const tableHeaderCost = currentPage.showItemsTable ? 0 : TABLE_TOP_MARGIN + TABLE_HEADER_H;
-
-        if (currentPage.usedHeight + tableHeaderCost + rowH > maxForCurrent() && currentPage.usedHeight > 0) {
-          pushAndStartNextPage();
-          continue;
-        }
-
-        if (!currentPage.showItemsTable) {
-          currentPage.showItemsTable = true;
-          currentPage.itemStartIndex = idx;
-          currentPage.usedHeight += TABLE_TOP_MARGIN + TABLE_HEADER_H;
-        }
-        currentPage.items.push(items[idx]);
-        currentPage.usedHeight += rowH;
-        idx += 1;
-      }
-    }
-
-    // 2. Place Financial Report (ڕاپۆرتی کڕین)
-    if (currentPage.usedHeight + SUMMARY_H > maxForCurrent() && currentPage.usedHeight > 0) {
-      pushAndStartNextPage();
-    }
-    currentPage.showSummary = true;
-    currentPage.usedHeight += SUMMARY_H;
-
-    // 3. Place Payment Trail Card — ALWAYS kept together on the same page with Notes
-    const trimmedNotes = (rawNotes || '').trim();
-    const allNoteParagraphs = trimmedNotes.length > 0 ? splitNoteParagraphs(trimmedNotes) : [];
-    const totalEstimatedLines = allNoteParagraphs.reduce(
-      (sum, p) => sum + estimateNoteParagraphLines(p),
-      0
-    );
-    const totalNotesHeight =
-      allNoteParagraphs.length > 0
-        ? NOTES_OVERHEAD_H + totalEstimatedLines * (NOTE_LINE_H + 3) + allNoteParagraphs.length * 4
-        : 0;
-    const requiredNotesHeightForPair =
-      allNoteParagraphs.length === 0
-        ? 0
-        : PAYMENT_TRAIL_H + totalNotesHeight <= PAGE_NEXT_WITH_FOOTER
-          ? totalNotesHeight
-          : NOTES_OVERHEAD_H + Math.min(totalEstimatedLines, 2) * (NOTE_LINE_H + 3);
-
-    if (
-      currentPage.usedHeight + PAYMENT_TRAIL_H + requiredNotesHeightForPair > maxForCurrent() &&
-      currentPage.usedHeight > 0
-    ) {
-      pushAndStartNextPage();
-    }
-    currentPage.showPaymentTrail = true;
-    currentPage.usedHeight += PAYMENT_TRAIL_H;
-
-    // 4. Paginate Notes paragraphs across pages cleanly without breaking sentences mid-line
-    if (allNoteParagraphs.length > 0) {
-      let paraIdx = 0;
-      let firstNotesChunk = true;
-
-      while (paraIdx < allNoteParagraphs.length) {
-        const available = maxForCurrent() - currentPage.usedHeight - NOTES_OVERHEAD_H;
-        const firstParaH = estimateNoteParagraphLines(allNoteParagraphs[paraIdx]) * (NOTE_LINE_H + 3) + 4;
-
-        if (available < firstParaH && currentPage.usedHeight > 0 && !firstNotesChunk) {
-          pushAndStartNextPage();
-          continue;
-        }
-
-        const chunk: string[] = [];
-        let chunkH = 0;
-        while (paraIdx < allNoteParagraphs.length) {
-          const pH = estimateNoteParagraphLines(allNoteParagraphs[paraIdx]) * (NOTE_LINE_H + 3) + 4;
-          if (chunk.length > 0 && chunkH + pH > available) break;
-          chunk.push(allNoteParagraphs[paraIdx]);
-          chunkH += pH;
-          paraIdx += 1;
-        }
-
-        currentPage.noteLines = chunk;
-        currentPage.isContinuedNotes = !firstNotesChunk;
-        currentPage.usedHeight += NOTES_OVERHEAD_H + chunkH;
-        firstNotesChunk = false;
-
-        if (paraIdx < allNoteParagraphs.length) {
-          pushAndStartNextPage();
-        }
-      }
-    }
-
-    pages.push(currentPage);
-    return pages;
-  };
-
-  // Pass 1: check if everything fits cleanly on 1 single page WITH the footer
-  const singlePass = runLayout(PAGE_1_WITH_FOOTER, PAGE_NEXT_WITH_FOOTER);
-  if (singlePass.length === 1) {
-    return singlePass;
-  }
-
-  // Pass 2: multi-page invoice — bottom wave design stays on every page, while signature/address/logo
-  // render ONLY on the last page; ensure the final page leaves room for the footer.
-  const multiPages = runLayout(PAGE_1_NO_FOOTER, PAGE_NEXT_NO_FOOTER);
-  if (multiPages.length === 1) {
-    return singlePass;
-  }
-
-  const lastPage = multiPages[multiPages.length - 1];
-  if (lastPage.usedHeight > PAGE_NEXT_WITH_FOOTER) {
-    const safePages = runLayout(PAGE_1_NO_FOOTER, PAGE_NEXT_WITH_FOOTER);
-    return safePages.length === 1 ? singlePass : safePages;
-  }
-
-  return multiPages;
+  return plan.map((p) => ({
+    items: p.itemIndices.map((idx) => items[idx]),
+    itemStartIndex: p.itemIndices.length > 0 ? p.itemIndices[0] : 0,
+    showItemsTable: p.showItemsTable,
+    showSummary: p.showSummary,
+    showPaymentTrail: p.showPaymentTrail,
+    paymentEntryIndices: p.paymentEntryIndices,
+    isContinuedPaymentTrail: p.isContinuedPaymentTrail,
+    noteLines: p.noteLines,
+    isContinuedNotes: p.isContinuedNotes,
+    usedHeight: p.usedHeight,
+  }));
 };
 
 export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentProps>(
@@ -408,9 +301,9 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
               lang="ckb"
               style={{
                 width: '794px', // Exact A4 width at 96dpi (210mm)
-                height: '1123px', // Exact A4 height at 96dpi (297mm)
-                minHeight: '1123px',
-                maxHeight: '1123px',
+                height: '1122px', // Exact A4 height at 96dpi (297mm)
+                minHeight: '1122px',
+                maxHeight: '1122px',
                 backgroundColor: '#ffffff',
                 color: '#2b2b2b',
                 fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Tahoma, sans-serif",
@@ -452,7 +345,7 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                 style={{
                   position: 'relative',
                   zIndex: 1,
-                  padding: isLastPage ? '36px 44px 10px 44px' : '36px 44px 32px 44px',
+                  padding: isLastPage ? '36px 44px 10px 44px' : '36px 44px 18px 44px',
                   flex: 1,
                   display: 'flex',
                   flexDirection: 'column',
@@ -876,7 +769,14 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
 
                 {/* D. FINANCIAL REPORT (ڕاپۆرتی کڕین:) */}
                 {slice.showSummary && (
-                  <div style={{ marginTop: '20px' }} dir="rtl">
+                  <div
+                    style={{
+                      marginTop: '20px',
+                      breakInside: 'avoid',
+                      pageBreakInside: 'avoid',
+                    }}
+                    dir="rtl"
+                  >
                     <div
                       style={{
                         fontSize: '13px',
@@ -1018,6 +918,8 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                       borderLeft: '3.5px solid #7a1c24',
                       padding: '15px 20px',
                       fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif",
+                      breakInside: 'avoid',
+                      pageBreakInside: 'avoid',
                     }}
                   >
                     {/* Payment Trail Header Row */}
@@ -1050,8 +952,9 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                         </div>
                         <div>
                           <div style={{ fontSize: '13px', fontWeight: 700, color: '#222222', lineHeight: 1.3 }}>
-                            Payment trail · {displayTrailEntries.length}{' '}
-                            {displayTrailEntries.length === 1 ? 'entry' : 'entries'}
+                            {slice.isContinuedPaymentTrail
+                              ? `Payment trail (continued) · ${displayTrailEntries.length} ${displayTrailEntries.length === 1 ? 'entry' : 'entries'}`
+                              : `Payment trail · ${displayTrailEntries.length} ${displayTrailEntries.length === 1 ? 'entry' : 'entries'}`}
                           </div>
                           <div style={{ fontSize: '11.5px', color: '#777777', marginTop: '2px' }}>
                             {remainingUsd > 0
@@ -1152,9 +1055,12 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     )}
 
                     {/* Chronological Payment & Refund Entries (USD ONLY; Admin notes & IQD exchange rates NEVER shown) */}
-                    {hasTrailEntries && (
+                    {hasTrailEntries && slice.paymentEntryIndices.length > 0 && (
                       <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                        {displayTrailEntries.map((entry, eIdx) => {
+                        {slice.paymentEntryIndices.map((globalIdx, localIdx) => {
+                          const entry = displayTrailEntries[globalIdx];
+                          if (!entry) return null;
+                          const eIdx = globalIdx;
                           if (entry.kind === 'refund') {
                             return (
                               <div
@@ -1164,8 +1070,10 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                   alignItems: 'center',
                                   justifyContent: 'space-between',
                                   gap: '16px',
-                                  paddingTop: eIdx > 0 ? '10px' : 0,
-                                  borderTop: eIdx > 0 ? '1px solid #f0f0f0' : 'none',
+                                  paddingTop: localIdx > 0 ? '10px' : 0,
+                                  borderTop: localIdx > 0 ? '1px solid #f0f0f0' : 'none',
+                                  breakInside: 'avoid',
+                                  pageBreakInside: 'avoid',
                                 }}
                               >
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
@@ -1249,8 +1157,10 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                                 alignItems: 'center',
                                 justifyContent: 'space-between',
                                 gap: '16px',
-                                paddingTop: eIdx > 0 ? '10px' : 0,
-                                borderTop: eIdx > 0 ? '1px solid #f0f0f0' : 'none',
+                                paddingTop: localIdx > 0 ? '10px' : 0,
+                                borderTop: localIdx > 0 ? '1px solid #f0f0f0' : 'none',
+                                breakInside: 'avoid',
+                                pageBreakInside: 'avoid',
                               }}
                             >
                               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -1332,6 +1242,8 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                         padding: '12px 16px',
                         fontFamily: "'NRT Kurdish', 'Inter', 'Noto Sans Arabic', sans-serif",
                         letterSpacing: 0,
+                        breakInside: 'avoid',
+                        pageBreakInside: 'avoid',
                       }}
                     >
                       <div
@@ -1396,42 +1308,52 @@ export const InvoiceDocument = React.forwardRef<HTMLDivElement, InvoiceDocumentP
                     }}
                   >
                     <div style={{ position: 'relative', width: '150px', textAlign: 'center' }}>
-                      {invoice.approval?.signatureApplied && approvalAssets?.signatureDataUri && (
-                        <img
-                          data-invoice-signature="true"
-                          src={approvalAssets.signatureDataUri}
-                          alt="Authorized Signature"
-                          style={{
-                            position: 'absolute',
-                            left: `${approvalAssets.signaturePlacement?.offsetX ?? invoice.approval?.signaturePlacement?.offsetX ?? 0}px`,
-                            bottom: `${38 - (approvalAssets.signaturePlacement?.offsetY ?? invoice.approval?.signaturePlacement?.offsetY ?? 0)}px`,
-                            width: `${approvalAssets.signaturePlacement?.widthPx ?? invoice.approval?.signaturePlacement?.widthPx ?? 140}px`,
-                            maxHeight: '110px',
-                            height: 'auto',
-                            objectFit: 'contain',
-                            pointerEvents: 'none',
-                            zIndex: 2,
-                          }}
-                        />
-                      )}
-                      {invoice.approval?.stampApplied && approvalAssets?.stampDataUri && (
-                        <img
-                          data-invoice-stamp="true"
-                          src={approvalAssets.stampDataUri}
-                          alt="Company Stamp"
-                          style={{
-                            position: 'absolute',
-                            left: `${approvalAssets.stampPlacement?.offsetX ?? invoice.approval?.stampPlacement?.offsetX ?? 168}px`,
-                            bottom: `${16 - (approvalAssets.stampPlacement?.offsetY ?? invoice.approval?.stampPlacement?.offsetY ?? -8)}px`,
-                            width: `${approvalAssets.stampPlacement?.widthPx ?? invoice.approval?.stampPlacement?.widthPx ?? 120}px`,
-                            maxHeight: '140px',
-                            height: 'auto',
-                            objectFit: 'contain',
-                            pointerEvents: 'none',
-                            zIndex: 2,
-                          }}
-                        />
-                      )}
+                      {invoice.approval?.signatureApplied && approvalAssets?.signatureDataUri && (() => {
+                        const sigW = approvalAssets.signaturePlacement?.widthPx ?? invoice.approval?.signaturePlacement?.widthPx ?? 140;
+                        const sigMaxH = Math.min(220, Math.round(sigW * 0.79));
+                        return (
+                          <img
+                            data-invoice-signature="true"
+                            src={approvalAssets.signatureDataUri}
+                            alt="Authorized Signature"
+                            style={{
+                              position: 'absolute',
+                              left: `${approvalAssets.signaturePlacement?.offsetX ?? invoice.approval?.signaturePlacement?.offsetX ?? 0}px`,
+                              bottom: `${38 - (approvalAssets.signaturePlacement?.offsetY ?? invoice.approval?.signaturePlacement?.offsetY ?? 0)}px`,
+                              width: `${sigW}px`,
+                              maxWidth: 'none',
+                              maxHeight: `${sigMaxH}px`,
+                              height: 'auto',
+                              objectFit: 'contain',
+                              pointerEvents: 'none',
+                              zIndex: 2,
+                            }}
+                          />
+                        );
+                      })()}
+                      {invoice.approval?.stampApplied && approvalAssets?.stampDataUri && (() => {
+                        const stW = approvalAssets.stampPlacement?.widthPx ?? invoice.approval?.stampPlacement?.widthPx ?? 120;
+                        const stMaxH = Math.min(260, Math.round(stW * 1.17));
+                        return (
+                          <img
+                            data-invoice-stamp="true"
+                            src={approvalAssets.stampDataUri}
+                            alt="Company Stamp"
+                            style={{
+                              position: 'absolute',
+                              left: `${approvalAssets.stampPlacement?.offsetX ?? invoice.approval?.stampPlacement?.offsetX ?? 168}px`,
+                              bottom: `${16 - (approvalAssets.stampPlacement?.offsetY ?? invoice.approval?.stampPlacement?.offsetY ?? -8)}px`,
+                              width: `${stW}px`,
+                              maxWidth: 'none',
+                              maxHeight: `${stMaxH}px`,
+                              height: 'auto',
+                              objectFit: 'contain',
+                              pointerEvents: 'none',
+                              zIndex: 2,
+                            }}
+                          />
+                        );
+                      })()}
                       <div style={{ height: '32px' }} />
                       <div
                         style={{

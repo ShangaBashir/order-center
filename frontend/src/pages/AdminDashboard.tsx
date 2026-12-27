@@ -10,6 +10,7 @@ import { orderApi } from '../api';
 import { AdminOrder, OrderStatus } from '../types';
 import { OrderDetailsModal } from '../components/OrderDetailsModal';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
+import { useRealtimeOrders } from '../utils/realtime';
 import { getStatusBadgeClass, DASHBOARD_STATUSES } from '../utils/orderStatus';
 import { LoadErrorBanner } from '../components/LoadErrorBanner';
 import { Skeleton, SkeletonRegion } from '../components/skeleton';
@@ -26,6 +27,10 @@ export const AdminDashboard: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(1);
 
   const [selectedOrder, setSelectedOrder] = useState<AdminOrder | null>(null);
+  const selectedOrderIdRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    selectedOrderIdRef.current = selectedOrder?.orderId || null;
+  }, [selectedOrder]);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -59,6 +64,25 @@ export const AdminDashboard: React.FC = () => {
   useEffect(() => {
     loadOrders();
   }, []);
+
+  // Keep dashboard list and any open Order Details modal synchronized in real time
+  useRealtimeOrders(async (event) => {
+    try {
+      const data = await orderApi.getOrders();
+      setOrders(data);
+    } catch (e) {}
+    const openId = selectedOrderIdRef.current;
+    if (openId) {
+      if (event.type === 'ORDER_DELETED' && event.orderId?.toLowerCase() === openId.toLowerCase()) {
+        setSelectedOrder(null);
+      } else if (!event.orderId || event.orderId.toLowerCase() === openId.toLowerCase()) {
+        try {
+          const fresh = await orderApi.getOrder(openId);
+          setSelectedOrder(prev => (prev && prev.orderId === fresh.orderId ? fresh : prev));
+        } catch (e) {}
+      }
+    }
+  });
 
   useEffect(() => {
     setCurrentPage(1);

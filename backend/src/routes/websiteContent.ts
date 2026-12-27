@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import { memoryStore } from '../memoryStore';
 import WebsiteContentModel from '../models/WebsiteContent';
 import WebsiteContentHistoryModel from '../models/WebsiteContentHistory';
-import { adminOnly, AuthRequest } from '../middleware/auth';
+import { adminOnly, AuthRequest, requireAdminOrPermission } from '../middleware/auth';
 import { isFeatureOn, sendFeatureDisabled, FLAGS } from '../utils/featureFlags';
 
 const router = Router();
@@ -155,7 +155,7 @@ const stripBlankItems = (incomingData: any) => {
 };
 
 // PUT /api/website-content - Update website content (partial: keys not sent stay unchanged)
-router.put('/', adminOnly, async (req: Request, res: Response) => {
+router.put('/', requireAdminOrPermission('website.edit'), async (req: Request, res: Response) => {
   try {
     const incomingData = req.body;
     if (!isPlainObject(incomingData) || Object.keys(incomingData).length === 0) {
@@ -185,7 +185,7 @@ router.put('/', adminOnly, async (req: Request, res: Response) => {
 });
 
 // POST /api/website-content/reset - Reset to factory defaults. Needs { confirm: 'RESET' }.
-router.post('/reset', adminOnly, async (req: Request, res: Response) => {
+router.post('/reset', requireAdminOrPermission('website.edit'), async (req: Request, res: Response) => {
   if (req.body?.confirm !== 'RESET') {
     return res.status(400).json({
       success: false,
@@ -210,7 +210,7 @@ router.post('/reset', adminOnly, async (req: Request, res: Response) => {
 });
 
 // GET /api/website-content/history - The saved previous versions, newest first (no content body)
-router.get('/history', adminOnly, async (req: Request, res: Response) => {
+router.get('/history', requireAdminOrPermission('website.view', 'website.edit'), async (req: Request, res: Response) => {
   // Switch: Admin -> Settings -> Website sections -> websiteContentHistory
   if (!(await isFeatureOn(FLAGS.websiteContentHistory))) {
     return sendFeatureDisabled(res, FLAGS.websiteContentHistory);
@@ -231,7 +231,7 @@ router.get('/history', adminOnly, async (req: Request, res: Response) => {
 });
 
 // POST /api/website-content/restore/:id - Make an old version live again (current one is kept in history)
-router.post('/restore/:id', adminOnly, async (req: Request, res: Response) => {
+router.post('/restore/:id', requireAdminOrPermission('website.edit'), async (req: Request, res: Response) => {
   // Switch: Admin -> Settings -> Website sections -> websiteContentHistory
   if (!(await isFeatureOn(FLAGS.websiteContentHistory))) {
     return sendFeatureDisabled(res, FLAGS.websiteContentHistory);

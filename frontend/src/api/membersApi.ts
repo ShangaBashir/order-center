@@ -459,6 +459,33 @@ export const membersApi = {
     }
   },
 
+  async updateActivityNotificationSettings(payload: {
+    notifyOnTaskAccepted?: boolean;
+    notifyOnTaskResponseSubmitted?: boolean;
+    notifyOnTaskResponseUpdated?: boolean;
+  }): Promise<{
+    notifyOnTaskAccepted: boolean;
+    notifyOnTaskResponseSubmitted: boolean;
+    notifyOnTaskResponseUpdated: boolean;
+    message: string;
+  }> {
+    try {
+      const res = await memberHttp.put('/member-orders/settings/activity-notifications', payload);
+      return res.data;
+    } catch (err) {
+      throw extractError(err, 'Failed to update activity notification settings');
+    }
+  },
+
+  async getActivityNotificationLogs(limit = 20): Promise<{ logs: any[] }> {
+    try {
+      const res = await memberHttp.get('/member-orders/activity-notification-logs', { params: { limit } });
+      return res.data;
+    } catch (err) {
+      throw extractError(err, 'Failed to load activity notification logs');
+    }
+  },
+
   async saveSmtpSettings(payload: { smtpUser?: string; smtpPass: string }): Promise<{
     smtpConfigured: boolean;
     smtpUser: string;

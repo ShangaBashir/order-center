@@ -5,8 +5,11 @@ const memberAccountSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true },
   password: { type: String, required: true },
   phone: { type: String, default: '' },
-  role: { type: String, enum: ['admin', 'staff', 'member'], default: 'member' },
+  role: { type: String, enum: ['admin', 'staff', 'member', 'admin_staff'], default: 'member' },
+  jobTitle: { type: String, default: '' },
+  permissions: { type: mongoose.Schema.Types.Mixed, default: {} },
   isActive: { type: Boolean, default: true },
+  lastLoginAt: { type: Date, default: null },
   createdBy: { type: String, default: '' },
 }, { timestamps: true });
 

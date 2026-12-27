@@ -6,6 +6,8 @@ import {
 import { AdminOrder, OrderStatus } from '../types';
 import { StatusTimeline } from './StatusTimeline';
 import { useSettings } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
+import { hasUserPermission } from '../constants/adminStaffPermissions';
 import { formatDisplayDate, formatDateTime } from '../utils/formatters';
 
 import { ConfirmModal } from './ConfirmModal';
@@ -27,6 +29,9 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
   onDeleteOrder
 }) => {
   const { usdToIqdRate, formatPriceWithIqd } = useSettings();
+  const { user } = useAuth();
+  const canEditOrders = hasUserPermission(user, ['orders.edit']);
+  const canDeleteOrders = hasUserPermission(user, ['orders.delete']);
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showSecondDeleteConfirm, setShowSecondDeleteConfirm] = useState(false);
@@ -96,20 +101,26 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => onEditOrder(order)}
-              className="min-h-[40px] px-3.5 py-2 rounded text-xs font-semibold bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5 transition"
-            >
-              <Edit className="w-3.5 h-3.5" />
-              <span>Edit</span>
-            </button>
-            <button
-              onClick={handleFirstDeleteClick}
-              className="min-h-[40px] px-3.5 py-2 rounded text-xs font-semibold bg-red-600/80 hover:bg-red-600 text-white flex items-center gap-1.5 transition"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete</span>
-            </button>
+            {canEditOrders && (
+              <button
+                onClick={() => onEditOrder(order)}
+                data-testid="modal-edit-order-btn"
+                className="min-h-[40px] px-3.5 py-2 rounded text-xs font-semibold bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5 transition"
+              >
+                <Edit className="w-3.5 h-3.5" />
+                <span>Edit</span>
+              </button>
+            )}
+            {canDeleteOrders && (
+              <button
+                onClick={handleFirstDeleteClick}
+                data-testid="modal-delete-order-btn"
+                className="min-h-[40px] px-3.5 py-2 rounded text-xs font-semibold bg-red-600/80 hover:bg-red-600 text-white flex items-center gap-1.5 transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </button>
+            )}
           </div>
           <button
             onClick={onClose}
@@ -480,6 +491,7 @@ export const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
               showNotes={true}
               estimatedDelivery={order.estimatedDelivery}
               createdAt={order.createdAt}
+              shippingMethod={order.shippingMethod}
             />
           </div>
 

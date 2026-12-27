@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef } from 'r
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AdminUser } from '../types';
 import { orderApi, SESSION_EXPIRED_EVENT } from '../api';
+import { staffApi } from '../api/staffApi';
 
 interface AuthContextType {
   user: AdminUser | null;
@@ -34,10 +35,10 @@ const KEYS: Record<Slot, { token: string; user: string }> = {
   user: { token: 'ordercenter_user_token', user: 'ordercenter_user_user' },
 };
 const slotForPath = (path: string): Slot => (path.startsWith('/admin') ? 'admin' : 'user');
-// Admin dashboard and Members portal accounts (admin / staff / member) use the dashboard session
+// Admin dashboard, Administrative Staff, and Members portal accounts use the dashboard session
 const slotForRole = (role?: string): Slot => {
   const r = (role || '').toLowerCase();
-  return r === 'admin' || r === 'staff' || r === 'member' ? 'admin' : 'user';
+  return r === 'admin' || r === 'admin_staff' || r === 'staff' || r === 'member' ? 'admin' : 'user';
 };
 const saveSlot = (slot: Slot, token: string | null, user: AdminUser | null) => {
   if (token) localStorage.setItem(KEYS[slot].token, token);
@@ -98,6 +99,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setLoadedArea(slot);
     setLoading(false);
   }, [area]);
+
+  // Keep Administrative Staff permissions & job title live from backend across navigation and tab focus,
+  // so Main Admin permission grants/revocations apply immediately for already logged-in employees.
+  useEffect(() => {
+    if (area !== 'admin' || !token || String(user?.role || '').toLowerCase() !== 'admin_staff') return;
+    let alive = true;
+    const syncPermissions = () => {
+      staffApi.getMyPermissions().then(res => {
+        if (!alive || slotRef.current !== 'admin' || res.role !== 'admin_staff') return;
+        setUser(prev => {
+          if (!prev || String(prev.role || '').toLowerCase() !== 'admin_staff') return prev;
+          const nextPerms = res.permissions || {};
+          const nextTitle = res.jobTitle ?? prev.jobTitle;
+          if (
+            nextTitle === prev.jobTitle &&
+            JSON.stringify(prev.permissions || {}) === JSON.stringify(nextPerms)
+          ) {
+            return prev;
+          }
+          const merged: AdminUser = { ...prev, jobTitle: nextTitle, permissions: nextPerms };
+          localStorage.setItem(KEYS.admin.user, JSON.stringify(merged));
+          return merged;
+        });
+      }).catch(() => {});
+    };
+    syncPermissions();
+    window.addEventListener('focus', syncPermissions);
+    return () => {
+      alive = false;
+      window.removeEventListener('focus', syncPermissions);
+    };
+  }, [area, token, user?.role, location.pathname]);
 
   // The server refused the saved customer session (expired or invalid token): the API layer has
   // already removed it; reset the state silently. Only the pages that need the customer's session

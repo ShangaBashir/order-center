@@ -186,6 +186,7 @@ export interface PublicTrackingData {
   approximateDeliveryDate?: string;
   status: OrderStatus;
   statusHistory: StatusHistoryItem[];
+  createdAt?: string;
   updatedAt?: string;
   matchedBy?: 'order' | 'invoice';
   invoiceId?: string;
@@ -197,7 +198,9 @@ export interface AppUser {
   name: string;
   email: string;
   phone?: string;
-  role: 'admin' | 'staff' | 'member' | 'user' | 'customer' | string;
+  role: 'admin' | 'admin_staff' | 'staff' | 'member' | 'user' | 'customer' | string;
+  jobTitle?: string;
+  permissions?: Record<string, boolean>;
   isActive?: boolean;
   isCustomer?: boolean;
   customerId?: string;
@@ -279,6 +282,9 @@ export interface MemberSettingsResponse {
   senderEmail: string;
   senderEmailVerified: boolean;
   rewardPerOrder: number;
+  notifyOnTaskAccepted?: boolean;
+  notifyOnTaskResponseSubmitted?: boolean;
+  notifyOnTaskResponseUpdated?: boolean;
   pendingVerificationEmail: string;
   smtpConfigured: boolean;
   updatedBy?: string;

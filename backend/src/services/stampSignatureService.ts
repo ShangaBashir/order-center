@@ -223,14 +223,20 @@ export function sanitizePlacementConfig(
   const offsetX = raw?.offsetX !== undefined ? Number(raw.offsetX) : fallback.offsetX;
   const offsetY = raw?.offsetY !== undefined ? Number(raw.offsetY) : fallback.offsetY;
 
-  if (!Number.isFinite(widthPx) || widthPx < 40 || widthPx > 260) {
-    return { ok: false, message: 'Image width must be between 40 px and 260 px.' };
+  if (!Number.isFinite(widthPx) || widthPx < 30 || widthPx > 280) {
+    return { ok: false, message: 'Image width must be between 30 px and 280 px (25%–200% of default size).' };
   }
-  if (!Number.isFinite(offsetX) || offsetX < -100 || offsetX > 420) {
-    return { ok: false, message: 'Horizontal position (X) must be between -100 px and 420 px.' };
+  if (!Number.isFinite(offsetX) || offsetX < -78 || offsetX > 520) {
+    return { ok: false, message: 'Horizontal position (X) must keep the image inside the printable A4 area.' };
   }
   if (!Number.isFinite(offsetY) || offsetY < -90 || offsetY > 60) {
     return { ok: false, message: 'Vertical position (Y) must be between -90 px and 60 px.' };
+  }
+  if (78 + offsetX + widthPx > 794) {
+    return {
+      ok: false,
+      message: 'Selected size and horizontal position exceed the printable A4 page width (794 px). Reduce the size or move X left.',
+    };
   }
 
   return {
@@ -605,7 +611,9 @@ export async function resolveInvoiceApprovalImages(approval?: {
   return {
     stampDataUri,
     signatureDataUri,
-    stampPlacement: { ...DEFAULT_STAMP_CONFIG, ...(cfg.stampConfig || {}), ...(approval?.stampPlacement || {}) },
-    signaturePlacement: { ...DEFAULT_SIGNATURE_CONFIG, ...(cfg.signatureConfig || {}), ...(approval?.signaturePlacement || {}) },
+    // Always respect the Main Admin's latest saved global size & placement settings across all invoice views,
+    // prints, freshly generated PDFs, and WhatsApp PDFs (previously stored PDF files on disk remain untouched).
+    stampPlacement: { ...DEFAULT_STAMP_CONFIG, ...(approval?.stampPlacement || {}), ...(cfg.stampConfig || {}) },
+    signaturePlacement: { ...DEFAULT_SIGNATURE_CONFIG, ...(approval?.signaturePlacement || {}), ...(cfg.signatureConfig || {}) },
   };
 }

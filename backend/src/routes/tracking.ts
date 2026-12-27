@@ -43,6 +43,7 @@ const toPublicTrackingData = (order: any) => ({
   approximateDeliveryDate: order.approximateDeliveryDate,
   status: order.status,
   statusHistory: order.statusHistory || [],
+  createdAt: order.createdAt || (Array.isArray(order.statusHistory) && order.statusHistory[0]?.date) || undefined,
   updatedAt: order.updatedAt || order.createdAt || new Date().toISOString(),
 });
 

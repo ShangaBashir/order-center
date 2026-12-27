@@ -200,8 +200,11 @@ export interface MemberAccountData {
   email: string;
   password: string;
   phone: string;
-  role: 'admin' | 'staff' | 'member';
+  role: 'admin' | 'staff' | 'member' | 'admin_staff';
+  jobTitle?: string;
+  permissions?: Record<string, boolean>;
   isActive: boolean;
+  lastLoginAt?: string;
   createdBy?: string;
   createdAt: string;
   updatedAt: string;
@@ -211,6 +214,9 @@ export interface MemberSettingsData {
   senderEmail: string;
   senderEmailVerified: boolean;
   rewardPerOrder: number;
+  notifyOnTaskAccepted: boolean;
+  notifyOnTaskResponseSubmitted: boolean;
+  notifyOnTaskResponseUpdated: boolean;
   pendingEmailVerification?: {
     email: string;
     code: string;
@@ -249,6 +255,9 @@ class MemberStore {
       senderEmail: 'Wazhamyassin98@gmail.com',
       senderEmailVerified: true,
       rewardPerOrder: 5000,
+      notifyOnTaskAccepted: true,
+      notifyOnTaskResponseSubmitted: true,
+      notifyOnTaskResponseUpdated: true,
       pendingEmailVerification: null,
       updatedBy: '',
       updatedAt: new Date().toISOString(),
@@ -656,6 +665,9 @@ class MemberStore {
       rewardPerOrder: Number.isFinite(Number(this.settings.rewardPerOrder))
         ? Number(this.settings.rewardPerOrder)
         : 5000,
+      notifyOnTaskAccepted: this.settings.notifyOnTaskAccepted !== false,
+      notifyOnTaskResponseSubmitted: this.settings.notifyOnTaskResponseSubmitted !== false,
+      notifyOnTaskResponseUpdated: this.settings.notifyOnTaskResponseUpdated !== false,
       pendingEmailVerification: this.settings.pendingEmailVerification || null,
       updatedBy: this.settings.updatedBy || '',
       updatedAt: this.settings.updatedAt || new Date().toISOString(),

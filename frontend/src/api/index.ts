@@ -51,18 +51,15 @@ api.interceptors.response.use(
     const status = error?.response?.status;
     const sent = error?.config?._sentSession;
     const url = String(error?.config?.url || '');
-    if ((status === 401 || status === 403) && path.startsWith('/admin') && path !== '/admin/login') {
-      const msg = (error?.response?.data?.message || '').toLowerCase();
-      if (status === 401 || msg.includes('admin access required')) {
-        // If an invalid or non-admin token was used on an admin route, clear admin storage
-        localStorage.removeItem('ordercenter_admin_token');
-        localStorage.removeItem('ordercenter_admin_user');
-        // Tell the app (AuthContext) so it resets the signed-in state and sends the admin to
-        // the login page with "Session expired" instead of leaving stale screens behind.
-        try {
-          window.dispatchEvent(new CustomEvent(ADMIN_SESSION_EXPIRED_EVENT));
-        } catch (e) {}
-      }
+    // STRICT 401 vs 403 separation:
+    // - HTTP 401 means authentication is missing, invalid, or expired -> clear session and prompt re-login.
+    // - HTTP 403 means the user IS authenticated but lacks permission -> NEVER log them out!
+    if (status === 401 && path.startsWith('/admin') && path !== '/admin/login' && !url.includes('/auth/login')) {
+      localStorage.removeItem('ordercenter_admin_token');
+      localStorage.removeItem('ordercenter_admin_user');
+      try {
+        window.dispatchEvent(new CustomEvent(ADMIN_SESSION_EXPIRED_EVENT));
+      } catch (e) {}
     } else if (status === 401 && sent === 'user' && !path.startsWith('/admin') &&
                !url.includes('/auth/login') && !url.includes('/auth/register')) {
       // Public website: the saved customer session no longer works. Remove it, and AuthContext
@@ -2841,6 +2838,39 @@ export const invoiceApi = {
       throw apiError(err, 'Could not load invoice stamp/signature assets.');
     }
   },
+  async downloadAdminInvoicePdf(id: string, invoiceIdLabel?: string): Promise<void> {
+    try {
+      const res = await api.get(`/invoices/${encodeURIComponent(id)}/pdf`, {
+        responseType: 'blob',
+        timeout: 45000,
+      });
+      const disposition = String(res.headers?.['content-disposition'] || '');
+      const utf8Match = /filename\*=UTF-8''([^;\n]+)/i.exec(disposition);
+      const asciiMatch = /filename="?([^";\n]+)"?/i.exec(disposition);
+      let filename = `Invoice_${invoiceIdLabel || id}.pdf`;
+      if (utf8Match && utf8Match[1]) {
+        try {
+          filename = decodeURIComponent(utf8Match[1]);
+        } catch {}
+      } else if (asciiMatch && asciiMatch[1]) {
+        filename = asciiMatch[1];
+      }
+      const blob = new Blob([res.data], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        if (a.parentNode) a.parentNode.removeChild(a);
+      }, 250);
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+    } catch (err: any) {
+      throw apiError(err, 'Could not download invoice PDF.');
+    }
+  },
   async getMyInvoices(): Promise<AdminInvoice[]> {
     try {
       const res = await api.get('/invoices/my');
@@ -2849,25 +2879,107 @@ export const invoiceApi = {
       throw apiError(err, 'Could not load your invoices.');
     }
   },
-  async downloadMyInvoicePdf(id: string, invoiceIdLabel?: string): Promise<void> {
+  async getMyInvoicePreview(id: string): Promise<{
+    invoice: AdminInvoice;
+    approvalAssets: {
+      stampDataUri: string | null;
+      signatureDataUri: string | null;
+      stampPlacement: { widthPx: number; offsetX: number; offsetY: number };
+      signaturePlacement: { widthPx: number; offsetX: number; offsetY: number };
+    } | null;
+  }> {
+    try {
+      const res = await api.get(`/invoices/my/${encodeURIComponent(id)}`, {
+        timeout: 30000,
+      });
+      return res.data;
+    } catch (err: any) {
+      if (err?.response?.status === 401) {
+        const e: Error & { status?: number } = new Error('Your session has expired. Please sign in again to view your invoice.');
+        e.status = 401;
+        throw e;
+      }
+      throw apiError(err, 'Could not load invoice preview.');
+    }
+  },
+  async downloadMyInvoicePdf(
+    id: string,
+    invoiceIdLabel?: string
+  ): Promise<{ blobUrl: string; filename: string; size: number }> {
     try {
       const res = await api.get(`/invoices/my/${encodeURIComponent(id)}/pdf`, {
         responseType: 'blob',
+        timeout: 45000,
       });
+      const contentType = String(res.headers?.['content-type'] || '');
+      if (contentType.includes('application/json')) {
+        const text = await (res.data as Blob).text();
+        let msg = 'Could not download your invoice PDF.';
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed?.message) msg = parsed.message;
+        } catch {}
+        throw new Error(msg);
+      }
+      const disposition = String(res.headers?.['content-disposition'] || '');
+      const utf8Match = /filename\*=UTF-8''([^;\n]+)/i.exec(disposition);
+      const asciiMatch = /filename="?([^";\n]+)"?/i.exec(disposition);
+      let filename = `Invoice_${invoiceIdLabel || id}.pdf`;
+      if (utf8Match && utf8Match[1]) {
+        try {
+          filename = decodeURIComponent(utf8Match[1]);
+        } catch {}
+      } else if (asciiMatch && asciiMatch[1]) {
+        filename = asciiMatch[1];
+      }
       const blob = new Blob([res.data], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
+      if (blob.size < 100) {
+        throw new Error('The downloaded PDF document is empty. Please try again.');
+      }
+      const head = await blob.slice(0, 8).text();
+      if (!head.startsWith('%PDF-')) {
+        throw new Error('The server returned an invalid PDF document. Please try again.');
+      }
+      const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = `Invoice_${invoiceIdLabel || id}.pdf`;
+      a.href = blobUrl;
+      a.download = filename;
+      // Avoid display:none so Safari/WebKit honours programmatic blob downloads
+      a.style.position = 'fixed';
+      a.style.left = '-9999px';
+      a.style.top = '0';
+      a.style.opacity = '0.01';
+      a.rel = 'noopener';
       document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 15000);
+      try {
+        a.click();
+      } catch {}
+      setTimeout(() => {
+        if (a.parentNode) a.parentNode.removeChild(a);
+      }, 2000);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      return { blobUrl, filename, size: blob.size };
     } catch (err: any) {
       if (err?.response?.status === 401) {
         const e: Error & { status?: number } = new Error('Your session has expired. Please sign in again to download your invoice PDF.');
         e.status = 401;
         throw e;
+      }
+      // Axios returns JSON error bodies as Blob when responseType === 'blob'
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.message) {
+            const e: Error & { status?: number } = new Error(parsed.message);
+            e.status = err.response.status;
+            throw e;
+          }
+        } catch (parseErr) {
+          if (parseErr instanceof Error && parseErr.message && !/JSON/i.test(parseErr.message)) {
+            throw parseErr;
+          }
+        }
       }
       throw apiError(err, 'Could not download your invoice PDF.');
     }

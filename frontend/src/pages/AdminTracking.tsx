@@ -111,7 +111,14 @@ export const AdminTracking: React.FC = () => {
 
             <div className="p-6">
               <h4 className="text-xs font-bold text-[#711612] uppercase tracking-wider mb-4">Complete Status History Timeline</h4>
-              <StatusTimeline currentStatus={order.status} statusHistory={order.statusHistory} showNotes={true} estimatedDelivery={order.estimatedDelivery} createdAt={order.createdAt} />
+              <StatusTimeline
+                currentStatus={order.status}
+                statusHistory={order.statusHistory}
+                showNotes={true}
+                estimatedDelivery={order.estimatedDelivery}
+                createdAt={order.createdAt}
+                shippingMethod={order.shippingMethod}
+              />
             </div>
           </div>
         )}

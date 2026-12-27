@@ -93,7 +93,7 @@ const Header: React.FC = () => {
     <>
       {/* ─── HEADER ─────────────────────────────────────────────────────────── */}
       <header
-        className={`fixed top-0 left-0 right-0 z-40 transition-all duration-300 ${
+        className={`fixed top-0 left-0 right-0 z-40 transition-colors transition-shadow duration-300 ${
           scrolled
             ? 'bg-white/95 backdrop-blur-md shadow-premium'
             : 'bg-white'

@@ -1,8 +1,16 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 
 export interface RealtimeOrderEvent {
-  type: 'ORDER_CREATED' | 'ORDER_UPDATED' | 'ORDER_STATUS_UPDATED' | 'ORDER_DELETED';
+  type:
+    | 'ORDER_CREATED'
+    | 'ORDER_UPDATED'
+    | 'ORDER_STATUS_UPDATED'
+    | 'ORDER_DELETED'
+    | 'INVOICE_CREATED'
+    | 'INVOICE_UPDATED'
+    | 'INVOICE_DELETED';
   orderId: string;
+  invoiceId?: string;
   trackingNumber?: string;
   status?: string;
   order?: any;
@@ -175,6 +183,33 @@ export function useRealtimeOrders(onAnyUpdate?: (event: RealtimeOrderEvent) => v
   onUpdateRef.current = onAnyUpdate;
 
   const handleEvent = useCallback((event: RealtimeOrderEvent) => {
+    if (event.type.startsWith('INVOICE_')) return;
+    setLastUpdated(new Date());
+    if (onUpdateRef.current) {
+      onUpdateRef.current(event);
+    }
+  }, []);
+
+  useEffect(() => {
+    connectSSE();
+    listeners.add(handleEvent);
+
+    return () => {
+      listeners.delete(handleEvent);
+    };
+  }, [handleEvent]);
+
+  return { lastUpdated };
+}
+
+// Hook to subscribe to invoice create/update/delete invalidation events over the existing SSE stream
+export function useRealtimeInvoices(onInvoiceUpdate?: (event: RealtimeOrderEvent) => void) {
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const onUpdateRef = useRef(onInvoiceUpdate);
+  onUpdateRef.current = onInvoiceUpdate;
+
+  const handleEvent = useCallback((event: RealtimeOrderEvent) => {
+    if (!event.type.startsWith('INVOICE_')) return;
     setLastUpdated(new Date());
     if (onUpdateRef.current) {
       onUpdateRef.current(event);

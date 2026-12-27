@@ -12,9 +12,13 @@
  */
 import fs from 'fs';
 import path from 'path';
-import puppeteer, { Browser } from 'puppeteer-core';
+import type { Browser } from 'puppeteer-core';
+
+// Dynamic ESM loader compatible with CommonJS ts-node and tsc builds on Node 20+
+const importEsm = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<any>;
 import { IInvoice } from '../models/Invoice';
 import { resolveInvoiceApprovalImages } from './stampSignatureService';
+import { DEFAULT_A4_LIMITS, paginateInvoiceSmart } from '../utils/invoicePagination';
 
 const ASSETS_DIR = path.join(__dirname, '../../assets');
 const FONTS_DIR = path.join(ASSETS_DIR, 'fonts');
@@ -226,7 +230,10 @@ async function getBrowser(): Promise<Browser> {
     );
   }
 
-  browserPromise = puppeteer.launch({
+  const puppeteerMod = await importEsm('puppeteer-core');
+  const puppeteer = puppeteerMod.default || puppeteerMod;
+
+  const launchPromise = puppeteer.launch({
     executablePath,
     headless: true,
     args: [
@@ -237,9 +244,10 @@ async function getBrowser(): Promise<Browser> {
       '--disable-extensions',
       '--font-render-hinting=none',
     ],
-  });
+  }) as Promise<Browser>;
+  browserPromise = launchPromise;
 
-  const browser = await browserPromise;
+  const browser = await launchPromise;
   browser.on('disconnected', () => {
     browserPromise = null;
   });
@@ -475,105 +483,50 @@ function paginateStandaloneInvoice(invoice: IInvoice): StandalonePageSlice[] {
   const items = Array.isArray(invoice.items) ? invoice.items : [];
   const payments = Array.isArray(invoice.payments) ? invoice.payments : [];
   const refunds = Array.isArray(invoice.refunds) ? invoice.refunds : [];
-  const trailEntriesCount = payments.length + refunds.length;
-  const hasTrail = trailEntriesCount > 0 || invoice.paymentMode !== undefined;
+  const hasTrail = payments.length + refunds.length > 0 || invoice.paymentMode !== undefined;
   const rawNotes = String(invoice.notes || '').replace(/\r\n/g, '\n').trim();
   const noteParagraphs = rawNotes ? rawNotes.split('\n') : [];
 
-  const PAGE_FIRST_BODY_H = 640;
-  const PAGE_NEXT_BODY_H = 740;
-  const FOOTER_RESERVE = 156;
-  const TABLE_HEADER_H = 42;
-  const SUMMARY_H = 148;
-  const TRAIL_H = hasTrail
-    ? 96 + (refunds.length > 0 ? 52 : 0) + Math.min(trailEntriesCount, 6) * 34
-    : 0;
+  const entryHeights: number[] = [
+    ...payments.map(() => 48),
+    ...refunds.map(() => 64),
+  ];
 
-  const pages: StandalonePageSlice[] = [];
-  let pageIndex = 0;
-  let current: StandalonePageSlice = {
-    items: [],
-    itemStartIndex: 0,
-    showItemsTable: items.length > 0,
-    showSummary: false,
-    showPaymentTrail: false,
-    noteParagraphs: [],
-    isContinuedNotes: false,
-  };
-  let usedH = items.length > 0 ? TABLE_HEADER_H : 0;
-  const maxBodyFor = (idx: number) => (idx === 0 ? PAGE_FIRST_BODY_H : PAGE_NEXT_BODY_H);
+  const plan = paginateInvoiceSmart({
+    limits: DEFAULT_A4_LIMITS,
+    tableTopMargin: 22,
+    tableHeaderHeight: 44,
+    emptyTableBodyHeight: 54,
+    itemHeights: items.map((it) => {
+      const nameLen = String(it?.productName || '').trim().length;
+      return 22 + Math.max(1, Math.ceil(nameLen / 28)) * 21;
+    }),
+    summaryHeight: 154,
+    paymentTrail: {
+      visible: hasTrail,
+      topMargin: 18,
+      chromeHeight: 62 + (refunds.length > 0 ? 58 : 0),
+      entryHeights,
+    },
+    notes: {
+      topMargin: 14,
+      chromeHeight: 52,
+      lines: noteParagraphs.map((text) => ({
+        text,
+        height: estimateParagraphHeight(text, 68, 23) - 6,
+      })),
+    },
+  });
 
-  const pushNewPage = (withTable: boolean, startIdx: number) => {
-    pages.push(current);
-    pageIndex += 1;
-    current = {
-      items: [],
-      itemStartIndex: startIdx,
-      showItemsTable: withTable,
-      showSummary: false,
-      showPaymentTrail: false,
-      noteParagraphs: [],
-      isContinuedNotes: false,
-    };
-    usedH = withTable ? TABLE_HEADER_H : 0;
-  };
-
-  for (let i = 0; i < items.length; i++) {
-    const nameLen = String(items[i]?.productName || '').trim().length;
-    const rowH = 24 + Math.max(1, Math.ceil(nameLen / 28)) * 22;
-    if (current.items.length > 0 && usedH + rowH > maxBodyFor(pageIndex)) {
-      pushNewPage(true, i);
-    }
-    current.items.push(items[i]);
-    usedH += rowH;
-  }
-
-  // Summary block
-  if (usedH + SUMMARY_H > maxBodyFor(pageIndex)) {
-    pushNewPage(false, items.length);
-  }
-  current.showSummary = true;
-  usedH += SUMMARY_H;
-
-  // Payment Trail block
-  if (hasTrail) {
-    if (usedH + TRAIL_H > maxBodyFor(pageIndex)) {
-      pushNewPage(false, items.length);
-    }
-    current.showPaymentTrail = true;
-    usedH += TRAIL_H;
-  }
-
-  // Notes paragraphs (preserved verbatim — never word-sliced!)
-  if (noteParagraphs.length > 0) {
-    const notesOverhead = 52;
-    let firstNotesAdded = false;
-    for (let i = 0; i < noteParagraphs.length; i++) {
-      const pH = estimateParagraphHeight(noteParagraphs[i]);
-      const needed = (current.noteParagraphs.length === 0 ? notesOverhead : 0) + pH;
-      const limit = maxBodyFor(pageIndex);
-      if (usedH + needed > limit && (current.showItemsTable || current.showSummary || current.showPaymentTrail || current.noteParagraphs.length > 0)) {
-        pushNewPage(false, items.length);
-        current.isContinuedNotes = firstNotesAdded;
-      }
-      if (current.noteParagraphs.length === 0) usedH += notesOverhead;
-      current.noteParagraphs.push(noteParagraphs[i]);
-      usedH += pH;
-      firstNotesAdded = true;
-    }
-  }
-
-  // Ensure last page has room for the footer without overlap
-  const lastLimit = pageIndex === 0 ? PAGE_FIRST_BODY_H : PAGE_NEXT_BODY_H - FOOTER_RESERVE + 110;
-  if (usedH > lastLimit && (current.items.length > 0 || current.showSummary || current.showPaymentTrail || current.noteParagraphs.length > 0)) {
-    // Only split if footer would genuinely collide on continuation page
-    if (pageIndex > 0 && usedH > PAGE_NEXT_BODY_H - 40) {
-      pushNewPage(false, items.length);
-    }
-  }
-
-  pages.push(current);
-  return pages;
+  return plan.map((p) => ({
+    items: p.itemIndices.map((idx) => items[idx]),
+    itemStartIndex: p.itemIndices.length > 0 ? p.itemIndices[0] : 0,
+    showItemsTable: p.showItemsTable,
+    showSummary: p.showSummary,
+    showPaymentTrail: p.showPaymentTrail,
+    noteParagraphs: p.noteLines,
+    isContinuedNotes: p.isContinuedNotes,
+  }));
 }
 
 /**
@@ -830,11 +783,14 @@ export async function generateInvoicePdfWithChromium(
                 const stX = approvalAssets.stampPlacement.offsetX;
                 const stY = approvalAssets.stampPlacement.offsetY;
 
+                const sigMaxH = Math.min(220, Math.round(sigW * 0.79));
+                const stMaxH = Math.min(260, Math.round(stW * 1.17));
+
                 const sigImgHtml = approvalAssets.signatureDataUri
-                  ? `<img src="${approvalAssets.signatureDataUri}" alt="Authorized Signature" style="position:absolute; left:${sigX}px; bottom:${38 - sigY}px; width:${sigW}px; max-height:110px; height:auto; object-fit:contain; pointer-events:none; z-index:2;" />`
+                  ? `<img src="${approvalAssets.signatureDataUri}" alt="Authorized Signature" style="position:absolute; left:${sigX}px; bottom:${38 - sigY}px; width:${sigW}px; max-width:none; max-height:${sigMaxH}px; height:auto; object-fit:contain; pointer-events:none; z-index:2;" />`
                   : '';
                 const stampImgHtml = approvalAssets.stampDataUri
-                  ? `<img src="${approvalAssets.stampDataUri}" alt="Company Stamp" style="position:absolute; left:${stX}px; bottom:${16 - stY}px; width:${stW}px; max-height:140px; height:auto; object-fit:contain; pointer-events:none; z-index:2;" />`
+                  ? `<img src="${approvalAssets.stampDataUri}" alt="Company Stamp" style="position:absolute; left:${stX}px; bottom:${16 - stY}px; width:${stW}px; max-width:none; max-height:${stMaxH}px; height:auto; object-fit:contain; pointer-events:none; z-index:2;" />`
                   : '';
 
                 return `

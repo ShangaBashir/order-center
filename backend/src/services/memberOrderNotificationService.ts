@@ -178,6 +178,13 @@ async function createPendingLog(
   return { created: true, record };
 }
 
+async function findLogByEventKey(eventKey: string): Promise<IMemberOrderWhatsAppLog | null> {
+  if (isDbConnected()) {
+    return MemberOrderWhatsAppLog.findOne({ eventKey }).lean();
+  }
+  return readLocalLogs().find((item) => item.eventKey === eventKey) || null;
+}
+
 async function updateLog(eventKey: string, patch: Partial<IMemberOrderWhatsAppLog>): Promise<void> {
   try {
     if (isDbConnected()) {
@@ -641,13 +648,35 @@ async function sendSingleUpdateWhatsAppMessage(params: {
   recipientName: string;
   recipientPhoneRaw?: string;
   messageText: string;
+  isRetry?: boolean;
 }): Promise<MemberOrderUpdateNotificationResult> {
   const phoneCheck = formatMemberWhatsAppPhone(params.recipientPhoneRaw);
   const nowIso = new Date().toISOString();
 
   if (!phoneCheck.ok) {
+    if (!params.isRetry) {
+      await createPendingLog({
+        eventKey: params.eventKey,
+        orderId: params.orderId,
+        orderCode: params.orderCode,
+        memberId: params.recipientId,
+        memberName: params.recipientName,
+        recipientPhone: String(params.recipientPhoneRaw || ''),
+        channel: 'none',
+        status: 'failed',
+        whatsappMessageId: '',
+        senderPhone: '',
+        templateName: '',
+        errorCode: 'INVALID_PHONE',
+        errorMessage: phoneCheck.message,
+        triggeredBy: 'member_activity',
+        sentAt: '',
+      });
+    } else {
+      await updateLog(params.eventKey, { status: 'failed', errorCode: 'INVALID_PHONE', errorMessage: phoneCheck.message });
+    }
     return {
-      triggered: false,
+      triggered: true,
       sent: false,
       channel: 'none',
       messagePreview: params.messageText,
@@ -660,33 +689,35 @@ async function sendSingleUpdateWhatsAppMessage(params: {
     String(linkedStatusForSender.connectedPhone || '').trim() ||
     String(linkedStatusForSender.defaultSenderPhone || '').trim();
 
-  const created = await createPendingLog({
-    eventKey: params.eventKey,
-    orderId: params.orderId,
-    orderCode: params.orderCode,
-    memberId: params.recipientId,
-    memberName: params.recipientName,
-    recipientPhone: phoneCheck.e164Digits,
-    channel: 'none',
-    status: 'pending',
-    whatsappMessageId: '',
-    senderPhone,
-    templateName: '',
-    errorCode: '',
-    errorMessage: '',
-    triggeredBy: 'order_edit_update',
-    sentAt: '',
-  });
-
-  if (!created.created) {
-    return {
-      triggered: true,
-      sent: false,
-      duplicate: true,
-      channel: 'none',
+  if (!params.isRetry) {
+    const created = await createPendingLog({
+      eventKey: params.eventKey,
+      orderId: params.orderId,
+      orderCode: params.orderCode,
+      memberId: params.recipientId,
+      memberName: params.recipientName,
       recipientPhone: phoneCheck.e164Digits,
-      messagePreview: params.messageText,
-    };
+      channel: 'none',
+      status: 'pending',
+      whatsappMessageId: '',
+      senderPhone,
+      templateName: '',
+      errorCode: '',
+      errorMessage: '',
+      triggeredBy: 'member_activity',
+      sentAt: '',
+    });
+
+    if (!created.created) {
+      return {
+        triggered: true,
+        sent: false,
+        duplicate: true,
+        channel: 'none',
+        recipientPhone: phoneCheck.e164Digits,
+        messagePreview: params.messageText,
+      };
+    }
   }
 
   try {
@@ -855,4 +886,514 @@ export async function notifyAdminOnMemberSubmissionUpdated(params: {
     recipientPhoneRaw: targetAdminPhone,
     messageText,
   });
+}
+
+// ─── Automated Admin WhatsApp Notifications for Member Task Activities ────────
+
+export function formatActivityDateTime(raw?: string | Date): { date: string; time: string; dateTime: string } {
+  const d = raw instanceof Date ? raw : raw ? new Date(raw) : new Date();
+  const safeDate = isNaN(d.getTime()) ? new Date() : d;
+  try {
+    const date = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Baghdad',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(safeDate);
+    const time = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Baghdad',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(safeDate);
+    return { date, time, dateTime: `${date} - ${time}` };
+  } catch {
+    const iso = safeDate.toISOString();
+    return { date: iso.slice(0, 10), time: iso.slice(11, 16), dateTime: `${iso.slice(0, 10)} - ${iso.slice(11, 16)}` };
+  }
+}
+
+async function resolveMainAdminWhatsAppRecipient(): Promise<{ phone: string; recipientId: string; recipientName: string }> {
+  const envPhone = String(process.env.ADMIN_WHATSAPP_PHONE || process.env.SUPER_ADMIN_WHATSAPP_PHONE || '').trim();
+  if (envPhone) {
+    return { phone: envPhone, recipientId: 'admin_env', recipientName: 'Main Admin' };
+  }
+  try {
+    if (isDbConnected()) {
+      const MemberAccount = (await import('../models/MemberAccount')).default;
+      const User = (await import('../models/User')).default;
+      const adminMember: any = await MemberAccount.findOne({ role: 'admin', isActive: { $ne: false } })
+        .select('_id name phone')
+        .lean();
+      if (adminMember?.phone && String(adminMember.phone).trim()) {
+        return {
+          phone: String(adminMember.phone).trim(),
+          recipientId: String(adminMember._id || 'admin_1'),
+          recipientName: String(adminMember.name || 'Main Admin'),
+        };
+      }
+      const adminUser: any = await User.findOne({ role: 'admin' }).select('_id name phone').lean();
+      if (adminUser?.phone && String(adminUser.phone).trim()) {
+        return {
+          phone: String(adminUser.phone).trim(),
+          recipientId: String(adminUser._id || 'admin_1'),
+          recipientName: String(adminUser.name || 'Main Admin'),
+        };
+      }
+    } else {
+      const { memberStore } = await import('../memberStore');
+      const { memoryStore } = await import('../memoryStore');
+      const adminMember = memberStore.getAllAccounts().find((a) => a.role === 'admin' && a.isActive !== false && a.phone?.trim());
+      if (adminMember?.phone) {
+        return { phone: adminMember.phone.trim(), recipientId: adminMember._id, recipientName: adminMember.name || 'Main Admin' };
+      }
+      const adminUser = memoryStore.getAllUsers().find((u) => u.role === 'admin' && u.phone?.trim());
+      if (adminUser?.phone) {
+        return { phone: adminUser.phone.trim(), recipientId: adminUser._id || 'admin_1', recipientName: adminUser.name || 'Main Admin' };
+      }
+    }
+  } catch (err) {
+    console.warn('[MemberActivityWhatsApp] Could not resolve admin record phone:', err);
+  }
+  const linkedStatus = getLinkedWhatsAppStatus();
+  return {
+    phone: String(linkedStatus.connectedPhone || linkedStatus.defaultSenderPhone || '').trim(),
+    recipientId: 'admin_1',
+    recipientName: 'Main Admin',
+  };
+}
+
+async function resolveEmployeePhone(actorId?: string, actorEmail?: string): Promise<string> {
+  const cleanId = String(actorId || '').trim();
+  const cleanEmail = String(actorEmail || '').trim().toLowerCase();
+  try {
+    if (isDbConnected()) {
+      const MemberAccount = (await import('../models/MemberAccount')).default;
+      const User = (await import('../models/User')).default;
+      let acc: any = null;
+      if (cleanId && mongoose.Types.ObjectId.isValid(cleanId)) {
+        acc = await MemberAccount.findById(cleanId).select('phone').lean();
+      }
+      if (!acc && cleanEmail) {
+        acc = await MemberAccount.findOne({ email: cleanEmail }).select('phone').lean();
+      }
+      if (acc?.phone) return String(acc.phone).trim();
+      if (cleanId && mongoose.Types.ObjectId.isValid(cleanId)) {
+        const u: any = await User.findById(cleanId).select('phone').lean();
+        if (u?.phone) return String(u.phone).trim();
+      }
+      if (cleanEmail) {
+        const u: any = await User.findOne({ email: cleanEmail }).select('phone').lean();
+        if (u?.phone) return String(u.phone).trim();
+      }
+    } else {
+      const { memberStore } = await import('../memberStore');
+      const { memoryStore } = await import('../memoryStore');
+      const acc = memberStore.getAllAccounts().find(
+        (a) => (cleanId && a._id === cleanId) || (cleanEmail && a.email?.toLowerCase() === cleanEmail)
+      );
+      if (acc?.phone) return String(acc.phone).trim();
+      const u = memoryStore.getAllUsers().find(
+        (x) => (cleanId && x._id === cleanId) || (cleanEmail && x.email?.toLowerCase() === cleanEmail)
+      );
+      if (u?.phone) return String(u.phone).trim();
+    }
+  } catch {}
+  return '';
+}
+
+const SUBMITTED_FIELD_LABELS: Record<string, string> = {
+  productTitle: 'Product Name',
+  price: 'Product Price',
+  amount: 'Amount',
+  currency: 'Currency',
+  weight: 'Weight (kg)',
+  cbm: 'CBM',
+  quantity: 'Quantity',
+  supplierName: 'Supplier Name',
+  supplierLink: 'Supplier / Product Link',
+  shippingInfo: 'Shipping Information',
+  specifications: 'Specifications',
+  trackingCode: 'Tracking Code',
+  customerName: 'Customer Name',
+  customerPhone: 'Customer Phone',
+  deliveryAddress: 'Delivery Address',
+  proofImage: 'Attachment / Proof Image',
+  note: 'Notes',
+  completionNotes: 'Completion Notes',
+};
+
+const formatRoleLabel = (role?: string): string => {
+  const r = String(role || 'member').trim().toLowerCase();
+  if (r === 'admin') return 'Admin';
+  if (r === 'staff') return 'Staff';
+  return 'Member';
+};
+
+export function buildTaskAcceptedWhatsAppMessage(params: {
+  employeeName: string;
+  employeePhone?: string;
+  employeeRole: string;
+  taskId: string;
+  acceptedAt?: string | Date;
+}): string {
+  const { date, time } = formatActivityDateTime(params.acceptedAt);
+  const phoneLine = params.employeePhone?.trim() || 'Not registered';
+  return [
+    '📋 *TASK ACCEPTED*',
+    '',
+    `Employee: ${params.employeeName}`,
+    `Phone: ${phoneLine}`,
+    `Role: ${formatRoleLabel(params.employeeRole)}`,
+    `Task ID: ${params.taskId}`,
+    'Status: Accepted',
+    `Date: ${date}`,
+    `Time: ${time}`,
+    '',
+    'The employee has successfully accepted this task.',
+  ].join('\n');
+}
+
+export function buildTaskResponseSubmittedWhatsAppMessage(params: {
+  employeeName: string;
+  employeePhone?: string;
+  taskId: string;
+  submittedForm: Record<string, any>;
+  orderProductName?: string;
+  orderQuantity?: number;
+  orderLink?: string;
+  submittedAt?: string | Date;
+  taskUrl?: string;
+}): string {
+  const { dateTime } = formatActivityDateTime(params.submittedAt);
+  const phoneLine = params.employeePhone?.trim() || 'Not registered';
+  const f = params.submittedForm || {};
+
+  const fieldLines: string[] = [];
+  const pushIfPresent = (label: string, val: unknown) => {
+    if (val === undefined || val === null) return;
+    const str = String(val).trim();
+    if (!str) return;
+    fieldLines.push(`${label}: ${str}`);
+  };
+
+  pushIfPresent('Product Name', f.productTitle || params.orderProductName);
+  if (f.price !== undefined && f.price !== null && String(f.price).trim() !== '') {
+    fieldLines.push(`Product Price: ${Number(f.price).toLocaleString('en-US')}`);
+  }
+  if (f.weight !== undefined && f.weight !== null && String(f.weight).trim() !== '') {
+    fieldLines.push(`Weight: ${f.weight} kg`);
+  }
+  if (f.cbm !== undefined && f.cbm !== null && String(f.cbm).trim() !== '') {
+    fieldLines.push(`CBM: ${f.cbm}`);
+  }
+  if (f.amount !== undefined && f.amount !== null && Number(f.amount) > 0) {
+    fieldLines.push(`Amount: ${Number(f.amount).toLocaleString('en-US')}${f.currency ? ` ${f.currency}` : ''}`);
+  } else if (f.currency && String(f.currency).trim()) {
+    fieldLines.push(`Currency: ${String(f.currency).trim()}`);
+  }
+  if (f.quantity !== undefined && f.quantity !== null && Number(f.quantity) > 0) {
+    fieldLines.push(`Quantity: ${f.quantity}`);
+  } else if (params.orderQuantity && Number(params.orderQuantity) > 0) {
+    fieldLines.push(`Quantity: ${params.orderQuantity}`);
+  }
+  pushIfPresent('Supplier Name', f.supplierName);
+  pushIfPresent('Supplier Link', f.supplierLink);
+  pushIfPresent('Product Link', params.orderLink && params.orderLink !== f.supplierLink ? params.orderLink : '');
+  pushIfPresent('Shipping Info', f.shippingInfo);
+  pushIfPresent('Specifications', f.specifications);
+  pushIfPresent('Tracking Code', f.trackingCode);
+  pushIfPresent('Customer Name', f.customerName);
+  pushIfPresent('Customer Phone', f.customerPhone);
+  pushIfPresent('Delivery Address', f.deliveryAddress);
+
+  if (f.proofImage && String(f.proofImage).trim()) {
+    const imgStr = String(f.proofImage).trim();
+    if (/^https?:\/\//i.test(imgStr)) {
+      fieldLines.push(`Attachment Link: ${imgStr}`);
+    } else if (/^data:image\//i.test(imgStr)) {
+      fieldLines.push('Attachment: Image uploaded (view securely in Admin Dashboard)');
+    }
+  }
+
+  const notesParts = [String(f.note || '').trim(), String(f.completionNotes || '').trim()].filter(Boolean);
+  const lines = [
+    '✅ *TASK RESPONSE SUBMITTED*',
+    '',
+    `Employee: ${params.employeeName}`,
+    `Phone: ${phoneLine}`,
+    `Task ID: ${params.taskId}`,
+    '',
+    '*Submitted Information:*',
+    '',
+    ...(fieldLines.length > 0 ? fieldLines : ['(Response saved)']),
+  ];
+
+  if (notesParts.length > 0) {
+    lines.push('', '*Notes:*', notesParts.join('\n'));
+  }
+
+  lines.push('', `Submitted At: ${dateTime}`);
+  if (params.taskUrl) {
+    lines.push(`Link: ${params.taskUrl}`);
+  }
+  lines.push('', 'The employee has successfully submitted a response for this task.');
+
+  return lines.join('\n');
+}
+
+export function buildTaskResponseUpdatedWhatsAppMessage(params: {
+  employeeName: string;
+  employeePhone?: string;
+  taskId: string;
+  modifiedFields: string[];
+  previousValues?: Record<string, any>;
+  updatedValues?: Record<string, any>;
+  updatedAt?: string | Date;
+  taskUrl?: string;
+}): string {
+  const { dateTime } = formatActivityDateTime(params.updatedAt);
+  const changedLines = params.modifiedFields
+    .map((key) => {
+      const label = SUBMITTED_FIELD_LABELS[key] || key;
+      const prevRaw = params.previousValues?.[key];
+      const nextRaw = params.updatedValues?.[key];
+      const prevStr = prevRaw !== undefined && prevRaw !== null && String(prevRaw).trim() !== '' ? String(prevRaw).trim() : '(empty)';
+      const nextStr = nextRaw !== undefined && nextRaw !== null && String(nextRaw).trim() !== '' ? String(nextRaw).trim() : '(empty)';
+      if (key === 'proofImage') {
+        return `${label}: Updated (view securely in Admin Dashboard)`;
+      }
+      return `${label}: ${prevStr} → ${nextStr}`;
+    })
+    .filter(Boolean);
+
+  const lines = [
+    '📝 *TASK RESPONSE UPDATED*',
+    '',
+    `Employee: ${params.employeeName}`,
+    ...(params.employeePhone?.trim() ? [`Phone: ${params.employeePhone.trim()}`] : []),
+    `Task ID: ${params.taskId}`,
+    '',
+    '*Updated Information:*',
+    '',
+    ...(changedLines.length > 0 ? changedLines : ['Submission details updated']),
+    '',
+    `Updated At: ${dateTime}`,
+  ];
+  if (params.taskUrl) {
+    lines.push(`Link: ${params.taskUrl}`);
+  }
+  return lines.join('\n');
+}
+
+// Controlled in-process retry queue for temporary WhatsApp disconnections (never blocks task actions)
+const ACTIVITY_RETRY_DELAYS_MS = [15000, 45000];
+const activeActivityRetries = new Set<string>();
+const TRANSIENT_WHATSAPP_CODES = new Set(['WHATSAPP_NOT_CONNECTED', 'TIMEOUT', 'NETWORK', 'SEND_FAILED']);
+
+function scheduleActivityRetry(params: {
+  eventKey: string;
+  orderId: string;
+  orderCode: string;
+  recipientId: string;
+  recipientName: string;
+  recipientPhoneRaw: string;
+  messageText: string;
+  attempt: number;
+}) {
+  if (params.attempt > ACTIVITY_RETRY_DELAYS_MS.length) return;
+  if (activeActivityRetries.has(params.eventKey)) return;
+  activeActivityRetries.add(params.eventKey);
+  const delayMs = ACTIVITY_RETRY_DELAYS_MS[params.attempt - 1];
+  setTimeout(async () => {
+    try {
+      const existing = await findLogByEventKey(params.eventKey);
+      if (existing && existing.status === 'sent') return;
+      const result = await sendSingleUpdateWhatsAppMessage({
+        eventKey: params.eventKey,
+        orderId: params.orderId,
+        orderCode: params.orderCode,
+        recipientId: params.recipientId,
+        recipientName: params.recipientName,
+        recipientPhoneRaw: params.recipientPhoneRaw,
+        messageText: params.messageText,
+        isRetry: true,
+      });
+      if (!result.sent && params.attempt < ACTIVITY_RETRY_DELAYS_MS.length) {
+        activeActivityRetries.delete(params.eventKey);
+        scheduleActivityRetry({ ...params, attempt: params.attempt + 1 });
+        return;
+      }
+    } catch {}
+    activeActivityRetries.delete(params.eventKey);
+  }, delayMs).unref?.();
+}
+
+async function dispatchAdminActivityNotification(params: {
+  eventKey: string;
+  orderId: string;
+  orderCode: string;
+  messageText: string;
+}): Promise<MemberOrderUpdateNotificationResult> {
+  // Check idempotency BEFORE calling WhatsApp — duplicates & refreshes never re-send
+  const existing = await findLogByEventKey(params.eventKey);
+  if (existing && existing.status === 'sent') {
+    return {
+      triggered: false,
+      sent: true,
+      duplicate: true,
+      channel: existing.channel,
+      recipientPhone: existing.recipientPhone,
+      messagePreview: params.messageText,
+    };
+  }
+
+  const adminTarget = await resolveMainAdminWhatsAppRecipient();
+  const result = await sendSingleUpdateWhatsAppMessage({
+    eventKey: params.eventKey,
+    orderId: params.orderId,
+    orderCode: params.orderCode,
+    recipientId: adminTarget.recipientId,
+    recipientName: adminTarget.recipientName,
+    recipientPhoneRaw: adminTarget.phone,
+    messageText: params.messageText,
+  });
+
+  if (!result.sent && !result.duplicate) {
+    const logAfter = await findLogByEventKey(params.eventKey);
+    const code = String(logAfter?.errorCode || '');
+    if (TRANSIENT_WHATSAPP_CODES.has(code)) {
+      await updateLog(params.eventKey, { status: 'pending' });
+      scheduleActivityRetry({
+        eventKey: params.eventKey,
+        orderId: params.orderId,
+        orderCode: params.orderCode,
+        recipientId: adminTarget.recipientId,
+        recipientName: adminTarget.recipientName,
+        recipientPhoneRaw: adminTarget.phone,
+        messageText: params.messageText,
+        attempt: 1,
+      });
+    }
+  }
+  return result;
+}
+
+export async function notifyAdminOnTaskAccepted(params: {
+  orderId: string;
+  orderCode: string;
+  employeeId: string;
+  employeeName: string;
+  employeeEmail?: string;
+  employeeRole: string;
+  acceptedAt: string;
+}): Promise<MemberOrderUpdateNotificationResult> {
+  const employeePhone = await resolveEmployeePhone(params.employeeId, params.employeeEmail);
+  const eventKey = `mact_acc_${crypto
+    .createHash('sha256')
+    .update(`${params.orderId}|${params.employeeId}|${params.acceptedAt}`)
+    .digest('hex')
+    .slice(0, 22)}`;
+  const messageText = buildTaskAcceptedWhatsAppMessage({
+    employeeName: params.employeeName,
+    employeePhone,
+    employeeRole: params.employeeRole,
+    taskId: params.orderCode,
+    acceptedAt: params.acceptedAt,
+  });
+  return dispatchAdminActivityNotification({
+    eventKey,
+    orderId: params.orderId,
+    orderCode: params.orderCode,
+    messageText,
+  });
+}
+
+export async function notifyAdminOnTaskResponseSubmitted(params: {
+  orderId: string;
+  orderCode: string;
+  employeeId: string;
+  employeeName: string;
+  employeeEmail?: string;
+  submittedForm: Record<string, any>;
+  orderProductName?: string;
+  orderQuantity?: number;
+  orderLink?: string;
+  submittedAt: string;
+  taskUrl?: string;
+}): Promise<MemberOrderUpdateNotificationResult> {
+  const employeePhone = await resolveEmployeePhone(params.employeeId, params.employeeEmail);
+  const eventKey = `mact_sub_${crypto
+    .createHash('sha256')
+    .update(`${params.orderId}|${params.employeeId}|${params.submittedAt}`)
+    .digest('hex')
+    .slice(0, 22)}`;
+  const messageText = buildTaskResponseSubmittedWhatsAppMessage({
+    employeeName: params.employeeName,
+    employeePhone,
+    taskId: params.orderCode,
+    submittedForm: params.submittedForm,
+    orderProductName: params.orderProductName,
+    orderQuantity: params.orderQuantity,
+    orderLink: params.orderLink,
+    submittedAt: params.submittedAt,
+    taskUrl: params.taskUrl,
+  });
+  return dispatchAdminActivityNotification({
+    eventKey,
+    orderId: params.orderId,
+    orderCode: params.orderCode,
+    messageText,
+  });
+}
+
+export async function notifyAdminOnTaskResponseUpdated(params: {
+  orderId: string;
+  orderCode: string;
+  editVersion: number;
+  employeeId: string;
+  employeeName: string;
+  employeeEmail?: string;
+  modifiedFields: string[];
+  previousValues?: Record<string, any>;
+  updatedValues?: Record<string, any>;
+  updatedAt: string;
+  taskUrl?: string;
+}): Promise<MemberOrderUpdateNotificationResult> {
+  const employeePhone = await resolveEmployeePhone(params.employeeId, params.employeeEmail);
+  const eventKey = `mact_upd_${crypto
+    .createHash('sha256')
+    .update(`${params.orderId}|${params.employeeId}|v${params.editVersion}`)
+    .digest('hex')
+    .slice(0, 22)}`;
+  const messageText = buildTaskResponseUpdatedWhatsAppMessage({
+    employeeName: params.employeeName,
+    employeePhone,
+    taskId: params.orderCode,
+    modifiedFields: params.modifiedFields,
+    previousValues: params.previousValues,
+    updatedValues: params.updatedValues,
+    updatedAt: params.updatedAt,
+    taskUrl: params.taskUrl,
+  });
+  return dispatchAdminActivityNotification({
+    eventKey,
+    orderId: params.orderId,
+    orderCode: params.orderCode,
+    messageText,
+  });
+}
+
+export async function getRecentMemberActivityNotificationLogs(limit = 20): Promise<IMemberOrderWhatsAppLog[]> {
+  const max = Math.max(1, Math.min(100, Number(limit) || 20));
+  if (isDbConnected()) {
+    return MemberOrderWhatsAppLog.find({ eventKey: /^mact_/ })
+      .sort({ createdAt: -1 })
+      .limit(max)
+      .lean();
+  }
+  return readLocalLogs()
+    .filter((l) => String(l.eventKey || '').startsWith('mact_'))
+    .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+    .slice(0, max);
 }

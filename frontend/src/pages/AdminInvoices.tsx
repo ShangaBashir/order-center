@@ -532,6 +532,7 @@ const AdminInvoicesInner: React.FC = () => {
   const prevWaConnectedRef = useRef(false);
 
   const refreshWhatsAppStatus = async () => {
+    if (!isSuperAdmin) return;
     try {
       const res = await whatsappApi.getStatus();
       if (res?.linkedDevice) {
@@ -541,17 +542,21 @@ const AdminInvoicesInner: React.FC = () => {
   };
 
   useEffect(() => {
+    if (!isSuperAdmin) return;
     refreshWhatsAppStatus();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSuperAdmin]);
 
   // Poll WhatsApp link status while the connection modal is open (or connecting)
   useEffect(() => {
+    if (!isSuperAdmin) return;
     if (!showWaModal && waStatus?.state !== 'connecting') return;
     const timer = setInterval(() => {
       refreshWhatsAppStatus();
     }, 2000);
     return () => clearInterval(timer);
-  }, [showWaModal, waStatus?.state]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSuperAdmin, showWaModal, waStatus?.state]);
 
   // Auto-close modal & send any queued invoice the moment WhatsApp finishes connecting
   useEffect(() => {
@@ -1454,7 +1459,15 @@ const AdminInvoicesInner: React.FC = () => {
     setExportingKey(key);
     try {
       const safeCustomer = (previewInvoice.customerName || 'customer').replace(/[^\w\u0600-\u06FF-]+/g, '_').slice(0, 32);
-      await downloadInvoicePdf(previewSheetRef.current, `Invoice_${previewInvoice.invoiceId}_${safeCustomer}.pdf`);
+      try {
+        await downloadInvoicePdf(previewSheetRef.current, `Invoice_${previewInvoice.invoiceId}_${safeCustomer}.pdf`);
+      } catch (renderErr) {
+        if (previewInvoice._id || previewInvoice.invoiceId) {
+          await invoiceApi.downloadAdminInvoicePdf(previewInvoice._id || previewInvoice.invoiceId, previewInvoice.invoiceId);
+        } else {
+          throw renderErr;
+        }
+      }
     } catch (err: any) {
       setActionError(err?.message || 'Failed to generate PDF.');
     } finally {
@@ -1598,7 +1611,15 @@ const AdminInvoicesInner: React.FC = () => {
       if (directExportRef.current) {
         if (mode === 'pdf') {
           const safeCustomer = (inv.customerName || 'customer').replace(/[^\w\u0600-\u06FF-]+/g, '_').slice(0, 32);
-          await downloadInvoicePdf(directExportRef.current, `Invoice_${inv.invoiceId}_${safeCustomer}.pdf`);
+          try {
+            await downloadInvoicePdf(directExportRef.current, `Invoice_${inv.invoiceId}_${safeCustomer}.pdf`);
+          } catch (renderErr) {
+            if (inv._id || inv.invoiceId) {
+              await invoiceApi.downloadAdminInvoicePdf(inv._id || inv.invoiceId, inv.invoiceId);
+            } else {
+              throw renderErr;
+            }
+          }
         } else {
           await printInvoiceElement(directExportRef.current, `Invoice #${inv.invoiceId}`);
         }

@@ -62,7 +62,7 @@ export async function listDashboardAccounts(rolesFilter?: Array<'admin' | 'staff
     const dbAccounts = await MemberAccount.find().select('-password').lean();
     for (const u of dbAccounts as any[]) {
       const email = String(u.email || '').trim().toLowerCase();
-      if (!email || email === ADMIN_EMAIL) continue;
+      if (!email || email === ADMIN_EMAIL || u.role === 'admin_staff') continue;
       byEmail.set(email, {
         id: String(u._id),
         name: u.name,
@@ -77,7 +77,7 @@ export async function listDashboardAccounts(rolesFilter?: Array<'admin' | 'staff
     const memAccounts = memberStore.getAllAccounts();
     for (const u of memAccounts) {
       const email = String(u.email || '').trim().toLowerCase();
-      if (!email || email === ADMIN_EMAIL) continue;
+      if (!email || email === ADMIN_EMAIL || u.role === 'admin_staff') continue;
       byEmail.set(email, {
         id: String(u._id),
         name: u.name,
@@ -90,7 +90,7 @@ export async function listDashboardAccounts(rolesFilter?: Array<'admin' | 'staff
     }
   }
 
-  let list = Array.from(byEmail.values());
+  let list = Array.from(byEmail.values()).filter(u => (u.role as string) !== 'admin_staff');
   if (rolesFilter && rolesFilter.length > 0) {
     const set = new Set(rolesFilter);
     list = list.filter(u => set.has(u.role));

@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import Customer from '../models/Customer';
 import Order from '../models/Order';
-import { adminOnly, AuthRequest } from '../middleware/auth';
+import { adminOnly, AuthRequest, requireAdminOrPermission } from '../middleware/auth';
 import { memoryStore } from '../memoryStore';
 import User from '../models/User';
 import LinkRequest from '../models/LinkRequest';
@@ -226,7 +226,7 @@ async function provisionCustomerLoginAccount(params: {
 }
 
 // 1. GET /api/customers - List all customers with aggregate order stats
-router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/', requireAdminOrPermission('customers.view', 'customers.create', 'customers.edit', 'orders.create', 'orders.edit', 'invoices.create', 'invoices.edit'), async (req: AuthRequest, res: Response) => {
   try {
     // The database is the source of truth when connected; demo data only when it is offline
     let customersList: any[] = isDbConnected()
@@ -288,7 +288,7 @@ router.get('/', adminOnly, async (req: AuthRequest, res: Response) => {
 });
 
 // 1b. GET /api/customers/:id - Retrieve & validate a single customer by unique customerId or _id
-router.get('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/:id', requireAdminOrPermission('customers.view', 'customers.edit'), async (req: AuthRequest, res: Response) => {
   try {
     const rawId = decodeURIComponent(String(req.params.id || '')).trim();
     if (!rawId) {
@@ -351,7 +351,7 @@ router.get('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
 });
 
 // 2. POST /api/customers - Create new customer
-router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
+router.post('/', requireAdminOrPermission('customers.create'), async (req: AuthRequest, res: Response) => {
   try {
     const { name, phone, secondaryPhone, email, address, notes, accountPassword, password } = req.body;
 
@@ -455,7 +455,7 @@ router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
 });
 
 // 3. PUT /api/customers/:id - Update customer details
-router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
+router.put('/:id', requireAdminOrPermission('customers.edit'), async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const { name, phone, secondaryPhone, email, address, notes, accountPassword, password } = req.body;
@@ -655,7 +655,7 @@ router.put('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
 // 4. DELETE /api/customers/:id            -> delete (refused with 409 while orders are attached)
 //    DELETE /api/customers/:id?mode=archive -> archive instead: the customer, its orders and the
 //    accounts linked to it all stay; the customer is only marked as archived.
-router.delete('/:id', adminOnly, async (req: AuthRequest, res: Response) => {
+router.delete('/:id', requireAdminOrPermission('customers.delete'), async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const mode = String(req.query.mode || req.body?.mode || 'delete').toLowerCase();

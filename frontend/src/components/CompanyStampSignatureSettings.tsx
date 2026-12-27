@@ -20,6 +20,15 @@ import { InvoiceApprovalPlacement, StampSignatureSettingsView } from '../types';
 const DEFAULT_STAMP_LAYOUT: InvoiceApprovalPlacement = { widthPx: 120, offsetX: 168, offsetY: -8 };
 const DEFAULT_SIG_LAYOUT: InvoiceApprovalPlacement = { widthPx: 140, offsetX: 0, offsetY: 0 };
 
+const MIN_SIZE_PCT = 25;
+const MAX_SIZE_PCT = 200;
+const widthToPercent = (widthPx: number, baseWidth: number): number =>
+  Math.max(MIN_SIZE_PCT, Math.min(MAX_SIZE_PCT, Math.round((widthPx / baseWidth) * 100)));
+const percentToWidth = (pct: number, baseWidth: number): number =>
+  Math.round((Math.max(MIN_SIZE_PCT, Math.min(MAX_SIZE_PCT, pct)) * baseWidth) / 100);
+const stampMaxHeightPx = (w: number): number => Math.min(260, Math.round(w * 1.17));
+const sigMaxHeightPx = (w: number): number => Math.min(220, Math.round(w * 0.79));
+
 const CHECKERBOARD_BG: React.CSSProperties = {
   backgroundImage:
     'linear-gradient(45deg, #f1f5f9 25%, transparent 25%), linear-gradient(-45deg, #f1f5f9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #f1f5f9 75%), linear-gradient(-45deg, transparent 75%, #f1f5f9 75%)',
@@ -131,6 +140,14 @@ export const CompanyStampSignatureSettings: React.FC = () => {
 
   const handleSaveLayout = async () => {
     setError(null);
+    if (stampOutOfBounds) {
+      setError('Company Stamp size and position exceed the printable A4 width (794 px). Reduce the size or move X left before saving.');
+      return;
+    }
+    if (sigOutOfBounds) {
+      setError('Authorized Signature size and position exceed the printable A4 width (794 px). Reduce the size or move X left before saving.');
+      return;
+    }
     setSavingLayout(true);
     try {
       const updated = await stampSignatureApi.updateLayout({
@@ -152,6 +169,15 @@ export const CompanyStampSignatureSettings: React.FC = () => {
     setStampConfig({ ...DEFAULT_STAMP_LAYOUT });
     setSignatureConfig({ ...DEFAULT_SIG_LAYOUT });
   };
+
+  const stampPercent = widthToPercent(stampConfig.widthPx, DEFAULT_STAMP_LAYOUT.widthPx);
+  const sigPercent = widthToPercent(signatureConfig.widthPx, DEFAULT_SIG_LAYOUT.widthPx);
+  const stampOutOfBounds = 78 + stampConfig.offsetX + stampConfig.widthPx > 794 || 78 + stampConfig.offsetX < 0;
+  const sigOutOfBounds = 78 + signatureConfig.offsetX + signatureConfig.widthPx > 794 || 78 + signatureConfig.offsetX < 0;
+  const hasLayoutWarning = stampOutOfBounds || sigOutOfBounds;
+  const stampMaxH = stampMaxHeightPx(stampConfig.widthPx);
+  const sigMaxH = sigMaxHeightPx(signatureConfig.widthPx);
+  const previewHeight = Math.max(164, Math.min(280, Math.max(stampMaxH, sigMaxH) + 74));
 
   const stamp = data?.stamp || null;
   const signature = data?.signature || null;
@@ -402,30 +428,81 @@ export const CompanyStampSignatureSettings: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              {/* Stamp controls */}
-              <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2.5">
-                <div className="font-bold text-slate-700 flex items-center gap-1.5">
-                  <Stamp className="w-3.5 h-3.5 text-[#711612]" />
-                  <span>Company Stamp Placement</span>
+              {/* Company Stamp Size & Position */}
+              <div className="bg-white rounded-lg border border-slate-200 p-3.5 space-y-3" data-testid="stamp-size-control">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                    <Stamp className="w-3.5 h-3.5 text-[#711612]" />
+                    <span>Company Stamp Size</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      data-testid="stamp-size-percent-badge"
+                      className="px-2 py-0.5 rounded-full bg-amber-50 border border-[#D4AF37]/50 text-[#711612] font-mono font-bold text-[11px]"
+                    >
+                      {stampPercent}%
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="reset-stamp-size-btn"
+                      onClick={() => setStampConfig((p) => ({ ...p, widthPx: DEFAULT_STAMP_LAYOUT.widthPx }))}
+                      className="px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-[10px] font-semibold text-slate-600"
+                    >
+                      Reset
+                    </button>
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="block">
-                    <span className="text-[10px] font-semibold text-slate-500">Width (px)</span>
+
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="range"
+                    min={MIN_SIZE_PCT}
+                    max={MAX_SIZE_PCT}
+                    step={1}
+                    value={stampPercent}
+                    data-testid="stamp-size-slider"
+                    aria-label="Company Stamp Size percentage slider"
+                    onChange={(e) =>
+                      setStampConfig((p) => ({
+                        ...p,
+                        widthPx: percentToWidth(Number(e.target.value), DEFAULT_STAMP_LAYOUT.widthPx),
+                      }))
+                    }
+                    className="flex-1 accent-[#711612] cursor-pointer"
+                  />
+                  <div className="flex items-center gap-1 flex-shrink-0">
                     <input
                       type="number"
-                      min={40}
-                      max={260}
-                      value={stampConfig.widthPx}
-                      onChange={(e) => setStampConfig((p) => ({ ...p, widthPx: Number(e.target.value) || 120 }))}
-                      className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 text-xs font-bold"
+                      min={MIN_SIZE_PCT}
+                      max={MAX_SIZE_PCT}
+                      step={1}
+                      value={stampPercent}
+                      data-testid="stamp-size-input"
+                      aria-label="Company Stamp Size percentage"
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        if (!Number.isFinite(raw)) return;
+                        setStampConfig((p) => ({
+                          ...p,
+                          widthPx: percentToWidth(raw, DEFAULT_STAMP_LAYOUT.widthPx),
+                        }));
+                      }}
+                      className="w-16 rounded border border-slate-300 px-2 py-1 text-xs font-mono font-bold text-center"
                     />
-                  </label>
+                    <span className="text-[11px] font-bold text-slate-500">%</span>
+                  </div>
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  Rendered width: <span className="font-mono font-semibold text-slate-600">{stampConfig.widthPx}px</span> (100% = {DEFAULT_STAMP_LAYOUT.widthPx}px · range {MIN_SIZE_PCT}%–{MAX_SIZE_PCT}%)
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
                   <label className="block">
                     <span className="text-[10px] font-semibold text-slate-500">Left X (px)</span>
                     <input
                       type="number"
-                      min={-100}
-                      max={420}
+                      min={-78}
+                      max={520}
                       value={stampConfig.offsetX}
                       onChange={(e) => setStampConfig((p) => ({ ...p, offsetX: Number(e.target.value) || 0 }))}
                       className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 text-xs font-bold"
@@ -445,30 +522,81 @@ export const CompanyStampSignatureSettings: React.FC = () => {
                 </div>
               </div>
 
-              {/* Signature controls */}
-              <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2.5">
-                <div className="font-bold text-slate-700 flex items-center gap-1.5">
-                  <PenTool className="w-3.5 h-3.5 text-[#711612]" />
-                  <span>Signature Placement</span>
+              {/* Authorized Signature Size & Position */}
+              <div className="bg-white rounded-lg border border-slate-200 p-3.5 space-y-3" data-testid="signature-size-control">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                    <PenTool className="w-3.5 h-3.5 text-[#711612]" />
+                    <span>Authorized Signature Size</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      data-testid="signature-size-percent-badge"
+                      className="px-2 py-0.5 rounded-full bg-amber-50 border border-[#D4AF37]/50 text-[#711612] font-mono font-bold text-[11px]"
+                    >
+                      {sigPercent}%
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="reset-signature-size-btn"
+                      onClick={() => setSignatureConfig((p) => ({ ...p, widthPx: DEFAULT_SIG_LAYOUT.widthPx }))}
+                      className="px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-[10px] font-semibold text-slate-600"
+                    >
+                      Reset
+                    </button>
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="block">
-                    <span className="text-[10px] font-semibold text-slate-500">Width (px)</span>
+
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="range"
+                    min={MIN_SIZE_PCT}
+                    max={MAX_SIZE_PCT}
+                    step={1}
+                    value={sigPercent}
+                    data-testid="signature-size-slider"
+                    aria-label="Authorized Signature Size percentage slider"
+                    onChange={(e) =>
+                      setSignatureConfig((p) => ({
+                        ...p,
+                        widthPx: percentToWidth(Number(e.target.value), DEFAULT_SIG_LAYOUT.widthPx),
+                      }))
+                    }
+                    className="flex-1 accent-[#711612] cursor-pointer"
+                  />
+                  <div className="flex items-center gap-1 flex-shrink-0">
                     <input
                       type="number"
-                      min={40}
-                      max={260}
-                      value={signatureConfig.widthPx}
-                      onChange={(e) => setSignatureConfig((p) => ({ ...p, widthPx: Number(e.target.value) || 140 }))}
-                      className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 text-xs font-bold"
+                      min={MIN_SIZE_PCT}
+                      max={MAX_SIZE_PCT}
+                      step={1}
+                      value={sigPercent}
+                      data-testid="signature-size-input"
+                      aria-label="Authorized Signature Size percentage"
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        if (!Number.isFinite(raw)) return;
+                        setSignatureConfig((p) => ({
+                          ...p,
+                          widthPx: percentToWidth(raw, DEFAULT_SIG_LAYOUT.widthPx),
+                        }));
+                      }}
+                      className="w-16 rounded border border-slate-300 px-2 py-1 text-xs font-mono font-bold text-center"
                     />
-                  </label>
+                    <span className="text-[11px] font-bold text-slate-500">%</span>
+                  </div>
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  Rendered width: <span className="font-mono font-semibold text-slate-600">{signatureConfig.widthPx}px</span> (100% = {DEFAULT_SIG_LAYOUT.widthPx}px · range {MIN_SIZE_PCT}%–{MAX_SIZE_PCT}%)
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
                   <label className="block">
                     <span className="text-[10px] font-semibold text-slate-500">Left X (px)</span>
                     <input
                       type="number"
-                      min={-100}
-                      max={420}
+                      min={-78}
+                      max={520}
                       value={signatureConfig.offsetX}
                       onChange={(e) => setSignatureConfig((p) => ({ ...p, offsetX: Number(e.target.value) || 0 }))}
                       className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 text-xs font-bold"
@@ -489,6 +617,19 @@ export const CompanyStampSignatureSettings: React.FC = () => {
               </div>
             </div>
 
+            {hasLayoutWarning && (
+              <div
+                role="alert"
+                className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-center gap-2"
+              >
+                <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                <span>
+                  {stampOutOfBounds ? 'Company Stamp ' : 'Authorized Signature '}
+                  exceeds the printable A4 area (794 px wide). Reduce the size or adjust Horizontal X before saving.
+                </span>
+              </div>
+            )}
+
             {/* Live Scaled Invoice Footer Placement Preview */}
             <div className="space-y-1.5">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -499,7 +640,7 @@ export const CompanyStampSignatureSettings: React.FC = () => {
                   dir="ltr"
                   style={{
                     width: '794px',
-                    height: '164px',
+                    height: `${previewHeight}px`,
                     position: 'relative',
                     backgroundColor: '#ffffff',
                     display: 'flex',
@@ -513,13 +654,15 @@ export const CompanyStampSignatureSettings: React.FC = () => {
                       {signature && (
                         <img
                           src={signature.dataUri}
+                          data-testid="live-preview-signature"
                           alt="Signature placement preview"
                           style={{
                             position: 'absolute',
                             left: `${signatureConfig.offsetX}px`,
                             bottom: `${38 - signatureConfig.offsetY}px`,
                             width: `${signatureConfig.widthPx}px`,
-                            maxHeight: '110px',
+                            maxWidth: 'none',
+                            maxHeight: `${sigMaxH}px`,
                             height: 'auto',
                             objectFit: 'contain',
                             pointerEvents: 'none',
@@ -530,13 +673,15 @@ export const CompanyStampSignatureSettings: React.FC = () => {
                       {stamp && (
                         <img
                           src={stamp.dataUri}
+                          data-testid="live-preview-stamp"
                           alt="Stamp placement preview"
                           style={{
                             position: 'absolute',
                             left: `${stampConfig.offsetX}px`,
                             bottom: `${16 - stampConfig.offsetY}px`,
                             width: `${stampConfig.widthPx}px`,
-                            maxHeight: '140px',
+                            maxWidth: 'none',
+                            maxHeight: `${stampMaxH}px`,
                             height: 'auto',
                             objectFit: 'contain',
                             pointerEvents: 'none',
@@ -587,7 +732,7 @@ export const CompanyStampSignatureSettings: React.FC = () => {
             <div className="flex justify-end">
               <button
                 type="button"
-                disabled={savingLayout}
+                disabled={savingLayout || hasLayoutWarning}
                 onClick={handleSaveLayout}
                 data-testid="save-stamp-layout-btn"
                 className="px-4 py-2 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-md shadow flex items-center gap-1.5 transition disabled:opacity-60"

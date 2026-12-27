@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, Settings, LogOut, ShieldCheck, X, Globe, Link2, FileText, DatabaseBackup
+  LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, UserCog, Settings, LogOut, ShieldCheck, X, Globe, Link2, FileText, DatabaseBackup, ClipboardList, Home
 } from 'lucide-react';
+import { hasUserPermission } from '../constants/adminStaffPermissions';
 import { linkRequestApi } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useNavigationGuard } from '../context/NavigationGuardContext';
@@ -25,6 +26,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
 
   const role = (user?.role || '').toLowerCase();
   const isAdmin = role === 'admin';
+  const isAdminStaff = role === 'admin_staff';
   const isStaff = role === 'staff';
   const isMember = role === 'member';
   const isMembersActive = location.pathname.startsWith('/admin/members');
@@ -91,20 +93,38 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
     navigate('/admin/login');
   };
 
-  const navItems = [
-    { path: '/admin', label: 'Dashboard', icon: LayoutDashboard, exact: true },
-    { path: '/admin/customers', label: 'Customers', icon: Users },
-    { path: '/admin/orders', label: 'Orders', icon: ShoppingBag },
-    { path: '/admin/add-order', label: 'Add Order', icon: PlusCircle },
-    { path: '/admin/tracking', label: 'Tracking', icon: Search },
-    ...(invoicesOn ? [{ path: '/admin/invoices', label: 'Invoices', icon: FileText }] : []),
-    ...(linkReq.enabled || linkReq.pending > 0
-      ? [{ path: '/admin/link-requests', label: 'Link Requests', icon: Link2, badge: linkReq.pending }]
+  const allAdminNavItems = [
+    { path: '/admin', label: 'Dashboard', icon: LayoutDashboard, exact: true, perms: ['dashboard.view'] },
+    { path: '/admin/customers', label: 'Customers', icon: Users, perms: ['customers.view', 'customers.create', 'customers.edit'] },
+    { path: '/admin/orders', label: 'Orders', icon: ShoppingBag, perms: ['orders.view', 'orders.create', 'orders.edit', 'orders.status'] },
+    { path: '/admin/add-order', label: 'Add Order', icon: PlusCircle, perms: ['orders.create'] },
+    { path: '/admin/tracking', label: 'Tracking', icon: Search, perms: ['tracking.view', 'tracking.update'] },
+    ...(invoicesOn ? [{ path: '/admin/invoices', label: 'Invoices', icon: FileText, perms: ['invoices.view', 'invoices.create', 'invoices.edit', 'invoices.export', 'payments.view', 'payments.record', 'payments.refund'] }] : []),
+    ...(isAdmin && (linkReq.enabled || linkReq.pending > 0)
+      ? [{ path: '/admin/link-requests', label: 'Link Requests', icon: Link2, badge: linkReq.pending, perms: [] as string[] }]
       : []),
-    ...(dataExportOn ? [{ path: '/admin/data', label: 'Data & backup', icon: DatabaseBackup }] : []),
-  ] as { path: string; label: string; icon: any; exact?: boolean; badge?: number }[];
+    ...(dataExportOn ? [{ path: '/admin/data', label: 'Data & backup', icon: DatabaseBackup, perms: ['reports.view', 'reports.export'] }] : []),
+  ] as { path: string; label: string; icon: any; exact?: boolean; badge?: number; perms: string[] }[];
 
-  const panelBadge = isAdmin ? 'Admin Panel' : isStaff ? 'Staff Panel' : 'Member Portal';
+  const navItems = isAdmin
+    ? allAdminNavItems
+    : allAdminNavItems.filter((item) => item.perms.length > 0 && hasUserPermission(user, item.perms));
+
+  const adminStaffExtraItems = isAdminStaff
+    ? [
+        { path: '/admin/staff-home', label: 'My Workspace', icon: Home, show: true },
+        { path: '/admin/my-tasks', label: 'My Tasks', icon: ClipboardList, show: hasUserPermission(user, ['tasks.view', 'tasks.manage']) },
+        { path: '/admin/website', label: 'Website CMS', icon: Globe, show: hasUserPermission(user, ['website.view', 'website.edit']) },
+      ].filter((x) => x.show)
+    : [];
+
+  const panelBadge = isAdmin
+    ? 'Admin Panel'
+    : isAdminStaff
+      ? 'Admin Staff'
+      : isStaff
+        ? 'Procurement Staff'
+        : 'Member Portal';
 
   const membersLink = (
     <NavLink
@@ -159,49 +179,98 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
         <div className="px-3 pb-2 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
           Main Menu
         </div>
-        {isAdmin ? (
-          navItems.map(item => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.path}
-                to={item.path}
-                end={item.exact}
-                onClick={(e) => handleNavClick(e, item.path)}
-                className={({ isActive }) =>
-                  `flex items-center gap-3.5 px-3.5 py-3 rounded-xl text-sm font-medium transition-all duration-200 group relative ${
-                    isActive
-                      ? 'bg-gradient-to-r from-[#711612] to-[#8B1E1A] text-white shadow-lg shadow-[#711612]/30 border-l-4 border-[#D4AF37] font-semibold'
-                      : 'text-slate-300 hover:text-white hover:bg-white/10 hover:translate-x-0.5'
-                  }`
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <Icon className={`w-5 h-5 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
-                      isActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
-                    }`} />
-                    <span>{item.label}</span>
-                    {!!item.badge && (
-                      <span id="link-requests-badge" className="ms-auto min-w-[20px] h-5 px-1.5 rounded-full bg-[#D4AF37] text-[#1E1E24] text-[11px] font-extrabold flex items-center justify-center">
-                        {item.badge}
-                      </span>
-                    )}
-                  </>
-                )}
-              </NavLink>
-            );
-          })
+        {isAdmin || isAdminStaff ? (
+          <>
+            {adminStaffExtraItems.map(item => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  onClick={(e) => handleNavClick(e, item.path)}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3.5 px-3.5 py-3 rounded-xl text-sm font-medium transition-all duration-200 group relative ${
+                      isActive
+                        ? 'bg-gradient-to-r from-[#711612] to-[#8B1E1A] text-white shadow-lg shadow-[#711612]/30 border-l-4 border-[#D4AF37] font-semibold'
+                        : 'text-slate-300 hover:text-white hover:bg-white/10 hover:translate-x-0.5'
+                    }`
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <Icon className={`w-5 h-5 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                        isActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
+                      }`} />
+                      <span>{item.label}</span>
+                    </>
+                  )}
+                </NavLink>
+              );
+            })}
+            {navItems.map(item => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  end={item.exact}
+                  onClick={(e) => handleNavClick(e, item.path)}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3.5 px-3.5 py-3 rounded-xl text-sm font-medium transition-all duration-200 group relative ${
+                      isActive
+                        ? 'bg-gradient-to-r from-[#711612] to-[#8B1E1A] text-white shadow-lg shadow-[#711612]/30 border-l-4 border-[#D4AF37] font-semibold'
+                        : 'text-slate-300 hover:text-white hover:bg-white/10 hover:translate-x-0.5'
+                    }`
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <Icon className={`w-5 h-5 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                        isActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
+                      }`} />
+                      <span>{item.label}</span>
+                      {!!item.badge && (
+                        <span id="link-requests-badge" className="ms-auto min-w-[20px] h-5 px-1.5 rounded-full bg-[#D4AF37] text-[#1E1E24] text-[11px] font-extrabold flex items-center justify-center">
+                          {item.badge}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </NavLink>
+              );
+            })}
+          </>
         ) : (
           membersOn ? membersLink : null
         )}
       </nav>
 
-      {/* Bottom Footer Actions: Members, Website CMS, Settings (directly above Logout) & Logout */}
+      {/* Bottom Footer Actions: Members, Staff Management, Website CMS, Settings (directly above Logout) & Logout */}
       <div className="p-4 border-t border-white/10 bg-black/40 backdrop-blur-md space-y-2">
         {isAdmin && (
           <>
             {membersOn && membersLink}
+
+            <NavLink
+              to="/admin/staff"
+              onClick={(e) => handleNavClick(e, '/admin/staff')}
+              className={({ isActive }) =>
+                `w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group relative ${
+                  isActive
+                    ? 'bg-gradient-to-r from-[#711612] to-[#8B1E1A] text-white shadow-lg shadow-[#711612]/30 border-l-4 border-[#D4AF37] font-semibold'
+                    : 'text-slate-300 hover:text-white hover:bg-white/10 hover:translate-x-0.5'
+                }`
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <UserCog className={`w-4 h-4 flex-shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                    isActive ? 'text-[#D4AF37]' : 'text-slate-400 group-hover:text-white'
+                  }`} />
+                  <span>Staff Management</span>
+                </>
+              )}
+            </NavLink>
 
             <NavLink
               to="/admin/website"

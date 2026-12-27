@@ -26,7 +26,10 @@ import {
 import {
   notifyActiveMembersOnNewOrder,
   notifyAssignedMemberOnOrderRequestUpdated,
-  notifyAdminOnMemberSubmissionUpdated,
+  notifyAdminOnTaskAccepted,
+  notifyAdminOnTaskResponseSubmitted,
+  notifyAdminOnTaskResponseUpdated,
+  getRecentMemberActivityNotificationLogs,
   MemberOrderWhatsAppSummary,
 } from '../services/memberOrderNotificationService';
 import {
@@ -57,6 +60,9 @@ async function getLiveMemberSettings(): Promise<MemberSettingsData> {
       senderEmail: doc.senderEmail || 'Wazhamyassin98@gmail.com',
       senderEmailVerified: doc.senderEmailVerified !== false,
       rewardPerOrder: Number.isFinite(Number(doc.rewardPerOrder)) ? Number(doc.rewardPerOrder) : REWARD_PER_COMPLETED_ORDER,
+      notifyOnTaskAccepted: doc.notifyOnTaskAccepted !== false,
+      notifyOnTaskResponseSubmitted: doc.notifyOnTaskResponseSubmitted !== false,
+      notifyOnTaskResponseUpdated: doc.notifyOnTaskResponseUpdated !== false,
       pendingEmailVerification: doc.pendingEmailVerification
         ? {
             email: doc.pendingEmailVerification.email,
@@ -77,6 +83,9 @@ async function persistMemberSettings(patch: Partial<MemberSettingsData>): Promis
     if (patch.senderEmail !== undefined) updateDoc.senderEmail = patch.senderEmail;
     if (patch.senderEmailVerified !== undefined) updateDoc.senderEmailVerified = patch.senderEmailVerified;
     if (patch.rewardPerOrder !== undefined) updateDoc.rewardPerOrder = patch.rewardPerOrder;
+    if (patch.notifyOnTaskAccepted !== undefined) updateDoc.notifyOnTaskAccepted = Boolean(patch.notifyOnTaskAccepted);
+    if (patch.notifyOnTaskResponseSubmitted !== undefined) updateDoc.notifyOnTaskResponseSubmitted = Boolean(patch.notifyOnTaskResponseSubmitted);
+    if (patch.notifyOnTaskResponseUpdated !== undefined) updateDoc.notifyOnTaskResponseUpdated = Boolean(patch.notifyOnTaskResponseUpdated);
     if (patch.updatedBy !== undefined) updateDoc.updatedBy = patch.updatedBy;
     if (patch.pendingEmailVerification !== undefined) {
       updateDoc.pendingEmailVerification = patch.pendingEmailVerification
@@ -100,6 +109,9 @@ async function persistMemberSettings(patch: Partial<MemberSettingsData>): Promis
       rewardPerOrder: Number.isFinite(Number(updated.rewardPerOrder))
         ? Number(updated.rewardPerOrder)
         : REWARD_PER_COMPLETED_ORDER,
+      notifyOnTaskAccepted: updated.notifyOnTaskAccepted !== false,
+      notifyOnTaskResponseSubmitted: updated.notifyOnTaskResponseSubmitted !== false,
+      notifyOnTaskResponseUpdated: updated.notifyOnTaskResponseUpdated !== false,
       pendingEmailVerification: updated.pendingEmailVerification
         ? {
             email: updated.pendingEmailVerification.email,
@@ -1181,6 +1193,9 @@ router.get('/settings', requireDashboardRoles('admin', 'staff'), async (req: Aut
       senderEmail: settings.senderEmail,
       senderEmailVerified: settings.senderEmailVerified,
       rewardPerOrder: settings.rewardPerOrder,
+      notifyOnTaskAccepted: settings.notifyOnTaskAccepted !== false,
+      notifyOnTaskResponseSubmitted: settings.notifyOnTaskResponseSubmitted !== false,
+      notifyOnTaskResponseUpdated: settings.notifyOnTaskResponseUpdated !== false,
       pendingVerificationEmail: isPendingValid ? pending?.email || '' : '',
       smtpConfigured: smtpCfg.configured,
       updatedBy: settings.updatedBy || '',
@@ -1340,6 +1355,47 @@ router.put('/settings/smtp', requireDashboardRoles('admin'), async (req: AuthReq
     });
   } catch (err: any) {
     return res.status(500).json({ message: 'Failed to configure Gmail SMTP: ' + err.message });
+  }
+});
+
+// 2h. PUT /api/member-orders/settings/activity-notifications - Update Main Admin WhatsApp activity toggles (Admin ONLY)
+router.put('/settings/activity-notifications', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const patch: Partial<MemberSettingsData> = {
+      updatedBy: String(req.user?.name || req.user?.email || 'Admin'),
+    };
+    if (typeof req.body?.notifyOnTaskAccepted === 'boolean') {
+      patch.notifyOnTaskAccepted = req.body.notifyOnTaskAccepted;
+    }
+    if (typeof req.body?.notifyOnTaskResponseSubmitted === 'boolean') {
+      patch.notifyOnTaskResponseSubmitted = req.body.notifyOnTaskResponseSubmitted;
+    }
+    if (typeof req.body?.notifyOnTaskResponseUpdated === 'boolean') {
+      patch.notifyOnTaskResponseUpdated = req.body.notifyOnTaskResponseUpdated;
+    }
+    const updated = await persistMemberSettings(patch);
+    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [], {
+      type: 'MEMBER_SETTINGS_UPDATED',
+    });
+    return res.json({
+      notifyOnTaskAccepted: updated.notifyOnTaskAccepted !== false,
+      notifyOnTaskResponseSubmitted: updated.notifyOnTaskResponseSubmitted !== false,
+      notifyOnTaskResponseUpdated: updated.notifyOnTaskResponseUpdated !== false,
+      message: 'Member activity notification settings saved.',
+    });
+  } catch (err: any) {
+    return res.status(500).json({ message: 'Failed to update activity notification settings: ' + err.message });
+  }
+});
+
+// 2i. GET /api/member-orders/activity-notification-logs - Read recent admin WhatsApp activity logs (Admin ONLY)
+router.get('/activity-notification-logs', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const limit = Number(req.query.limit) || 20;
+    const logs = await getRecentMemberActivityNotificationLogs(limit);
+    return res.json({ logs });
+  } catch (err: any) {
+    return res.status(500).json({ message: 'Failed to load activity notification logs: ' + err.message });
   }
 });
 
@@ -1753,6 +1809,26 @@ router.post('/:id/accept', requireDashboardRoles('staff', 'member'), async (req:
       orderId: String(updated._id),
       order: { _id: updated._id, orderCode: updated.orderCode, status: updated.status },
     });
+
+    // Automated WhatsApp notification to Main Admin (non-blocking; respects admin toggle)
+    void (async () => {
+      try {
+        const s = await getLiveMemberSettings();
+        if (s.notifyOnTaskAccepted !== false) {
+          await notifyAdminOnTaskAccepted({
+            orderId: String(updated._id),
+            orderCode: String(updated.orderCode),
+            employeeId: memberId,
+            employeeName: memberName,
+            employeeEmail: memberEmail,
+            employeeRole: actorRole,
+            acceptedAt: now,
+          });
+        }
+      } catch (notifErr) {
+        console.warn('[MemberActivityWhatsApp] Task accepted notification error:', notifErr);
+      }
+    })();
 
     return res.json(sanitizeOrderForRole(updated, actorRole));
   } catch (err: any) {
@@ -2200,6 +2276,30 @@ router.post('/:id/submit', requireDashboardRoles('staff', 'member'), async (req:
       orderId: String(updated._id),
       order: { _id: updated._id, orderCode: updated.orderCode, status: updated.status },
     });
+
+    // Automated WhatsApp notification to Main Admin with all non-empty submitted fields (non-blocking)
+    void (async () => {
+      try {
+        const s = await getLiveMemberSettings();
+        if (s.notifyOnTaskResponseSubmitted !== false) {
+          await notifyAdminOnTaskResponseSubmitted({
+            orderId: String(updated._id),
+            orderCode: String(updated.orderCode),
+            employeeId: memberId,
+            employeeName: memberName,
+            employeeEmail: String(req.user?.email || ''),
+            submittedForm,
+            orderProductName: updated.productName,
+            orderQuantity: updated.quantity,
+            orderLink: updated.link,
+            submittedAt: now,
+            taskUrl: buildPublicMemberOrderUrl(req, String(updated.orderCode)),
+          });
+        }
+      } catch (notifErr) {
+        console.warn('[MemberActivityWhatsApp] Task submitted notification error:', notifErr);
+      }
+    })();
 
     return res.json(sanitizeOrderForRole(updated, actorRole));
   } catch (err: any) {
@@ -2735,6 +2835,9 @@ router.put('/:id/submission', requireDashboardRoles('admin', 'staff', 'member'),
         noChanges: false,
         order: updated,
         modifiedFields,
+        previousValues,
+        updatedValues,
+        updatedAt: nowIso,
         notifyAdmin: actorRole !== 'admin',
         editVersion: nextVersion,
       };
@@ -2778,17 +2881,29 @@ router.put('/:id/submission', requireDashboardRoles('admin', 'staff', 'member'),
       }
     );
 
-    // Notify Super Admin via WhatsApp when a member/staff updates their submission
+    // Notify Main Admin via WhatsApp when a member/staff updates their submission (respects admin toggle)
     let notificationResult: any = null;
     if (result.notifyAdmin) {
-      notificationResult = await notifyAdminOnMemberSubmissionUpdated({
-        orderId: String(updatedOrder._id),
-        orderCode: String(updatedOrder.orderCode),
-        editVersion: result.editVersion!,
-        memberName: actorName,
-        modifiedFields: result.modifiedFields,
-        memberOrderUrl: buildPublicMemberOrderUrl(req, String(updatedOrder.orderCode)),
-      });
+      try {
+        const s = await getLiveMemberSettings();
+        if (s.notifyOnTaskResponseUpdated !== false) {
+          notificationResult = await notifyAdminOnTaskResponseUpdated({
+            orderId: String(updatedOrder._id),
+            orderCode: String(updatedOrder.orderCode),
+            editVersion: result.editVersion!,
+            employeeId: actorId,
+            employeeName: actorName,
+            employeeEmail: String(req.user?.email || ''),
+            modifiedFields: result.modifiedFields,
+            previousValues: result.previousValues,
+            updatedValues: result.updatedValues,
+            updatedAt: result.updatedAt || new Date().toISOString(),
+            taskUrl: buildPublicMemberOrderUrl(req, String(updatedOrder.orderCode)),
+          });
+        }
+      } catch (notifErr) {
+        console.warn('[MemberActivityWhatsApp] Task response updated notification error:', notifErr);
+      }
     }
 
     return res.json({

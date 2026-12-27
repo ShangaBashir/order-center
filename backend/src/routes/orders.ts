@@ -4,7 +4,8 @@ import mongoose from 'mongoose';
 import Order, { IOrderAdditionalExpense, IOrderExpenseAuditEntry } from '../models/Order';
 import User from '../models/User';
 import Customer from '../models/Customer';
-import { authMiddleware, adminOnly, AuthRequest } from '../middleware/auth';
+import { authMiddleware, adminOnly, AuthRequest, requireAdminOrPermission } from '../middleware/auth';
+import { hasAnyPermission, normalizeAdminStaffPermissions } from '../constants/adminStaffPermissions';
 import { memoryStore } from '../memoryStore';
 import { RateLimiter } from '../middleware/rateLimit';
 import { realtimeHub } from '../realtime';
@@ -363,7 +364,7 @@ async function generateUniqueOrderId(): Promise<string> {
 
   return candidateId;
 }// GET /api/orders/next-id - Preview next auto-assigned Order ID
-router.get('/next-id', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/next-id', requireAdminOrPermission('orders.create'), async (req: AuthRequest, res: Response) => {
   try {
     const orderId = await generateUniqueOrderId();
     res.json({ orderId });
@@ -373,7 +374,7 @@ router.get('/next-id', adminOnly, async (req: AuthRequest, res: Response) => {
 });
 
 // 1. POST /api/orders (Create Order)
-router.post('/', adminOnly, async (req: AuthRequest, res: Response) => {
+router.post('/', requireAdminOrPermission('orders.create'), async (req: AuthRequest, res: Response) => {
   try {
     const {
       customerId,
@@ -735,7 +736,11 @@ async function loadOrdersForAccount(account: any): Promise<any[]> {
 // rule in utils/orderAccess.ts allows: attached to their Customer ID, or added by Order ID)
 router.get('/', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
-    if (isAdminUser(req.user)) {
+    const canReadAllOrders =
+      isAdminUser(req.user) ||
+      (String(req.user?.role || '').toLowerCase() === 'admin_staff' &&
+        hasAnyPermission(normalizeAdminStaffPermissions(req.user?.permissions), ['dashboard.view', 'orders.view', 'orders.create', 'orders.edit', 'orders.status', 'tracking.view', 'tracking.update', 'invoices.create', 'invoices.edit']));
+    if (canReadAllOrders) {
       // Uploaded photos (data: URLs, often hundreds of KB each) are left out of the list so it
       // loads fast; the details/edit screens fetch the full order from GET /api/orders/:orderId.
       return res.json((await loadAllOrders()).map(forAdminList));
@@ -840,7 +845,10 @@ router.post('/claim', authMiddleware, async (req: AuthRequest, res: Response) =>
 router.get('/:orderId', authMiddleware, async (req: AuthRequest, res: Response) => {
   try {
     const rawId = req.params.orderId.trim();
-    const admin = isAdminUser(req.user);
+    const admin =
+      isAdminUser(req.user) ||
+      (String(req.user?.role || '').toLowerCase() === 'admin_staff' &&
+        hasAnyPermission(normalizeAdminStaffPermissions(req.user?.permissions), ['dashboard.view', 'orders.view', 'orders.create', 'orders.edit', 'orders.status', 'tracking.view', 'tracking.update', 'invoices.create', 'invoices.edit']));
 
     let account = null;
     if (!admin) {
@@ -872,7 +880,7 @@ router.get('/:orderId', authMiddleware, async (req: AuthRequest, res: Response) 
 });
 
 // 4. PUT /api/orders/:orderId (Update Order Details)
-router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
+router.put('/:orderId', requireAdminOrPermission('orders.edit', 'tracking.update'), async (req: AuthRequest, res: Response) => {
   try {
     const rawId = req.params.orderId.trim();
     const updates = { ...(req.body || {}) };
@@ -1204,7 +1212,7 @@ router.put('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
 });
 
 // 5. PUT /api/orders/:orderId/status (Update Order Status)
-router.put('/:orderId/status', adminOnly, async (req: AuthRequest, res: Response) => {
+router.put('/:orderId/status', requireAdminOrPermission('orders.status', 'tracking.update'), async (req: AuthRequest, res: Response) => {
   try {
     const rawId = req.params.orderId.trim();
     const { status, note } = req.body;
@@ -1297,7 +1305,7 @@ router.put('/:orderId/status', adminOnly, async (req: AuthRequest, res: Response
 });
 
 // 6. DELETE /api/orders/:orderId (Delete Order)
-router.delete('/:orderId', adminOnly, async (req: AuthRequest, res: Response) => {
+router.delete('/:orderId', requireAdminOrPermission('orders.delete'), async (req: AuthRequest, res: Response) => {
   try {
     const rawId = req.params.orderId.trim();
 
@@ -1436,7 +1444,7 @@ async function persistOrderExpenses(
 }
 
 // GET /api/orders/:orderId/expenses (Admin-only)
-router.get('/:orderId/expenses', adminOnly, async (req: AuthRequest, res: Response) => {
+router.get('/:orderId/expenses', requireAdminOrPermission('accounting.view', 'accounting.expenses'), async (req: AuthRequest, res: Response) => {
   try {
     const rawId = req.params.orderId.trim();
     const order = await findOrderByAnyId(rawId);
@@ -1462,7 +1470,7 @@ router.get('/:orderId/expenses', adminOnly, async (req: AuthRequest, res: Respon
 });
 
 // POST /api/orders/:orderId/expenses (Admin-only; idempotent via clientRequestId)
-router.post('/:orderId/expenses', adminOnly, async (req: AuthRequest, res: Response) => {
+router.post('/:orderId/expenses', requireAdminOrPermission('accounting.expenses'), async (req: AuthRequest, res: Response) => {
   try {
     const rawId = req.params.orderId.trim();
     const order = await findOrderByAnyId(rawId);
@@ -1558,7 +1566,7 @@ router.post('/:orderId/expenses', adminOnly, async (req: AuthRequest, res: Respo
 });
 
 // PUT /api/orders/:orderId/expenses/:expenseId (Admin-only; updates only that independent expense)
-router.put('/:orderId/expenses/:expenseId', adminOnly, async (req: AuthRequest, res: Response) => {
+router.put('/:orderId/expenses/:expenseId', requireAdminOrPermission('accounting.expenses'), async (req: AuthRequest, res: Response) => {
   try {
     const rawId = req.params.orderId.trim();
     const expenseId = req.params.expenseId.trim();
@@ -1634,7 +1642,7 @@ router.put('/:orderId/expenses/:expenseId', adminOnly, async (req: AuthRequest, 
 });
 
 // DELETE /api/orders/:orderId/expenses/:expenseId (Admin-only; preserves audit trail)
-router.delete('/:orderId/expenses/:expenseId', adminOnly, async (req: AuthRequest, res: Response) => {
+router.delete('/:orderId/expenses/:expenseId', requireAdminOrPermission('accounting.expenses'), async (req: AuthRequest, res: Response) => {
   try {
     const rawId = req.params.orderId.trim();
     const expenseId = req.params.expenseId.trim();

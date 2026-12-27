@@ -113,15 +113,48 @@ export async function generateInvoicePdfBlob(
   };
 }
 
-export function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
+export function isSafariBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR|FxiOS|Firefox/i.test(ua);
+}
+
+/**
+ * Verifies a Blob contains a real non-empty PDF document (magic header "%PDF-"),
+ * preventing empty, HTML, or JSON error responses from being saved as corrupted .pdf files.
+ */
+export async function validatePdfBlob(blob: Blob): Promise<void> {
+  if (!blob || blob.size < 100) {
+    throw new Error('The generated PDF document is empty or incomplete. Please try again.');
+  }
+  const head = await blob.slice(0, 8).text();
+  if (!head.startsWith('%PDF-')) {
+    throw new Error('The server returned an invalid PDF response. Please try again.');
+  }
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): { blobUrl: string; filename: string } {
+  const safeBlob = blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
+  const url = URL.createObjectURL(safeBlob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  // Never use display:none — Safari/WebKit can ignore programmatic clicks on hidden anchors.
+  a.style.position = 'fixed';
+  a.style.left = '-9999px';
+  a.style.top = '0';
+  a.style.opacity = '0.01';
+  a.rel = 'noopener';
   document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 15000);
+  try {
+    a.click();
+  } catch {}
+  // Keep anchor & blob URL alive generously so Safari macOS/iOS finish reading the download stream.
+  setTimeout(() => {
+    if (a.parentNode) a.parentNode.removeChild(a);
+  }, 2000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return { blobUrl: url, filename };
 }
 
 /**
@@ -138,24 +171,27 @@ export async function downloadInvoicePdf(sourceEl: HTMLElement, filename: string
 /**
  * Prints every `[data-invoice-page="true"]` A4 page cleanly on exact A4 paper
  * with embedded Noto Sans Arabic Kurdish typography, zero dashboard chrome, and zero blank extra pages.
+ * Safari-safe: keeps the print iframe painted (`visibility: visible`, off-screen) so WebKit never
+ * emits blank print previews or silently skips painting.
  */
 export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoice'): Promise<void> {
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
-  iframe.style.left = '-10000px';
+  iframe.style.left = '-9999px';
   iframe.style.top = '0';
   iframe.style.width = '210mm';
   iframe.style.height = '297mm';
   iframe.style.border = '0';
-  iframe.style.opacity = '0';
+  iframe.style.opacity = '0.01';
+  iframe.style.visibility = 'visible';
   iframe.style.pointerEvents = 'none';
   iframe.setAttribute('aria-hidden', 'true');
   document.body.appendChild(iframe);
 
   const doc = iframe.contentDocument || iframe.contentWindow?.document;
   if (!doc || !iframe.contentWindow) {
-    document.body.removeChild(iframe);
-    return;
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    throw new Error('Could not initialize print preview frame. Please try again.');
   }
 
   const clone = sourceEl.cloneNode(true) as HTMLElement;
@@ -254,7 +290,7 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
       font-display: block;
     }
     @page {
-      size: portrait;
+      size: A4 portrait;
       margin: 0 !important;
     }
     * {
@@ -348,24 +384,35 @@ export async function printInvoiceElement(sourceEl: HTMLElement, title = 'Invoic
           )
         );
       } catch {}
-      setTimeout(resolve, 200);
+      // Wait a single frame so WebKit/Safari commits decoded font glyphs & images before printing
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      resolve();
     };
     if (doc.readyState === 'complete') {
       finish();
     } else {
       iframe.onload = () => finish();
-      setTimeout(resolve, 1500);
+      setTimeout(resolve, 2500);
     }
   });
 
   const win = iframe.contentWindow;
+  let cleaned = false;
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     setTimeout(() => {
       if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-    }, 500);
+    }, 1500);
   };
   win.onafterprint = cleanup;
-  win.focus();
-  win.print();
-  setTimeout(cleanup, 15000);
+  try {
+    win.focus();
+    win.print();
+  } catch (err) {
+    cleanup();
+    throw new Error('Printing was blocked by your browser. Please allow printing or use Download PDF.');
+  }
+  // Safari may return from print() early or omit onafterprint — keep frame alive generously.
+  setTimeout(cleanup, 60000);
 }
