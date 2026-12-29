@@ -31,6 +31,7 @@ import { RequireAdmin, RequireAdminAccess } from './components/AdminLayout';
 const AdminWebsiteContent = lazy(() => import('./pages/AdminWebsiteContent').then((m) => ({ default: m.AdminWebsiteContent })));
 const PublicTrackingPage = lazy(() => import('./pages/PublicTrackingPage').then((m) => ({ default: m.PublicTrackingPage })));
 const MembersPage = lazy(() => import('./pages/MembersPage').then((m) => ({ default: m.MembersPage })));
+const MemberOrderDetailsPage = lazy(() => import('./pages/MemberOrderDetailsPage').then((m) => ({ default: m.MemberOrderDetailsPage })));
 const AdminStaffManagement = lazy(() => import('./pages/AdminStaffManagement').then((m) => ({ default: m.AdminStaffManagement })));
 const AdminStaffHome = lazy(() => import('./pages/AdminStaffHome').then((m) => ({ default: m.AdminStaffHome })));
 
@@ -104,6 +105,7 @@ function MainLayout() {
           <Route path="/admin/members" element={<MembersPage />} />
           <Route path="/admin/members/dashboard" element={<MembersPage />} />
           <Route path="/admin/members/orders" element={<MembersPage />} />
+          <Route path="/admin/members/orders/:orderId" element={<MemberOrderDetailsPage />} />
           <Route path="/admin/members/chat" element={<MembersPage />} />
           <Route path="/admin/members/settings" element={<MembersPage />} />
 

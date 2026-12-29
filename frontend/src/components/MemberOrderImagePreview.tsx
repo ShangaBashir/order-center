@@ -31,14 +31,13 @@ export const MemberOrderImagePreview: React.FC<MemberOrderImagePreviewProps> = (
     position: 'relative',
     width: '100%',
     aspectRatio: '1 / 1',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
     backgroundColor: '#F5F6F8',
     overflow: 'hidden',
   };
 
   const imageStyle: React.CSSProperties = {
+    position: 'absolute',
+    inset: 0,
     display: 'block',
     width: '100%',
     height: '100%',
@@ -50,10 +49,10 @@ export const MemberOrderImagePreview: React.FC<MemberOrderImagePreviewProps> = (
     return (
       <div
         style={containerStyle}
-        className={`border-b border-slate-200 text-slate-400 text-xs gap-1.5 ${className}`}
+        className={`border-b border-slate-200 text-slate-400 text-xs ${className}`}
         data-testid="member-order-image-container"
       >
-        <div className="flex flex-col items-center justify-center gap-1.5">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5">
           <ImageIcon className="w-6 h-6 opacity-60" />
           <span>{emptyLabel}</span>
         </div>

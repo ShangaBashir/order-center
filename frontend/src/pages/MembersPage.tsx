@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { BarChart3, ClipboardList, MessageSquare, Settings } from 'lucide-react';
+import { BarChart3, CheckCircle2, ClipboardList, MessageSquare, Settings } from 'lucide-react';
+import { isUnreviewedResponse } from '../utils/memberResponseReview';
 import { AdminLayout } from '../components/AdminLayout';
 import { MembersDashboardView } from './MembersDashboardPage';
 import { MembersOrdersView } from './MembersOrdersPage';
@@ -44,6 +45,7 @@ const MembersPortal: React.FC = () => {
   const isAdminOrStaff = role === 'admin' || role === 'staff';
   const [activeTab, setActiveTab] = useState<MembersTab>(() => resolveTabFromPath(location.pathname));
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [unreviewedCount, setUnreviewedCount] = useState(0);
 
   useEffect(() => {
     const resolved = resolveTabFromPath(location.pathname);
@@ -66,15 +68,32 @@ const MembersPortal: React.FC = () => {
     }
   }, [user?.id, chatOn]);
 
+  const refreshUnreviewed = useCallback(async () => {
+    if (!isAdminOrStaff) return;
+    try {
+      const list = await membersApi.listOrders();
+      setUnreviewedCount(Array.isArray(list) ? list.filter(isUnreviewedResponse).length : 0);
+    } catch {
+      // Ignore silent badge refresh
+    }
+  }, [isAdminOrStaff]);
+
   useEffect(() => {
     refreshUnread();
   }, [refreshUnread]);
+
+  useEffect(() => {
+    refreshUnreviewed();
+  }, [refreshUnreviewed]);
 
   useMemberRealtime((ev) => {
     if (ev.type === 'CHAT_MESSAGE' || ev.type === 'CHAT_READ') {
       refreshUnread();
     }
-  }, chatOn);
+    if (ev.type.startsWith('MEMBER_ORDER_')) {
+      refreshUnreviewed();
+    }
+  }, true);
 
   const handleTabChange = (tab: MembersTab) => {
     if (tab === 'settings' && !isAdminOrStaff) return;
@@ -122,19 +141,39 @@ const MembersPortal: React.FC = () => {
           </div>
 
           {isAdminOrStaff && (
-            <button
-              type="button"
-              onClick={() => handleTabChange('settings')}
-              title="Members Settings"
-              aria-label="Members Settings"
-              className={`p-2 sm:p-2.5 rounded-xl border-b-2 transition-all flex-shrink-0 ${
-                activeTab === 'settings'
-                  ? 'border-[#711612] text-[#711612] bg-[#711612]/5'
-                  : 'border-transparent text-slate-500 hover:text-[#711612] hover:bg-slate-100'
-              }`}
-            >
-              <Settings className="w-4 h-4 sm:w-5 sm:h-5" />
-            </button>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('orders');
+                  navigate('/admin/members/orders?review=unreviewed');
+                }}
+                data-testid="members-unreviewed-count-badge"
+                title="Show unreviewed member responses"
+                className={`px-3 py-1.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 border transition whitespace-nowrap ${
+                  unreviewedCount > 0
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <CheckCircle2 className={`w-3.5 h-3.5 ${unreviewedCount > 0 ? 'text-emerald-600' : 'text-slate-400'}`} />
+                <span>Unreviewed Responses: {unreviewedCount}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleTabChange('settings')}
+                title="Members Settings"
+                aria-label="Members Settings"
+                className={`p-2 sm:p-2.5 rounded-xl border-b-2 transition-all flex-shrink-0 ${
+                  activeTab === 'settings'
+                    ? 'border-[#711612] text-[#711612] bg-[#711612]/5'
+                    : 'border-transparent text-slate-500 hover:text-[#711612] hover:bg-slate-100'
+                }`}
+              >
+                <Settings className="w-4 h-4 sm:w-5 sm:h-5" />
+              </button>
+            </div>
           )}
         </div>
 

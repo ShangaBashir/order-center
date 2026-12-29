@@ -50,6 +50,23 @@ export interface MemberOrderActivity {
   timestamp: string;
 }
 
+export interface MemberOrderVoiceInstruction {
+  id: string;
+  orderId: string;
+  orderCode: string;
+  filename: string;
+  originalName: string;
+  mimeType: string;
+  extension: string;
+  sizeBytes: number;
+  durationSeconds: number;
+  uploadedById: string;
+  uploadedByName: string;
+  uploadedByRole: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface MemberOrderData {
   _id: string;
   orderCode: string;
@@ -114,7 +131,14 @@ export interface MemberOrderData {
   requestUpdatedAt?: string;
   submissionUpdatedFlag?: boolean;
   submissionUpdatedAt?: string;
+  responseReviewState?: 'none' | 'submitted' | 'reviewed' | 'updated';
+  responseSubmittedAt?: string;
+  responseUpdatedAt?: string;
+  responseReviewedAt?: string | null;
+  responseReviewedById?: string;
+  responseReviewedByName?: string;
   editHistory?: MemberOrderEditHistoryEntry[];
+  voiceInstructions?: MemberOrderVoiceInstruction[];
   activityLog: MemberOrderActivity[];
   createdAt: string;
   updatedAt: string;
@@ -217,6 +241,7 @@ export interface MemberSettingsData {
   notifyOnTaskAccepted: boolean;
   notifyOnTaskResponseSubmitted: boolean;
   notifyOnTaskResponseUpdated: boolean;
+  reminderCooldownMinutes?: number;
   pendingEmailVerification?: {
     email: string;
     code: string;
@@ -258,6 +283,7 @@ class MemberStore {
       notifyOnTaskAccepted: true,
       notifyOnTaskResponseSubmitted: true,
       notifyOnTaskResponseUpdated: true,
+      reminderCooldownMinutes: 30,
       pendingEmailVerification: null,
       updatedBy: '',
       updatedAt: new Date().toISOString(),
@@ -668,6 +694,9 @@ class MemberStore {
       notifyOnTaskAccepted: this.settings.notifyOnTaskAccepted !== false,
       notifyOnTaskResponseSubmitted: this.settings.notifyOnTaskResponseSubmitted !== false,
       notifyOnTaskResponseUpdated: this.settings.notifyOnTaskResponseUpdated !== false,
+      reminderCooldownMinutes: Number.isFinite(Number(this.settings.reminderCooldownMinutes)) && Number(this.settings.reminderCooldownMinutes) >= 1
+        ? Math.min(1440, Math.round(Number(this.settings.reminderCooldownMinutes)))
+        : 30,
       pendingEmailVerification: this.settings.pendingEmailVerification || null,
       updatedBy: this.settings.updatedBy || '',
       updatedAt: this.settings.updatedAt || new Date().toISOString(),

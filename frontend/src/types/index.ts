@@ -211,6 +211,7 @@ export type AdminUser = AppUser;
 // ─── Members Management, Orders, Chat & Rewards System ──────────────
 export type DashboardRole = 'admin' | 'staff' | 'member';
 export type MemberOrderStatus = 'Pending' | 'Accepted' | 'Submitted' | 'Completed' | 'Cancelled';
+export type MemberResponseReviewState = 'none' | 'submitted' | 'reviewed' | 'updated';
 
 export interface DashboardAccount {
   id: string;
@@ -285,10 +286,90 @@ export interface MemberSettingsResponse {
   notifyOnTaskAccepted?: boolean;
   notifyOnTaskResponseSubmitted?: boolean;
   notifyOnTaskResponseUpdated?: boolean;
+  reminderCooldownMinutes?: number;
   pendingVerificationEmail: string;
   smtpConfigured: boolean;
   updatedBy?: string;
   updatedAt?: string;
+}
+
+export interface MemberOrderNotificationLog {
+  _id?: string;
+  eventKey: string;
+  orderId: string;
+  orderCode: string;
+  memberId: string;
+  memberName: string;
+  recipientPhone: string;
+  channel: 'linked_whatsapp' | 'whatsapp_cloud' | 'none';
+  status: 'pending' | 'queued' | 'sent' | 'delivered' | 'failed' | 'skipped';
+  notificationType?: string;
+  messageContent?: string;
+  adminId?: string;
+  adminName?: string;
+  failureReason?: string;
+  retryCount?: number;
+  whatsappMessageId?: string;
+  senderPhone?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  triggeredBy?: string;
+  sentAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface MemberOrderReminderInfo {
+  orderId: string;
+  orderCode: string;
+  eligible: boolean;
+  member: {
+    id: string;
+    name: string;
+    phone: string;
+    phoneValid: boolean;
+    phoneError: string;
+  };
+  productName: string;
+  quantity: number;
+  assignedAt: string;
+  elapsedTime: string;
+  taskUrl: string;
+  messagePreview: string;
+  cooldownMinutes: number;
+  cooldownRemainingSeconds: number;
+  canSendNow: boolean;
+  totalRemindersSent: number;
+  lastReminderAt: string | null;
+  lastReminderByName: string;
+  history: MemberOrderNotificationLog[];
+}
+
+export interface MemberOrderVoiceInstruction {
+  id: string;
+  orderId: string;
+  orderCode: string;
+  filename: string;
+  originalName: string;
+  mimeType: string;
+  extension: string;
+  sizeBytes: number;
+  durationSeconds: number;
+  uploadedById: string;
+  uploadedByName: string;
+  uploadedByRole: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PendingVoiceNote {
+  tempId: string;
+  blob: Blob;
+  previewUrl: string;
+  mimeType: string;
+  filename: string;
+  durationSeconds: number;
+  sizeBytes: number;
 }
 
 export interface MemberOrder {
@@ -347,7 +428,14 @@ export interface MemberOrder {
   requestUpdatedAt?: string;
   submissionUpdatedFlag?: boolean;
   submissionUpdatedAt?: string;
+  responseReviewState?: MemberResponseReviewState;
+  responseSubmittedAt?: string;
+  responseUpdatedAt?: string;
+  responseReviewedAt?: string | null;
+  responseReviewedById?: string;
+  responseReviewedByName?: string;
   editHistory?: MemberOrderEditHistoryEntry[];
+  voiceInstructions?: MemberOrderVoiceInstruction[];
   isSold?: boolean;
   soldAt?: string;
   soldById?: string;

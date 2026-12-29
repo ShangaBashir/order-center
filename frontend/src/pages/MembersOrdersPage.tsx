@@ -1,16 +1,29 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  PlusCircle, Search, ExternalLink, CheckCircle2, XCircle, Clock,
-  FileCheck, Upload, X, AlertCircle, Lock, Unlock, RefreshCw,
-  ChevronLeft, ChevronRight, Award, UserCheck, Trash2, User, MessageCircle, Globe, BadgeCheck, Pencil, History
+  PlusCircle, Search, CheckCircle2, CheckCheck, Eye, Clock,
+  Upload, X, AlertCircle, RefreshCw, Bell, Mic,
+  ChevronLeft, ChevronRight, Trash2, BadgeCheck, Pencil, History
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { MemberOrderImagePreview } from '../components/MemberOrderImagePreview';
+import { MemberOrderReminderModal } from '../components/MemberOrderReminderModal';
+import { VoiceRecorderSection } from '../components/VoiceRecorderSection';
 import { useAuth } from '../context/AuthContext';
-import { useFeature } from '../context/FeatureFlagsContext';
 import { membersApi } from '../api/membersApi';
 import { useMemberRealtime } from '../utils/memberRealtime';
 import { formatDateTime } from '../utils/formatters';
+import {
+  clearMemberOrdersListState,
+  getResponseActivityTimestamp,
+  getResponseButtonMeta,
+  getResponseReviewState,
+  isOrderEligibleForReminder,
+  isUnreviewedResponse,
+  loadMemberOrdersListState,
+  MemberOrdersSortOption,
+  saveMemberOrdersListState,
+} from '../utils/memberResponseReview';
 import {
   DashboardAccount,
   DashboardRole,
@@ -18,6 +31,7 @@ import {
   MemberOrderEditHistoryEntry,
   MemberOrderStatus,
   MemberOrderSubmittedForm,
+  PendingVoiceNote,
 } from '../types';
 
 const ITEMS_PER_PAGE = 9;
@@ -50,37 +64,12 @@ const emptyCompletionForm: MemberOrderSubmittedForm = {
   proofImage: '',
 };
 
-const buildWhatsAppUrl = (rawPhone: string): string => {
-  let digits = String(rawPhone || '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('00')) {
-    digits = digits.slice(2);
-  }
-  if (digits.startsWith('96407')) {
-    digits = '964' + digits.slice(4);
-  } else if (digits.startsWith('07') && digits.length === 11) {
-    digits = '964' + digits.slice(1);
-  } else if (digits.startsWith('7') && digits.length === 10) {
-    digits = '964' + digits;
-  }
-  return `https://wa.me/${digits}`;
-};
-
-const formatExternalUrl = (rawUrl: string): string => {
-  const clean = String(rawUrl || '').trim();
-  if (!clean) return '';
-  return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
-};
-
 export const MembersOrdersView: React.FC = () => {
   const { user } = useAuth();
   const role = (user?.role || '').toLowerCase() as DashboardRole;
   const isAdmin = role === 'admin';
-  // Switch: membersFinancials (off: Mark as Sold hidden)
-  const financialsOn = useFeature('membersFinancials');
   const isStaff = role === 'staff';
   const isAdminOrStaff = isAdmin || isStaff;
-  const isMember = role === 'member';
 
   const [orders, setOrders] = useState<MemberOrder[]>([]);
   const [members, setMembers] = useState<DashboardAccount[]>([]);
@@ -89,11 +78,69 @@ export const MembersOrdersView: React.FC = () => {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Filters & Pagination
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
-  const [memberFilter, setMemberFilter] = useState<string>('ALL');
-  const [currentPage, setCurrentPage] = useState(1);
+  // Filters, Sorting & Pagination (restored when returning from Details page)
+  const initialSavedState = useRef(loadMemberOrdersListState());
+  const pendingScrollYRef = useRef<number | null>(
+    initialSavedState.current ? initialSavedState.current.scrollY : null
+  );
+  const skipPageResetRef = useRef<boolean>(Boolean(initialSavedState.current));
+
+  const [searchQuery, setSearchQuery] = useState(
+    () => initialSavedState.current?.searchQuery || ''
+  );
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [statusFilter, setStatusFilter] = useState<string>(
+    () => initialSavedState.current?.statusFilter || 'ALL'
+  );
+  const [responseFilter, setResponseFilter] = useState<'ALL' | 'UNREVIEWED'>(() => {
+    if (searchParams.get('review') === 'unreviewed') return 'UNREVIEWED';
+    if (initialSavedState.current?.responseFilter) return initialSavedState.current.responseFilter;
+    return 'ALL';
+  });
+  const [sortBy, setSortBy] = useState<MemberOrdersSortOption>(
+    () => initialSavedState.current?.sortBy || 'default'
+  );
+
+  useEffect(() => {
+    const param = searchParams.get('review');
+    if (param === 'unreviewed') {
+      setResponseFilter('UNREVIEWED');
+    } else if (param === 'all') {
+      setResponseFilter('ALL');
+    }
+  }, [searchParams]);
+  const [memberFilter, setMemberFilter] = useState<string>(
+    () => initialSavedState.current?.memberFilter || 'ALL'
+  );
+  const [currentPage, setCurrentPage] = useState(
+    () => initialSavedState.current?.currentPage || 1
+  );
+
+  // Restore scroll position after orders finish loading when returning from Details
+  useEffect(() => {
+    if (!loading && pendingScrollYRef.current !== null) {
+      const y = pendingScrollYRef.current;
+      pendingScrollYRef.current = null;
+      clearMemberOrdersListState();
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: y, left: 0, behavior: 'auto' });
+      });
+    }
+  }, [loading]);
+
+  const openOrderDetails = (order: MemberOrder) => {
+    saveMemberOrdersListState({
+      searchQuery,
+      statusFilter,
+      responseFilter,
+      memberFilter,
+      sortBy,
+      currentPage,
+      scrollY: window.scrollY,
+    });
+    navigate(`/admin/members/orders/${encodeURIComponent(order._id || order.orderCode)}`);
+  };
 
   // Admin/Staff Add or Edit Order Request Modal (reused for both Create and Edit modes)
   const [showAddModal, setShowAddModal] = useState(false);
@@ -111,11 +158,11 @@ export const MembersOrdersView: React.FC = () => {
   const [controlledRequestCorrection, setControlledRequestCorrection] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [addFormError, setAddFormError] = useState('');
+  const [pendingVoiceNotes, setPendingVoiceNotes] = useState<PendingVoiceNote[]>([]);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const extraPhotoInputRef = useRef<HTMLInputElement>(null);
 
-  // Member Accept & Completion / Edit Submission Form Modal
-  const [acceptingId, setAcceptingId] = useState<string | null>(null);
+  // Member Completion / Edit Submission Form Modal
   const [formOrder, setFormOrder] = useState<MemberOrder | null>(null);
   const [isEditingSubmission, setIsEditingSubmission] = useState(false);
   const [controlledSubmissionCorrection, setControlledSubmissionCorrection] = useState(false);
@@ -124,11 +171,11 @@ export const MembersOrdersView: React.FC = () => {
   const [submitFormError, setSubmitFormError] = useState('');
   const submissionProofInputRef = useRef<HTMLInputElement>(null);
 
-  // Super Admin Edit History Modal
+  // Super Admin Edit History Modal (read-only placeholder state; editing history lives on Details page)
   const [historyOrder, setHistoryOrder] = useState<MemberOrder | null>(null);
-  const [historyEntries, setHistoryEntries] = useState<MemberOrderEditHistoryEntry[]>([]);
-  const [loadingHistory, setLoadingHistory] = useState(false);
-  const [historyError, setHistoryError] = useState('');
+  const [historyEntries] = useState<MemberOrderEditHistoryEntry[]>([]);
+  const [loadingHistory] = useState(false);
+  const [historyError] = useState('');
 
   // Admin/Staff Review Confirmations (Done / Cancelled / Delete) & Member Release
   const [completeTarget, setCompleteTarget] = useState<MemberOrder | null>(null);
@@ -148,8 +195,9 @@ export const MembersOrdersView: React.FC = () => {
   const [cancelReason, setCancelReason] = useState('');
   const [reviewLoading, setReviewLoading] = useState(false);
 
-  // Lightbox preview for photo
+  // Lightbox preview for photo & Manual Task Reminder modal
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [reminderTarget, setReminderTarget] = useState<MemberOrder | null>(null);
 
   const showSuccess = (msg: string) => {
     setSuccessMsg(msg);
@@ -194,8 +242,12 @@ export const MembersOrdersView: React.FC = () => {
   });
 
   useEffect(() => {
+    if (skipPageResetRef.current) {
+      skipPageResetRef.current = false;
+      return;
+    }
     setCurrentPage(1);
-  }, [searchQuery, statusFilter, memberFilter]);
+  }, [searchQuery, statusFilter, memberFilter, sortBy]);
 
   const handleImageFileUpload = (
     files: FileList | null,
@@ -230,6 +282,7 @@ export const MembersOrdersView: React.FC = () => {
     setNewSocialMediaLink('');
     setControlledRequestCorrection(false);
     setAddFormError('');
+    setPendingVoiceNotes([]);
     setShowAddModal(true);
   };
 
@@ -247,23 +300,8 @@ export const MembersOrdersView: React.FC = () => {
     setNewSocialMediaLink(order.socialMediaLink || '');
     setControlledRequestCorrection(false);
     setAddFormError('');
+    setPendingVoiceNotes([]);
     setShowAddModal(true);
-  };
-
-  const handleOpenEditHistory = async (order: MemberOrder) => {
-    if (!isAdmin) return;
-    setHistoryOrder(order);
-    setHistoryEntries(Array.isArray(order.editHistory) ? order.editHistory : []);
-    setHistoryError('');
-    setLoadingHistory(true);
-    try {
-      const res = await membersApi.getOrderEditHistory(order._id);
-      setHistoryEntries(Array.isArray(res.editHistory) ? res.editHistory : []);
-    } catch (err: any) {
-      setHistoryError(err?.message || 'Could not load edit history.');
-    } finally {
-      setLoadingHistory(false);
-    }
   };
 
   const handleCreateOrder = async (e: React.FormEvent) => {
@@ -302,6 +340,17 @@ export const MembersOrdersView: React.FC = () => {
           expectedVersion: editingRequestOrder.editVersion ?? 1,
           controlledCorrection: isFinalized ? controlledRequestCorrection : undefined,
         });
+        // Upload any newly recorded/attached voice notes on edit
+        if (pendingVoiceNotes.length > 0) {
+          for (const vn of pendingVoiceNotes) {
+            await membersApi.uploadVoiceNote(editingRequestOrder._id, vn.blob, {
+              durationSeconds: vn.durationSeconds,
+              filename: vn.filename,
+            });
+            URL.revokeObjectURL(vn.previewUrl);
+          }
+          setPendingVoiceNotes([]);
+        }
         setShowAddModal(false);
         setEditingRequestOrder(null);
         showSuccess(res.message || `Order ${editingRequestOrder.orderCode} updated successfully.`);
@@ -335,6 +384,23 @@ export const MembersOrdersView: React.FC = () => {
         contactPhone: newContactPhone.trim() || undefined,
         socialMediaLink: newSocialMediaLink.trim() || undefined,
       });
+      // Attach any optional voice notes right after creating the order (silent: no redundant update alert)
+      if (pendingVoiceNotes.length > 0) {
+        for (const vn of pendingVoiceNotes) {
+          try {
+            await membersApi.uploadVoiceNote(created._id || created.orderCode, vn.blob, {
+              durationSeconds: vn.durationSeconds,
+              filename: vn.filename,
+              silent: true,
+            });
+          } catch (uploadErr: any) {
+            setError(uploadErr?.message || 'Order created, but a voice note failed to upload.');
+          } finally {
+            URL.revokeObjectURL(vn.previewUrl);
+          }
+        }
+        setPendingVoiceNotes([]);
+      }
       setShowAddModal(false);
       const notify = created.emailNotification;
       if (notify?.mode === 'smtp' && notify.sentCount > 0) {
@@ -354,45 +420,6 @@ export const MembersOrdersView: React.FC = () => {
       setAddFormError(err.message || 'Failed to create order.');
     } finally {
       setCreatingOrder(false);
-    }
-  };
-
-  const openCompletionFormModal = (order: MemberOrder, editExisting = false) => {
-    setFormOrder(order);
-    setIsEditingSubmission(editExisting);
-    setControlledSubmissionCorrection(false);
-    setSubmitFormError('');
-    setCompletionForm(
-      order.submittedForm && order.submittedForm.price !== undefined
-        ? {
-            price: String(order.submittedForm.price),
-            weight: String(order.submittedForm.weight ?? ''),
-            cbm: String(order.submittedForm.cbm ?? ''),
-            note: order.submittedForm.note || '',
-            supplierName: order.submittedForm.supplierName || '',
-            supplierLink: order.submittedForm.supplierLink || '',
-            shippingInfo: order.submittedForm.shippingInfo || '',
-            specifications: order.submittedForm.specifications || '',
-            proofImage: order.submittedForm.proofImage || '',
-          }
-        : { ...emptyCompletionForm }
-    );
-  };
-
-  const handleAcceptOrder = async (order: MemberOrder) => {
-    setAcceptingId(order._id);
-    setError('');
-    try {
-      const updated = await membersApi.acceptOrder(order._id);
-      showSuccess(`Order ${updated.orderCode} accepted! Complete the order form below.`);
-      await loadData();
-      // Immediately open the new form specifically for this member
-      openCompletionFormModal(updated);
-    } catch (err: any) {
-      setError(err.message || 'Could not accept order.');
-      await loadData();
-    } finally {
-      setAcceptingId(null);
     }
   };
 
@@ -463,16 +490,6 @@ export const MembersOrdersView: React.FC = () => {
       }
     } finally {
       setSubmittingForm(false);
-    }
-  };
-
-  const handleAllowResubmit = async (order: MemberOrder, allow: boolean) => {
-    try {
-      await membersApi.allowResubmit(order._id, allow);
-      showSuccess(allow ? `Unlocked form editing for ${order.orderCode}.` : `Locked form editing for ${order.orderCode}.`);
-      await loadData();
-    } catch (err: any) {
-      setError(err.message || 'Failed to update edit permission.');
     }
   };
 
@@ -620,9 +637,12 @@ export const MembersOrdersView: React.FC = () => {
     }
   };
 
+  const unreviewedCount = orders.filter(isUnreviewedResponse).length;
+
   const filteredOrders = orders
     .filter(o => {
       if (statusFilter !== 'ALL' && o.status !== statusFilter) return false;
+      if (responseFilter === 'UNREVIEWED' && !isUnreviewedResponse(o)) return false;
       if (isAdminOrStaff && memberFilter !== 'ALL' && o.assignedMemberId !== memberFilter) return false;
       const q = searchQuery.trim().toLowerCase();
       if (q) {
@@ -648,6 +668,26 @@ export const MembersOrdersView: React.FC = () => {
       return true;
     })
     .sort((a, b) => {
+      if (sortBy === 'newest') {
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }
+      if (sortBy === 'oldest') {
+        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      }
+      if (sortBy === 'code') {
+        return String(b.orderCode || '').localeCompare(String(a.orderCode || ''));
+      }
+      // Default: Prioritize unreviewed member responses (Updated & Submitted) at the top for Admin/Staff
+      if (isAdminOrStaff) {
+        const stateA = getResponseReviewState(a);
+        const stateB = getResponseReviewState(b);
+        const prioA = stateA === 'updated' || stateA === 'submitted' ? 0 : 1;
+        const prioB = stateB === 'updated' || stateB === 'submitted' ? 0 : 1;
+        if (prioA !== prioB) return prioA - prioB;
+        if (prioA === 0 && prioB === 0) {
+          return getResponseActivityTimestamp(b) - getResponseActivityTimestamp(a);
+        }
+      }
       const groupA = a.status === 'Completed' || a.status === 'Cancelled' ? 1 : 0;
       const groupB = b.status === 'Completed' || b.status === 'Cancelled' ? 1 : 0;
       if (groupA !== groupB) return groupA - groupB;
@@ -695,17 +735,54 @@ export const MembersOrdersView: React.FC = () => {
               <option value="Cancelled">Cancelled</option>
             </select>
 
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as MemberOrdersSortOption)}
+              aria-label="Sort orders"
+              className="w-full sm:w-auto px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="default">Sort: Priority (Unreviewed First)</option>
+              <option value="newest">Sort: Newest First</option>
+              <option value="oldest">Sort: Oldest First</option>
+              <option value="code">Sort: Order ID</option>
+            </select>
+
             {isAdminOrStaff && (
-              <select
-                value={memberFilter}
-                onChange={(e) => setMemberFilter(e.target.value)}
-                className="w-full sm:w-auto px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="ALL">All Members</option>
-                {members.map(m => (
-                  <option key={m.id} value={m.id}>{m.name} ({m.email})</option>
-                ))}
-              </select>
+              <>
+                <select
+                  value={memberFilter}
+                  onChange={(e) => setMemberFilter(e.target.value)}
+                  className="w-full sm:w-auto px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="ALL">All Members</option>
+                  {members.map(m => (
+                    <option key={m.id} value={m.id}>{m.name} ({m.email})</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="filter-unreviewed-responses-btn"
+                  onClick={() => {
+                    const next = responseFilter === 'UNREVIEWED' ? 'ALL' : 'UNREVIEWED';
+                    setResponseFilter(next);
+                    setCurrentPage(1);
+                    const params = new URLSearchParams(searchParams);
+                    if (next === 'UNREVIEWED') params.set('review', 'unreviewed');
+                    else params.delete('review');
+                    setSearchParams(params, { replace: true });
+                  }}
+                  className={`w-full sm:w-auto px-3 py-2 text-xs font-bold rounded-lg border inline-flex items-center justify-center gap-1.5 transition ${
+                    responseFilter === 'UNREVIEWED'
+                      ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
+                      : unreviewedCount > 0
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Unreviewed Responses ({unreviewedCount})</span>
+                </button>
+              </>
             )}
           </div>
 
@@ -751,663 +828,124 @@ export const MembersOrdersView: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-stretch" data-testid="member-orders-compact-grid">
             {paginatedOrders.map(order => {
-              const isAcceptedByMe = !!order.acceptedById && order.acceptedById === user?.id;
-              const isAcceptedByOther = !!order.acceptedById && order.acceptedById !== user?.id;
               const isOrderFinalized = Boolean(
                 order.isSold || order.rewardGranted || order.status === 'Completed' || order.status === 'Cancelled'
               );
               const isOriginalCreator = Boolean(order.createdById && user?.id && String(order.createdById) === String(user.id));
               const canEditRequest = isAdmin || (isStaff && isOriginalCreator && !isOrderFinalized);
-              const canEditSubmission =
-                Boolean(order.submittedForm) &&
-                (isAdmin || ((isMember || isStaff) && isAcceptedByMe && !isOrderFinalized));
-              const myAdminCancelCount = Number(order.adminCancelCountsByMember?.[String(user?.id || '')] || 0);
-              const reacceptsRemaining = myAdminCancelCount > 0 ? Math.max(0, 3 - myAdminCancelCount) : null;
-              const isBlockedByAdminCancel = myAdminCancelCount > 2;
-              const canAccept =
-                (isMember || isStaff) &&
-                order.status === 'Pending' &&
-                !order.acceptedById &&
-                !isBlockedByAdminCancel;
-              const canCompleteForm =
-                isAcceptedByMe &&
-                (order.status === 'Accepted' || (order.status === 'Submitted' && order.allowResubmit));
               const canDeleteOrder =
                 isAdmin || (isStaff && order.status !== 'Completed' && !order.rewardGranted);
-              const assignedUserRecord = members.find(m => m.id === (order.acceptedById || order.assignedMemberId));
-              const canReclaimOrder =
-                !order.rewardGranted &&
-                !order.isSold &&
-                (order.status === 'Accepted' || order.status === 'Submitted') &&
-                Boolean(order.acceptedById || order.assignedMemberId) &&
-                (isAdmin || (isStaff && (isAcceptedByMe || !assignedUserRecord || assignedUserRecord.role === 'member')));
-              const canMarkAsSold =
-                isAdmin &&
-                (order.status === 'Accepted' || order.status === 'Submitted') &&
-                !order.isSold &&
-                !order.rewardGranted &&
-                Boolean(order.acceptedById);
+              const rState = getResponseReviewState(order);
+              const rMeta = getResponseButtonMeta(rState);
 
               return (
-                <div
+                <article
                   key={order._id}
-                  className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col justify-between hover:shadow-md transition-shadow"
+                  data-testid={`member-order-card-${order.orderCode}`}
+                  className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col hover:shadow-md transition-shadow"
                 >
-                  <div>
-                    {/* Card Header */}
-                    <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
-                      <div>
-                        <span className="text-xs font-extrabold text-[#711612] tracking-wide">{order.orderCode}</span>
-                        <div className="text-[11px] text-slate-400">{formatDateTime(order.createdAt)}</div>
-                        {order.lastEditedAt && (
-                          <div className="text-[10px] text-amber-700 font-semibold mt-0.5" data-testid={`last-edited-${order.orderCode}`}>
-                            Last Edited: {formatDateTime(order.lastEditedAt)}
-                            {order.lastEditedByName ? ` · ${order.lastEditedByName}` : ''}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                        {order.isSold && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-emerald-300 bg-emerald-100 text-emerald-800 text-[11px] font-extrabold">
-                            <BadgeCheck className="w-3.5 h-3.5 text-emerald-700" />
-                            <span>Sold</span>
-                          </span>
-                        )}
-                        <span className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${getStatusBadgeClass(order.status)}`}>
-                          {order.status}
+                  {/* 1. Fixed-Height Header: Order ID, Creation Date/Time, Status Badge, Edit & Delete icons ONLY */}
+                  <div
+                    data-testid={`member-order-card-header-${order.orderCode}`}
+                    className="h-[60px] shrink-0 px-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-xs font-extrabold text-[#711612] tracking-wide font-mono truncate">
+                          {order.orderCode}
                         </span>
-                        {canEditRequest && (
-                          <button
-                            type="button"
-                            onClick={() => openEditRequestModal(order)}
-                            data-testid={`edit-request-btn-${order.orderCode}`}
-                            className="p-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-[#711612] text-[#711612] hover:text-white transition"
-                            title="Edit Request"
-                            aria-label="Edit Request"
+                        {Array.isArray(order.voiceInstructions) && order.voiceInstructions.length > 0 && (
+                          <span
+                            data-testid={`voice-badge-${order.orderCode}`}
+                            title={`${order.voiceInstructions.length} voice instruction${order.voiceInstructions.length === 1 ? '' : 's'}`}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-50 border border-[#D4AF37]/50 text-[#711612] text-[10px] font-bold flex-shrink-0"
                           >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        {isAdmin && (order.lastEditedAt || (Array.isArray(order.editHistory) && order.editHistory.length > 0)) && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditHistory(order)}
-                            data-testid={`edit-history-btn-${order.orderCode}`}
-                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-800 text-slate-600 hover:text-white transition"
-                            title="View Edit History"
-                            aria-label="View Edit History"
-                          >
-                            <History className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        {canDeleteOrder && (
-                          <button
-                            type="button"
-                            onClick={() => setDeleteOrderTarget(order)}
-                            className="p-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
-                            title="Delete Order"
-                            aria-label="Delete Order"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Standardized 1:1 Square Responsive Image Preview (450x450 desktop reference, object-fit: contain, #F5F6F8) */}
-                    <MemberOrderImagePreview
-                      src={order.photo}
-                      alt={order.productName || order.orderCode}
-                      onClick={order.photo ? () => setPreviewImage(order.photo) : undefined}
-                    />
-                    {Array.isArray(order.additionalPhotos) && order.additionalPhotos.length > 0 && (
-                      <div className="px-3 py-2 bg-[#F5F6F8] border-b border-slate-200 flex items-center gap-2 overflow-x-auto">
-                        {order.additionalPhotos.map((imgSrc, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => setPreviewImage(imgSrc)}
-                            className="w-12 h-12 rounded-lg border border-slate-200 bg-white overflow-hidden flex-shrink-0 flex items-center justify-center hover:border-[#711612] transition"
-                            title={`View image ${idx + 2}`}
-                          >
-                            <img src={imgSrc} alt={`${order.orderCode} #${idx + 2}`} className="w-full h-full object-contain" />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Original Order Body: Photo, Product Details, Link, Note */}
-                    <div className="p-5 space-y-3 text-xs">
-                      {order.requestUpdatedFlag && (
-                        <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-semibold flex items-center gap-1.5">
-                          <AlertCircle className="w-3.5 h-3.5 text-amber-700 flex-shrink-0" />
-                          <span>Request updated — please review the latest request details.</span>
-                        </div>
-                      )}
-                      {(order.productName || order.specifications || (order.quantity && order.quantity > 1)) && (
-                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-                          {order.productName && (
-                            <div dir="auto" className="font-bold text-slate-900 text-xs">
-                              {order.productName}
-                              {order.quantity && order.quantity > 1 && (
-                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-50 text-[#711612] border border-[#D4AF37]/40 text-[10px] font-bold">
-                                  Qty: {order.quantity}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                          {!order.productName && order.quantity && order.quantity > 1 && (
-                            <div className="text-[11px] font-bold text-slate-700">Quantity: {order.quantity}</div>
-                          )}
-                          {order.specifications && (
-                            <div dir="auto" className="text-[11px] text-slate-600 whitespace-pre-wrap">
-                              {order.specifications}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      {order.link && (
-                        <div>
-                          <div className="text-[10px] font-bold uppercase text-slate-400 mb-1">Website Link</div>
-                          <a
-                            href={order.link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 text-[#711612] hover:underline font-semibold break-all"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5 flex-shrink-0" />
-                            <span>{order.link}</span>
-                          </a>
-                        </div>
-                      )}
-
-                      {order.note && (
-                        <div>
-                          <div className="text-[10px] font-bold uppercase text-slate-400 mb-1">Note / Instructions</div>
-                          <p className="text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-200 whitespace-pre-wrap leading-relaxed">
-                            {order.note}
-                          </p>
-                        </div>
-                      )}
-
-                      {/* Admin & Staff Customer Contact Info (Name, WhatsApp Phone, Social Media) */}
-                      {isAdminOrStaff && (order.contactName || order.contactPhone || order.socialMediaLink) && (
-                        <div className="p-3 rounded-lg bg-emerald-50/60 border border-emerald-200 space-y-1.5">
-                          <div className="text-[10px] font-bold uppercase text-emerald-800 tracking-wide">
-                            Customer Contact Details
-                          </div>
-                          {order.contactName && (
-                            <div className="flex items-center gap-1.5 text-slate-800 font-semibold">
-                              <User className="w-3.5 h-3.5 text-slate-500 flex-shrink-0" />
-                              <span>{order.contactName}</span>
-                            </div>
-                          )}
-                          {order.contactPhone && (
-                            <div>
-                              <a
-                                href={buildWhatsAppUrl(order.contactPhone)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 text-emerald-700 hover:text-emerald-900 hover:underline font-bold"
-                                title="Open in WhatsApp"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                                <span>{order.contactPhone}</span>
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
-                                  WhatsApp
-                                </span>
-                              </a>
-                            </div>
-                          )}
-                          {order.socialMediaLink && (
-                            <div>
-                              <a
-                                href={formatExternalUrl(order.socialMediaLink)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 text-[#711612] hover:underline font-semibold break-all"
-                              >
-                                <Globe className="w-3.5 h-3.5 flex-shrink-0" />
-                                <span>{order.socialMediaLink}</span>
-                              </a>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Admin & Staff Original Assignment Info */}
-                      {isAdminOrStaff && (
-                        <div className="p-3 rounded-lg bg-[#EBEAE8]/60 border border-slate-200 space-y-1">
-                          <div>
-                            <span className="font-bold text-slate-700">Assigned Member:</span>{' '}
-                            {order.assignedMemberName ? (
-                              <>
-                                <span className="text-slate-900 font-semibold">{order.assignedMemberName}</span>{' '}
-                                <span className="text-slate-500">({order.assignedMemberEmail})</span>
-                              </>
-                            ) : (
-                              <span className="text-amber-700 font-semibold">Open to all members</span>
-                            )}
-                          </div>
-                          {order.createdByName && (
-                            <div className="text-[11px] text-slate-500">
-                              Created by {order.createdByName} ({order.createdByRole})
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Acceptance Info */}
-                      {order.acceptedByName && (
-                        <div className="flex items-center gap-2 text-blue-800 bg-blue-50 border border-blue-200 px-3 py-2 rounded-lg font-semibold">
-                          <UserCheck className="w-4 h-4 text-blue-600 flex-shrink-0" />
-                          <span>Accepted by {order.acceptedByName}</span>
-                        </div>
-                      )}
-
-                      {/* Submitted Order Form Details */}
-                      {order.submittedForm && (
-                        <div className="border border-purple-200 bg-purple-50/50 rounded-xl p-3.5 space-y-2">
-                          <div className="flex items-center justify-between gap-2 flex-wrap border-b border-purple-200/70 pb-1.5">
-                            <span className="font-bold text-purple-900 flex items-center gap-1.5">
-                              <FileCheck className="w-4 h-4 text-purple-600" />
-                              <span>Submitted Order Form</span>
-                              {order.submissionUpdatedFlag && (
-                                <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[9.5px] font-bold">
-                                  Updated
-                                </span>
-                              )}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              {order.submittedAt && (
-                                <span className="text-[10px] text-purple-700">{formatDateTime(order.submittedAt)}</span>
-                              )}
-                              {canEditSubmission && (
-                                <button
-                                  type="button"
-                                  onClick={() => openCompletionFormModal(order, true)}
-                                  data-testid={`edit-submission-btn-${order.orderCode}`}
-                                  className="px-2 py-1 rounded-md bg-white hover:bg-purple-700 text-purple-800 hover:text-white border border-purple-300 text-[10.5px] font-bold inline-flex items-center gap-1 transition"
-                                >
-                                  <Pencil className="w-3 h-3" />
-                                  <span>Edit Submission</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                          {order.submissionUpdatedFlag && isAdmin && (
-                            <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10.5px] font-semibold">
-                              Member submission updated — please review the revised information before approving.
-                            </div>
-                          )}
-                          {order.submittedForm.price !== undefined ? (
-                            <div className="space-y-2">
-                              <div className="grid grid-cols-3 gap-2 text-[11px] text-slate-700">
-                                <div className="bg-white rounded-lg p-2 border border-purple-100">
-                                  <span className="block text-[10px] font-bold text-slate-400 uppercase">Price</span>
-                                  <span className="font-extrabold text-slate-900">{order.submittedForm.price}</span>
-                                </div>
-                                <div className="bg-white rounded-lg p-2 border border-purple-100">
-                                  <span className="block text-[10px] font-bold text-slate-400 uppercase">Weight</span>
-                                  <span className="font-extrabold text-slate-900">{order.submittedForm.weight}</span>
-                                </div>
-                                <div className="bg-white rounded-lg p-2 border border-purple-100">
-                                  <span className="block text-[10px] font-bold text-slate-400 uppercase">CBM</span>
-                                  <span className="font-extrabold text-slate-900">{order.submittedForm.cbm}</span>
-                                </div>
-                              </div>
-                              {(order.submittedForm.supplierName || order.submittedForm.supplierLink || order.submittedForm.shippingInfo || order.submittedForm.specifications) && (
-                                <div className="bg-white rounded-lg p-2.5 border border-purple-100 text-[11px] text-slate-700 space-y-1">
-                                  {order.submittedForm.supplierName && (
-                                    <div><span className="font-bold text-slate-500">Supplier:</span> {order.submittedForm.supplierName}</div>
-                                  )}
-                                  {order.submittedForm.supplierLink && (
-                                    <div>
-                                      <span className="font-bold text-slate-500">Supplier Link:</span>{' '}
-                                      <a
-                                        href={formatExternalUrl(order.submittedForm.supplierLink)}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-[#711612] hover:underline break-all font-semibold"
-                                      >
-                                        {order.submittedForm.supplierLink}
-                                      </a>
-                                    </div>
-                                  )}
-                                  {order.submittedForm.shippingInfo && (
-                                    <div dir="auto"><span className="font-bold text-slate-500">Shipping:</span> {order.submittedForm.shippingInfo}</div>
-                                  )}
-                                  {order.submittedForm.specifications && (
-                                    <div dir="auto" className="whitespace-pre-wrap"><span className="font-bold text-slate-500">Specs:</span> {order.submittedForm.specifications}</div>
-                                  )}
-                                </div>
-                              )}
-                              {order.submittedForm.note && (
-                                <div dir="auto" className="bg-white rounded-lg p-2.5 border border-purple-100 text-[11px] text-slate-700 whitespace-pre-wrap">
-                                  <span className="block text-[10px] font-bold text-slate-400 uppercase mb-0.5">Note</span>
-                                  {order.submittedForm.note}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-slate-700">
-                              <div><span className="font-bold">Customer:</span> {order.submittedForm.customerName}</div>
-                              <div><span className="font-bold">Phone:</span> {order.submittedForm.customerPhone}</div>
-                              <div className="col-span-2"><span className="font-bold">Product:</span> {order.submittedForm.productTitle}</div>
-                              <div><span className="font-bold">Qty:</span> {order.submittedForm.quantity}</div>
-                              <div><span className="font-bold">Amount:</span> {order.submittedForm.amount} {order.submittedForm.currency}</div>
-                              {order.submittedForm.trackingCode && (
-                                <div className="col-span-2"><span className="font-bold">Tracking:</span> {order.submittedForm.trackingCode}</div>
-                              )}
-                              {order.submittedForm.deliveryAddress && (
-                                <div className="col-span-2"><span className="font-bold">Address:</span> {order.submittedForm.deliveryAddress}</div>
-                              )}
-                              <div className="col-span-2">
-                                <span className="font-bold">Details:</span> {order.submittedForm.completionNotes}
-                              </div>
-                            </div>
-                          )}
-                          {order.submittedForm.proofImage && (
-                            <button
-                              type="button"
-                              onClick={() => setPreviewImage(order.submittedForm?.proofImage || null)}
-                              className="text-[11px] font-bold text-purple-800 underline"
-                            >
-                              View Attached Proof Image
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Sold Sale Confirmation Info (Preserves original Accepted status & assignment) */}
-                      {order.isSold && (
-                        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
-                          <div className="flex items-center justify-between font-bold">
-                            <span className="flex items-center gap-1.5">
-                              <BadgeCheck className="w-4 h-4 text-emerald-600" />
-                              <span>Sold &amp; Reward Credited</span>
-                            </span>
-                            <span className="text-emerald-700">
-                              +{(order.soldRewardAmount ?? order.rewardAmount ?? 0).toLocaleString()} IQD
-                            </span>
-                          </div>
-                          {order.soldAt && (
-                            <div className="text-[11px] text-emerald-800">
-                              Sale Confirmed: {formatDateTime(order.soldAt)}
-                            </div>
-                          )}
-                          {isAdminOrStaff && order.soldByName && (
-                            <div className="text-[11px] text-emerald-700">Confirmed by {order.soldByName}</div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Completion / Cancellation Footer Info */}
-                      {order.status === 'Completed' && (
-                        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 space-y-1">
-                          <div className="flex items-center justify-between font-bold">
-                            <span className="flex items-center gap-1.5">
-                              <Award className="w-4 h-4 text-emerald-600" />
-                              <span>Completed & Rewarded</span>
-                            </span>
-                            <span>+{(order.rewardAmount ?? rewardPerOrder).toLocaleString()} IQD</span>
-                          </div>
-                          {order.completedAt && (
-                            <div className="text-[11px]">Completed: {formatDateTime(order.completedAt)}</div>
-                          )}
-                          {isAdminOrStaff && order.reviewedByName && (
-                            <div className="text-[11px]">Approved by {order.reviewedByName}</div>
-                          )}
-                        </div>
-                      )}
-
-                      {order.status === 'Cancelled' && (
-                        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 space-y-1">
-                          <div className="font-bold">Order Cancelled (0 IQD)</div>
-                          {order.cancelledAt && (
-                            <div className="text-[11px]">Cancelled: {formatDateTime(order.cancelledAt)}</div>
-                          )}
-                          {order.cancellationReason && (
-                            <div className="text-[11px]">Reason: {order.cancellationReason}</div>
-                          )}
-                        </div>
-                      )}
-
-                      {order.adminReleaseNote && (
-                        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 space-y-1">
-                          <div className="font-bold text-[11px]">
-                            Cancelled from {order.adminReleasedFromMemberName || 'Member'}
-                            {order.adminReleasedByName ? ` by ${order.adminReleasedByName}` : ''}
-                          </div>
-                          {order.adminReleasedAt && (
-                            <div className="text-[10px] text-amber-700">{formatDateTime(order.adminReleasedAt)}</div>
-                          )}
-                          <div dir="auto" className="text-[11px] whitespace-pre-wrap">
-                            <span className="font-semibold">Note:</span> {order.adminReleaseNote}
-                          </div>
-                        </div>
-                      )}
-
-                      {order.reclaimNote && (
-                        <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 space-y-1">
-                          <div className="font-bold text-[11px]">
-                            Reclaimed from {order.reclaimedFromMemberName || 'Assignee'}
-                            {order.reclaimedByName ? ` by ${order.reclaimedByName}` : ''}
-                          </div>
-                          {order.reclaimedAt && (
-                            <div className="text-[10px] text-indigo-700">{formatDateTime(order.reclaimedAt)}</div>
-                          )}
-                          <div dir="auto" className="text-[11px] whitespace-pre-wrap">
-                            <span className="font-semibold">Reason:</span> {order.reclaimNote}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Card Footer Action Buttons */}
-                  <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2">
-                    {/* Accept Action (Member or Staff only — Admin creates/manages orders and cannot accept) */}
-                    {(isMember || isStaff) && order.status === 'Pending' && (
-                      <div className="w-full space-y-1.5">
-                        <button
-                          type="button"
-                          disabled={!canAccept || acceptingId === order._id || isAcceptedByOther || isBlockedByAdminCancel}
-                          onClick={() => handleAcceptOrder(order)}
-                          className="w-full py-2.5 px-4 bg-[#711612] hover:bg-[#57100d] text-white text-xs font-bold rounded-lg shadow transition disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                        >
-                          <CheckCircle2 className="w-4 h-4 text-[#D4AF37]" />
-                          <span>
-                            {acceptingId === order._id
-                              ? 'Accepting...'
-                              : isBlockedByAdminCancel
-                                ? 'Re-Accept Limit Reached'
-                                : isAcceptedByOther
-                                  ? 'Already Accepted'
-                                  : reacceptsRemaining !== null
-                                    ? `Accept (${reacceptsRemaining} ${reacceptsRemaining === 1 ? 'try' : 'tries'} left)`
-                                    : 'Accept Order'}
+                            <Mic className="w-2.5 h-2.5" />
+                            <span>{order.voiceInstructions.length}</span>
                           </span>
-                        </button>
-                        {isBlockedByAdminCancel && (
-                          <div className="text-[11px] text-center text-red-600 font-semibold">
-                            Admin cancelled this order from you and you used your 2 re-accept chances.
-                          </div>
                         )}
                       </div>
-                    )}
-
-                    {/* Assigned Owner Actions (Member, Staff, or Admin who accepted the order) */}
-                    {canCompleteForm && order.status === 'Accepted' && (
-                      <div className="w-full grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openCompletionFormModal(order)}
-                          className="py-2.5 px-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow transition flex items-center justify-center gap-1.5"
-                        >
-                          <FileCheck className="w-4 h-4 flex-shrink-0" />
-                          <span>Complete Order Form</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setReleaseTarget(order)}
-                          className="py-2.5 px-3 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg shadow transition flex items-center justify-center gap-1.5"
-                        >
-                          <XCircle className="w-4 h-4 flex-shrink-0" />
-                          <span>Cancel</span>
-                        </button>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        {formatDateTime(order.createdAt)}
                       </div>
-                    )}
-
-                    {canCompleteForm && order.status === 'Submitted' && (
-                      <button
-                        type="button"
-                        onClick={() => openCompletionFormModal(order)}
-                        className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow transition flex items-center justify-center gap-2"
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[10.5px] font-bold whitespace-nowrap ${getStatusBadgeClass(order.status)}`}
                       >
-                        <FileCheck className="w-4 h-4" />
-                        <span>Edit & Resubmit Form</span>
-                      </button>
-                    )}
-
-                    {!isAdmin && order.status === 'Submitted' && !order.allowResubmit && (
-                      <div className="w-full text-center text-[11px] font-semibold text-slate-500 flex items-center justify-center gap-1.5 py-1">
-                        <Lock className="w-3.5 h-3.5" />
-                        <span>Submitted &mdash; awaiting Admin sale approval</span>
-                      </div>
-                    )}
-
-                    {/* Admin Sale Approval & Review Actions (ONLY Admin confirms sale & credits commission) */}
-                    {isAdmin && order.status === 'Submitted' && !order.isSold && (
-                      <div className="w-full space-y-2">
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setCompleteTarget(order)}
-                            className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow flex items-center justify-center gap-1.5 transition"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>Done</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCancelReason('');
-                              setCancelTarget(order);
-                            }}
-                            className="py-2.5 px-3 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg shadow flex items-center justify-center gap-1.5 transition"
-                          >
-                            <XCircle className="w-4 h-4" />
-                            <span>Cancelled</span>
-                          </button>
-                        </div>
+                        {order.status}
+                      </span>
+                      {isAdminOrStaff && isOrderEligibleForReminder(order) && (
                         <button
                           type="button"
-                          onClick={() => handleAllowResubmit(order, !order.allowResubmit)}
-                          className="w-full py-1.5 px-3 border border-slate-300 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold rounded-lg flex items-center justify-center gap-1.5 transition"
+                          onClick={() => setReminderTarget(order)}
+                          data-testid={`send-reminder-btn-${order.orderCode}`}
+                          className="p-1.5 rounded-lg border border-amber-300 bg-amber-100 hover:bg-amber-500 text-amber-700 hover:text-white transition"
+                          title="Send Reminder"
+                          aria-label="Send Reminder"
                         >
-                          {order.allowResubmit ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-                          <span>{order.allowResubmit ? 'Lock Member Editing' : 'Allow Member to Edit Form'}</span>
+                          <Bell className="w-3.5 h-3.5" />
                         </button>
-                      </div>
-                    )}
-
-                    {/* Staff Review Controls on Submitted orders (can unlock edit or cancel, NOT approve commission) */}
-                    {isStaff && order.status === 'Submitted' && (
-                      <div className="w-full flex flex-wrap items-center justify-end gap-2">
+                      )}
+                      {canEditRequest && (
                         <button
                           type="button"
-                          onClick={() => handleAllowResubmit(order, !order.allowResubmit)}
-                          className="py-1.5 px-3 border border-slate-300 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold rounded-lg flex items-center justify-center gap-1.5 transition"
+                          onClick={() => openEditRequestModal(order)}
+                          data-testid={`edit-request-btn-${order.orderCode}`}
+                          className="p-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-[#711612] text-[#711612] hover:text-white transition"
+                          title="Edit Request"
+                          aria-label="Edit Request"
                         >
-                          {order.allowResubmit ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-                          <span>{order.allowResubmit ? 'Lock Editing' : 'Allow Edit'}</span>
+                          <Pencil className="w-3.5 h-3.5" />
                         </button>
+                      )}
+                      {canDeleteOrder && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setCancelReason('');
-                            setCancelTarget(order);
-                          }}
-                          className="py-1.5 px-3 border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition"
+                          onClick={() => setDeleteOrderTarget(order)}
+                          data-testid={`delete-order-btn-${order.orderCode}`}
+                          className="p-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
+                          title="Delete Order"
+                          aria-label="Delete Order"
                         >
-                          <XCircle className="w-3.5 h-3.5" />
-                          <span>Cancel Order</span>
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                      </div>
-                    )}
-
-                    {(canMarkAsSold ||
-                      canReclaimOrder ||
-                      (isAdminOrStaff && order.status === 'Accepted' && !isAcceptedByMe) ||
-                      (isAdminOrStaff && (order.status === 'Pending' || order.status === 'Accepted'))) && (
-                      <div className="w-full grid grid-cols-2 gap-2.5 overflow-visible">
-                        {/* Mark as Sold (Admin ONLY — credits current Member Reward Rate once & sends Message A) */}
-                        {financialsOn && canMarkAsSold && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMarkSoldError('');
-                              setMarkSoldTarget(order);
-                            }}
-                            className="w-full min-w-0 box-border py-2 px-3 border border-emerald-300 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm inline-flex items-center justify-center gap-1.5 text-center leading-snug whitespace-normal transition"
-                          >
-                            <BadgeCheck className="w-3.5 h-3.5 text-white flex-shrink-0" />
-                            <span>Mark as Sold</span>
-                          </button>
-                        )}
-
-                        {/* Reclaim / Reassign Order (Admin & Authorized Staff) */}
-                        {canReclaimOrder && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReclaimNote('');
-                              setReclaimTargetMemberId('');
-                              setReclaimError('');
-                              setReclaimTarget(order);
-                            }}
-                            className="w-full min-w-0 box-border py-2 px-3 border border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 text-center leading-snug whitespace-normal transition"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5 text-indigo-700 flex-shrink-0" />
-                            <span>Reclaim Order</span>
-                          </button>
-                        )}
-
-                        {isAdminOrStaff && order.status === 'Accepted' && !isAcceptedByMe && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAdminReleaseNote('');
-                              setAdminReleaseError('');
-                              setAdminReleaseTarget(order);
-                            }}
-                            className="w-full min-w-0 box-border py-2 px-3 border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 text-center leading-snug whitespace-normal transition"
-                          >
-                            <XCircle className="w-3.5 h-3.5 text-amber-700 flex-shrink-0" />
-                            <span>Cancel from Member</span>
-                          </button>
-                        )}
-
-                        {isAdminOrStaff && (order.status === 'Pending' || order.status === 'Accepted') && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCancelReason('');
-                              setCancelTarget(order);
-                            }}
-                            className="w-full min-w-0 box-border py-2 px-3 border border-red-200 bg-white text-red-600 hover:bg-red-50 text-xs font-bold rounded-lg inline-flex items-center justify-center gap-1.5 text-center leading-snug whitespace-normal transition"
-                          >
-                            <XCircle className="w-3.5 h-3.5 flex-shrink-0" />
-                            <span>Cancel Order</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
-                </div>
+
+                  {/* 2. Square 1:1 Image Preview (original aspect ratio preserved, click to enlarge) */}
+                  <MemberOrderImagePreview
+                    src={order.photo}
+                    alt={order.productName || order.orderCode}
+                    onClick={order.photo ? () => setPreviewImage(order.photo) : undefined}
+                  />
+
+                  {/* 3. Fixed-Height Footer: Single Full-Width Dynamic Action Button */}
+                  <div
+                    data-testid={`member-order-card-footer-${order.orderCode}`}
+                    className="h-[60px] shrink-0 px-3.5 bg-slate-50 border-t border-slate-200 flex items-center"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openOrderDetails(order)}
+                      data-testid={`member-order-details-btn-${order.orderCode}`}
+                      data-review-state={rState}
+                      className={`w-full h-[40px] px-4 text-xs font-bold rounded-lg shadow-sm flex items-center justify-center gap-2 transition ${rMeta.buttonClass}`}
+                    >
+                      {rState === 'reviewed' ? (
+                        <CheckCheck className="w-4 h-4 flex-shrink-0" />
+                      ) : rState === 'submitted' || rState === 'updated' ? (
+                        <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                      ) : (
+                        <Eye className="w-4 h-4 text-[#D4AF37] flex-shrink-0" />
+                      )}
+                      <span>{rMeta.label}</span>
+                    </button>
+                  </div>
+                </article>
               );
             })}
           </div>
@@ -1714,6 +1252,11 @@ export const MembersOrdersView: React.FC = () => {
                     className="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:border-[#711612]"
                   />
                 </div>
+
+                <VoiceRecorderSection
+                  pendingNotes={pendingVoiceNotes}
+                  onChangePending={setPendingVoiceNotes}
+                />
 
                 <div className="pt-2 flex justify-end gap-2">
                   <button
@@ -2374,6 +1917,15 @@ export const MembersOrdersView: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* Manual Task Reminder Confirmation Modal */}
+        <MemberOrderReminderModal
+          order={reminderTarget}
+          onClose={() => setReminderTarget(null)}
+          onSent={() => {
+            loadData();
+          }}
+        />
 
         {/* Image Preview Lightbox */}
         {previewImage && (

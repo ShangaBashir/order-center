@@ -1,7 +1,15 @@
 import mongoose from 'mongoose';
 
-export type MemberOrderNotificationStatus = 'pending' | 'sent' | 'failed' | 'skipped';
+export type MemberOrderNotificationStatus = 'pending' | 'queued' | 'sent' | 'delivered' | 'failed' | 'skipped';
 export type MemberOrderNotificationChannel = 'linked_whatsapp' | 'whatsapp_cloud' | 'none';
+export type MemberOrderNotificationType =
+  | 'new_order'
+  | 'task_reminder'
+  | 'order_request_updated'
+  | 'task_reassigned_new'
+  | 'task_reassigned_previous'
+  | 'submission_updated'
+  | 'admin_activity';
 
 export interface IMemberOrderWhatsAppLog {
   _id?: string;
@@ -13,6 +21,12 @@ export interface IMemberOrderWhatsAppLog {
   recipientPhone: string;
   channel: MemberOrderNotificationChannel;
   status: MemberOrderNotificationStatus;
+  notificationType?: MemberOrderNotificationType | string;
+  messageContent?: string;
+  adminId?: string;
+  adminName?: string;
+  failureReason?: string;
+  retryCount?: number;
   whatsappMessageId: string;
   senderPhone: string;
   templateName: string;
@@ -39,10 +53,16 @@ const memberOrderWhatsAppLogSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['pending', 'sent', 'failed', 'skipped'],
+      enum: ['pending', 'queued', 'sent', 'delivered', 'failed', 'skipped'],
       default: 'pending',
       index: true,
     },
+    notificationType: { type: String, default: 'new_order', index: true },
+    messageContent: { type: String, default: '' },
+    adminId: { type: String, default: '' },
+    adminName: { type: String, default: '' },
+    failureReason: { type: String, default: '' },
+    retryCount: { type: Number, default: 0 },
     whatsappMessageId: { type: String, default: '' },
     senderPhone: { type: String, default: '' },
     templateName: { type: String, default: '' },

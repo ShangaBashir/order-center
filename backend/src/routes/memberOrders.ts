@@ -1,4 +1,5 @@
-import { Router, Response } from 'express';
+import express, { Router, Response } from 'express';
+import fs from 'fs';
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import MemberOrder from '../models/MemberOrder';
@@ -13,7 +14,7 @@ const requireMembersFinancials = async (_req: any, res: any, next: any) => {
   if (!(await isFeatureOn('membersFinancials'))) return sendFeatureDisabled(res, 'membersFinancials');
   next();
 };
-import { memberStore, MemberOrderData, MemberSettingsData, MemberTransactionData } from '../memberStore';
+import { memberStore, MemberOrderData, MemberOrderVoiceInstruction, MemberSettingsData, MemberTransactionData } from '../memberStore';
 import { memberRealtimeHub } from '../memberRealtime';
 import { findDashboardAccountById, listDashboardAccounts } from './members';
 import {
@@ -26,10 +27,18 @@ import {
 import {
   notifyActiveMembersOnNewOrder,
   notifyAssignedMemberOnOrderRequestUpdated,
+  notifyAssignedMemberOnVoiceInstructionsUpdated,
+  notifyMemberOnTaskReassigned,
   notifyAdminOnTaskAccepted,
   notifyAdminOnTaskResponseSubmitted,
   notifyAdminOnTaskResponseUpdated,
   getRecentMemberActivityNotificationLogs,
+  buildMemberTaskReminderMessage,
+  formatElapsedTime,
+  formatMemberWhatsAppPhone,
+  getOrderNotificationHistory,
+  retryMemberOrderNotification,
+  sendManualMemberTaskReminder,
   MemberOrderWhatsAppSummary,
 } from '../services/memberOrderNotificationService';
 import {
@@ -39,6 +48,31 @@ import {
   notifyMemberFullBalancePaid,
   MemberFinancialWhatsAppResult,
 } from '../services/memberFinancialNotificationService';
+
+import {
+  ALLOWED_VOICE_MIME_TYPES,
+  buildSafeVoiceFilename,
+  deleteVoiceFileSafe,
+  MAX_VOICE_DURATION_SECONDS,
+  MAX_VOICE_FILE_SIZE_MB,
+  MAX_VOICE_SIZE_BYTES,
+  normalizeVoiceMimeType,
+  resolveVoiceFilePath,
+  writeVoiceBuffer,
+} from '../utils/voiceStorage';
+
+const rawAudioParser = express.raw({
+  type: (req) => {
+    const ct = String(req.headers['content-type'] || '').toLowerCase();
+    return (
+      ct.startsWith('audio/') ||
+      ct.startsWith('video/webm') ||
+      ct.startsWith('video/mp4') ||
+      ct.startsWith('application/octet-stream')
+    );
+  },
+  limit: `${MAX_VOICE_FILE_SIZE_MB + 2}mb`,
+});
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
@@ -63,6 +97,7 @@ async function getLiveMemberSettings(): Promise<MemberSettingsData> {
       notifyOnTaskAccepted: doc.notifyOnTaskAccepted !== false,
       notifyOnTaskResponseSubmitted: doc.notifyOnTaskResponseSubmitted !== false,
       notifyOnTaskResponseUpdated: doc.notifyOnTaskResponseUpdated !== false,
+      reminderCooldownMinutes: normalizeCooldownMinutes(doc.reminderCooldownMinutes),
       pendingEmailVerification: doc.pendingEmailVerification
         ? {
             email: doc.pendingEmailVerification.email,
@@ -86,6 +121,7 @@ async function persistMemberSettings(patch: Partial<MemberSettingsData>): Promis
     if (patch.notifyOnTaskAccepted !== undefined) updateDoc.notifyOnTaskAccepted = Boolean(patch.notifyOnTaskAccepted);
     if (patch.notifyOnTaskResponseSubmitted !== undefined) updateDoc.notifyOnTaskResponseSubmitted = Boolean(patch.notifyOnTaskResponseSubmitted);
     if (patch.notifyOnTaskResponseUpdated !== undefined) updateDoc.notifyOnTaskResponseUpdated = Boolean(patch.notifyOnTaskResponseUpdated);
+    if (patch.reminderCooldownMinutes !== undefined) updateDoc.reminderCooldownMinutes = normalizeCooldownMinutes(patch.reminderCooldownMinutes);
     if (patch.updatedBy !== undefined) updateDoc.updatedBy = patch.updatedBy;
     if (patch.pendingEmailVerification !== undefined) {
       updateDoc.pendingEmailVerification = patch.pendingEmailVerification
@@ -158,6 +194,8 @@ const sanitizeOrderForRole = (order: any, role: string) => {
     createdByRole,
     reviewedById,
     reviewedByName,
+    responseReviewedById,
+    responseReviewedByName,
     activityLog,
     editHistory,
     contactName,
@@ -211,6 +249,35 @@ function buildPublicMemberOrderUrl(req: AuthRequest, orderCode: string): string 
   const originHeader = String(req.get('origin') || '').trim().replace(/\/+$/, '');
   const base = envBase || originHeader || 'https://ordercenteriq.com';
   return `${base}/admin/members/orders?search=${encodeURIComponent(orderCode)}`;
+}
+
+function buildDirectMemberOrderTaskUrl(req: AuthRequest, orderIdOrCode: string): string {
+  const envBase = String(process.env.FRONTEND_URL || process.env.PUBLIC_SITE_URL || '').trim().replace(/\/+$/, '');
+  const originHeader = String(req.get('origin') || '').trim().replace(/\/+$/, '');
+  const base = envBase || originHeader || 'https://ordercenteriq.com';
+  return `${base}/admin/members/orders/${encodeURIComponent(orderIdOrCode)}`;
+}
+
+function isOrderEligibleForReminder(order: any): boolean {
+  if (!order) return false;
+  const hasOwner = Boolean(order.acceptedById || order.assignedMemberId);
+  if (!hasOwner) return false;
+  if (order.submittedForm) return false;
+  if (order.isSold || order.rewardGranted) return false;
+  const status = String(order.status || '');
+  return status === 'Pending' || status === 'Accepted';
+}
+
+function normalizeCooldownMinutes(raw: any): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return 30;
+  return Math.min(1440, Math.round(n));
+}
+
+async function loadOrderByIdOrCode(rawId: string): Promise<any> {
+  return isDbConnected()
+    ? await MemberOrder.findOne(orderIdFilter(rawId)).lean()
+    : memberStore.getOrderById(rawId);
 }
 
 const isFinishedStatus = (status?: string) => status === 'Completed' || status === 'Cancelled';
@@ -1181,6 +1248,16 @@ router.get('/reward-rate', requireDashboardRoles('admin', 'staff', 'member'), as
   }
 });
 
+// 2b. GET /api/member-orders/voice-config - Voice recording/upload limits (Admin, Staff, Member)
+router.get('/voice-config', requireDashboardRoles('admin', 'staff', 'member'), (_req: AuthRequest, res: Response) => {
+  return res.json({
+    maxDurationSeconds: MAX_VOICE_DURATION_SECONDS,
+    maxSizeMb: MAX_VOICE_FILE_SIZE_MB,
+    maxSizeBytes: MAX_VOICE_SIZE_BYTES,
+    allowedMimeTypes: ALLOWED_VOICE_MIME_TYPES,
+  });
+});
+
 // 2c. GET /api/member-orders/settings - Read Members Settings (Admin & Staff only)
 router.get('/settings', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
   try {
@@ -1196,6 +1273,7 @@ router.get('/settings', requireDashboardRoles('admin', 'staff'), async (req: Aut
       notifyOnTaskAccepted: settings.notifyOnTaskAccepted !== false,
       notifyOnTaskResponseSubmitted: settings.notifyOnTaskResponseSubmitted !== false,
       notifyOnTaskResponseUpdated: settings.notifyOnTaskResponseUpdated !== false,
+      reminderCooldownMinutes: normalizeCooldownMinutes(settings.reminderCooldownMinutes),
       pendingVerificationEmail: isPendingValid ? pending?.email || '' : '',
       smtpConfigured: smtpCfg.configured,
       updatedBy: settings.updatedBy || '',
@@ -1396,6 +1474,30 @@ router.get('/activity-notification-logs', requireDashboardRoles('admin'), async 
     return res.json({ logs });
   } catch (err: any) {
     return res.status(500).json({ message: 'Failed to load activity notification logs: ' + err.message });
+  }
+});
+
+// 2j. PUT /api/member-orders/settings/reminder-cooldown - Configure per-task reminder cooldown (Admin ONLY)
+router.put('/settings/reminder-cooldown', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const minutes = Number(req.body?.reminderCooldownMinutes);
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 1440) {
+      return res.status(400).json({ message: 'Reminder cooldown must be between 1 and 1440 minutes.' });
+    }
+    const cleanMinutes = Math.round(minutes);
+    const updated = await persistMemberSettings({
+      reminderCooldownMinutes: cleanMinutes,
+      updatedBy: String(req.user?.name || req.user?.email || 'Admin'),
+    });
+    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [], {
+      type: 'MEMBER_SETTINGS_UPDATED',
+    });
+    return res.json({
+      reminderCooldownMinutes: normalizeCooldownMinutes(updated.reminderCooldownMinutes),
+      message: `Reminder cooldown updated to ${cleanMinutes} minute${cleanMinutes === 1 ? '' : 's'}.`,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ message: 'Failed to update reminder cooldown: ' + err.message });
   }
 });
 
@@ -1609,7 +1711,7 @@ router.post('/', requireDashboardRoles('admin', 'staff'), async (req: AuthReques
         order: { _id: created._id, orderCode: created.orderCode, status: created.status },
       });
     } else {
-      memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff', 'member'], [], {
+    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff', 'member'], [], {
         type: 'MEMBER_ORDER_CREATED',
         orderId: String(created._id),
         order: { _id: created._id, orderCode: created.orderCode, status: created.status },
@@ -2135,6 +2237,27 @@ router.post('/:id/reclaim', requireDashboardRoles('admin', 'staff'), async (req:
       }
     );
 
+    // Notify previous and newly assigned members on actual reassignment (non-blocking)
+    if (currentOwnerId !== (targetAccount?.id || '')) {
+      const prevAcc = currentOwnerId ? await findDashboardAccountById(currentOwnerId) : null;
+      const newAcc = targetAccount?.id ? await findDashboardAccountById(targetAccount.id) : null;
+      notifyMemberOnTaskReassigned({
+        orderId: String(updated._id),
+        orderCode: String(updated.orderCode),
+        productName: String(updated.productName || ''),
+        adminId: actorId,
+        adminName: actorName,
+        reassignedAt: now,
+        taskUrl: buildDirectMemberOrderTaskUrl(req, String(updated._id)),
+        previousMember: currentOwnerId
+          ? { id: currentOwnerId, name: currentOwnerName || prevAcc?.name || 'Member', phone: prevAcc?.phone || '' }
+          : null,
+        newMember: targetAccount
+          ? { id: targetAccount.id, name: targetAccount.name, phone: newAcc?.phone || '' }
+          : null,
+      }).catch((e) => console.error('Reassignment notification error:', e));
+    }
+
     return res.json(updated);
   } catch (err: any) {
     if (err?.message === 'RECLAIM_CONFLICT') {
@@ -2232,6 +2355,14 @@ router.post('/:id/submit', requireDashboardRoles('staff', 'member'), async (req:
         return res.status(400).json({ message: 'Please accept the order before submitting the completion form.' });
       }
 
+      const wasAlreadySubmitted = Boolean(existing.submittedForm || existing.responseSubmittedAt || existing.submittedAt);
+      const nextReviewState = wasAlreadySubmitted ? 'updated' : 'submitted';
+      const firstSubmittedAtDate = existing.responseSubmittedAt
+        ? new Date(existing.responseSubmittedAt)
+        : existing.submittedAt
+          ? new Date(existing.submittedAt)
+          : new Date(now);
+
       updated = await MemberOrder.findOneAndUpdate(
         { _id: existing._id },
         {
@@ -2240,6 +2371,18 @@ router.post('/:id/submit', requireDashboardRoles('staff', 'member'), async (req:
             submittedAt: new Date(now),
             status: 'Submitted',
             allowResubmit: false,
+            responseReviewState: nextReviewState,
+            responseSubmittedAt: firstSubmittedAtDate,
+            ...(wasAlreadySubmitted
+              ? {
+                  responseUpdatedAt: new Date(now),
+                  submissionUpdatedFlag: true,
+                  submissionUpdatedAt: new Date(now),
+                }
+              : {}),
+            responseReviewedAt: null,
+            responseReviewedById: '',
+            responseReviewedByName: '',
           },
           $push: { activityLog: activity },
         },
@@ -2261,12 +2404,28 @@ router.post('/:id/submit', requireDashboardRoles('staff', 'member'), async (req:
         return res.status(400).json({ message: 'Please accept the order before submitting the completion form.' });
       }
 
+      const wasAlreadySubmitted = Boolean(existing.submittedForm || existing.responseSubmittedAt || existing.submittedAt);
+      const nextReviewState = wasAlreadySubmitted ? 'updated' : 'submitted';
+      const firstSubmittedAtIso = existing.responseSubmittedAt || existing.submittedAt || now;
+
       updated = memberStore.updateOrder(existing._id, (ord) => ({
         ...ord,
         submittedForm,
         submittedAt: now,
         status: 'Submitted',
         allowResubmit: false,
+        responseReviewState: nextReviewState,
+        responseSubmittedAt: firstSubmittedAtIso,
+        ...(wasAlreadySubmitted
+          ? {
+              responseUpdatedAt: now,
+              submissionUpdatedFlag: true,
+              submissionUpdatedAt: now,
+            }
+          : {}),
+        responseReviewedAt: null,
+        responseReviewedById: '',
+        responseReviewedByName: '',
         activityLog: [...(ord.activityLog || []), activity],
       }));
     }
@@ -2458,7 +2617,8 @@ router.put('/:id/request', requireDashboardRoles('admin', 'staff'), async (req: 
       const shouldNotifyMember =
         hasAssignedMember &&
         isMaterialForMember &&
-        (existing.status === 'Accepted' || existing.status === 'Submitted');
+        (existing.status === 'Pending' || existing.status === 'Accepted' || existing.status === 'Submitted') &&
+        !isFinalized;
 
       const editEntry = {
         id: `MEDIT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
@@ -2579,10 +2739,13 @@ router.put('/:id/request', requireDashboardRoles('admin', 'staff'), async (req: 
       }
     );
 
-    // Trigger WhatsApp notification to assigned member when an accepted/submitted request changes
+    // Trigger WhatsApp notification to assigned/accepting member when a task changes
     let notificationResult: any = null;
     if (result.shouldNotifyMember && assignedId) {
       const assignedAcc = await findDashboardAccountById(assignedId);
+      const updatedAtIso = String(updatedOrder.lastEditedAt || new Date().toISOString());
+      const prevVals = result.editEntry?.previousValues || {};
+      const nextVals = result.editEntry?.updatedValues || {};
       notificationResult = await notifyAssignedMemberOnOrderRequestUpdated({
         orderId: String(updatedOrder._id),
         orderCode: String(updatedOrder.orderCode),
@@ -2590,9 +2753,40 @@ router.put('/:id/request', requireDashboardRoles('admin', 'staff'), async (req: 
         memberId: assignedId,
         memberName: updatedOrder.acceptedByName || updatedOrder.assignedMemberName || assignedAcc?.name || 'Member',
         memberPhone: assignedAcc?.phone || '',
+        adminId: actorId,
+        adminName: actorName,
+        productName: String(updatedOrder.productName || ''),
+        productLink: String(updatedOrder.link || ''),
         modifiedFields: result.modifiedFields,
-        memberOrderUrl: buildPublicMemberOrderUrl(req, String(updatedOrder.orderCode)),
+        previousValues: prevVals,
+        updatedValues: nextVals,
+        updatedAt: updatedAtIso,
+        memberOrderUrl: buildDirectMemberOrderTaskUrl(req, String(updatedOrder._id)),
       });
+
+      const notifActivity = {
+        action: notificationResult.sent
+          ? 'ORDER_UPDATE_NOTIFIED'
+          : notificationResult.duplicate
+            ? 'ORDER_UPDATE_NOTIFICATION_DEDUPED'
+            : 'ORDER_UPDATE_NOTIFICATION_FAILED',
+        status: updatedOrder.status,
+        actorId,
+        actorName,
+        actorRole,
+        note: notificationResult.sent
+          ? `WhatsApp update notification sent to ${updatedOrder.acceptedByName || updatedOrder.assignedMemberName || 'member'} (${result.modifiedFields.join(', ')})`
+          : notificationResult.error || 'Update notification could not be delivered.',
+        timestamp: new Date().toISOString(),
+      };
+      if (isDbConnected()) {
+        await MemberOrder.updateOne({ _id: updatedOrder._id }, { $push: { activityLog: notifActivity } });
+      } else {
+        memberStore.updateOrder(updatedOrder._id, (ord: MemberOrderData) => ({
+          ...ord,
+          activityLog: [...(ord.activityLog || []), notifActivity],
+        }));
+      }
     }
 
     return res.json({
@@ -2801,7 +2995,17 @@ router.put('/:id/submission', requireDashboardRoles('admin', 'staff', 'member'),
         lastEditedByName: actorName,
         lastEditedByRole: actorRole,
         lastEditedTarget: 'submission',
-        ...(flagForAdminReview ? { submissionUpdatedFlag: true, submissionUpdatedAt: nowIso } : {}),
+        ...(flagForAdminReview
+          ? {
+              submissionUpdatedFlag: true,
+              submissionUpdatedAt: nowIso,
+              responseReviewState: 'updated',
+              responseUpdatedAt: nowIso,
+              responseReviewedAt: null,
+              responseReviewedById: '',
+              responseReviewedByName: '',
+            }
+          : {}),
       };
 
       let updated: any;
@@ -2812,7 +3016,13 @@ router.put('/:id/submission', requireDashboardRoles('admin', 'staff', 'member'),
             $set: {
               ...patch,
               lastEditedAt: new Date(nowIso),
-              ...(flagForAdminReview ? { submissionUpdatedAt: new Date(nowIso) } : {}),
+              ...(flagForAdminReview
+                ? {
+                    submissionUpdatedAt: new Date(nowIso),
+                    responseUpdatedAt: new Date(nowIso),
+                    responseReviewedAt: null,
+                  }
+                : {}),
             },
             $push: {
               editHistory: { $each: [{ ...editEntry, editedAt: new Date(nowIso) }], $position: 0, $slice: 200 },
@@ -3537,6 +3747,785 @@ router.post('/:id/cancel', requireDashboardRoles('admin', 'staff'), async (req: 
   }
 });
 
+// GET /api/member-orders/:id/reminders - Reminder eligibility, preview, cooldown, and notification history (Admin & Staff)
+router.get('/:id/reminders', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    const order: any = await loadOrderByIdOrCode(rawId);
+    if (!order) {
+      return res.status(404).json({ message: 'Member order not found.' });
+    }
+
+    const settings = await getLiveMemberSettings();
+    const cooldownMinutes = normalizeCooldownMinutes(settings.reminderCooldownMinutes);
+    const eligible = isOrderEligibleForReminder(order);
+    const ownerId = String(order.acceptedById || order.assignedMemberId || '');
+    const ownerAcc = ownerId ? await findDashboardAccountById(ownerId) : null;
+    const memberName = String(order.acceptedByName || order.assignedMemberName || ownerAcc?.name || 'Member');
+    const rawPhone = String(ownerAcc?.phone || '');
+    const phoneCheck = formatMemberWhatsAppPhone(rawPhone);
+    const assignedAt = order.acceptedAt || order.createdAt;
+    const elapsedTime = formatElapsedTime(assignedAt);
+    const taskUrl = buildDirectMemberOrderTaskUrl(req, String(order._id));
+
+    const messagePreview = buildMemberTaskReminderMessage({
+      companyName: 'Order Center',
+      memberName,
+      orderCode: String(order.orderCode),
+      productName: String(order.productName || ''),
+      specifications: String(order.specifications || ''),
+      quantity: Number(order.quantity || 1),
+      productLink: String(order.link || ''),
+      taskUrl,
+      assignedAt,
+      elapsedTime,
+      instructions: String(order.note || ''),
+    });
+
+    const history = await getOrderNotificationHistory(String(order._id), String(order.orderCode));
+    const reminderLogs = history.filter((l) => (l.notificationType || '') === 'task_reminder');
+    const sentReminders = reminderLogs.filter((l) => l.status === 'sent' || l.status === 'delivered');
+    const lastReminder = sentReminders[0] || reminderLogs[0] || null;
+
+    let cooldownRemainingSeconds = 0;
+    if (sentReminders.length > 0) {
+      const lastSentMs = new Date(sentReminders[0].sentAt || sentReminders[0].createdAt || 0).getTime();
+      if (Number.isFinite(lastSentMs) && lastSentMs > 0) {
+        const expiresAtMs = lastSentMs + cooldownMinutes * 60 * 1000;
+        cooldownRemainingSeconds = Math.max(0, Math.ceil((expiresAtMs - Date.now()) / 1000));
+      }
+    }
+
+    return res.json({
+      orderId: String(order._id),
+      orderCode: String(order.orderCode),
+      eligible,
+      member: {
+        id: ownerId,
+        name: memberName,
+        phone: rawPhone,
+        phoneValid: phoneCheck.ok,
+        phoneError: phoneCheck.ok ? '' : phoneCheck.message,
+      },
+      productName: String(order.productName || ''),
+      quantity: Number(order.quantity || 1),
+      assignedAt,
+      elapsedTime,
+      taskUrl,
+      messagePreview,
+      cooldownMinutes,
+      cooldownRemainingSeconds,
+      canSendNow: eligible && cooldownRemainingSeconds === 0 && phoneCheck.ok,
+      totalRemindersSent: sentReminders.length,
+      lastReminderAt: lastReminder ? (lastReminder.sentAt || lastReminder.createdAt || null) : null,
+      lastReminderByName: lastReminder?.adminName || '',
+      history,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ message: 'Failed to load reminder info: ' + err.message });
+  }
+});
+
+// POST /api/member-orders/:id/send-reminder - Manually send WhatsApp task reminder (Admin & Staff)
+router.post('/:id/send-reminder', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    const actorId = String(req.user?.id || '');
+    const actorName = String(req.user?.name || req.user?.email || 'Admin');
+    const actorRole = getEffectiveRole(req.user);
+    const customMessage = String(req.body?.customMessage || '').trim().slice(0, 800);
+    const clientRequestId = String(req.body?.clientRequestId || '').trim();
+
+    const order: any = await loadOrderByIdOrCode(rawId);
+    if (!order) {
+      return res.status(404).json({ message: 'Member order not found.' });
+    }
+    if (!isOrderEligibleForReminder(order)) {
+      return res.status(400).json({
+        message: 'Reminders can only be sent for active assigned/accepted orders that have not been submitted yet.',
+      });
+    }
+
+    const ownerId = String(order.acceptedById || order.assignedMemberId || '');
+    const ownerAcc = ownerId ? await findDashboardAccountById(ownerId) : null;
+    if (!ownerId || !ownerAcc) {
+      return res.status(400).json({ message: 'Responsible member account could not be found.' });
+    }
+
+    const settings = await getLiveMemberSettings();
+    const cooldownMinutes = normalizeCooldownMinutes(settings.reminderCooldownMinutes);
+    const history = await getOrderNotificationHistory(String(order._id), String(order.orderCode));
+    const sentReminders = history.filter(
+      (l) => (l.notificationType || '') === 'task_reminder' && (l.status === 'sent' || l.status === 'delivered')
+    );
+    if (sentReminders.length > 0) {
+      const lastSentMs = new Date(sentReminders[0].sentAt || sentReminders[0].createdAt || 0).getTime();
+      if (Number.isFinite(lastSentMs) && lastSentMs > 0) {
+        const remainingSec = Math.ceil((lastSentMs + cooldownMinutes * 60 * 1000 - Date.now()) / 1000);
+        if (remainingSec > 0) {
+          const remainingMin = Math.ceil(remainingSec / 60);
+          return res.status(429).json({
+            code: 'REMINDER_COOLDOWN',
+            cooldownRemainingSeconds: remainingSec,
+            message: `Reminder cooldown active. Please wait ${remainingMin} more minute${remainingMin === 1 ? '' : 's'} before reminding again.`,
+          });
+        }
+      }
+    }
+
+    const assignedAt = order.acceptedAt || order.createdAt;
+    const elapsedTime = formatElapsedTime(assignedAt);
+    const taskUrl = buildDirectMemberOrderTaskUrl(req, String(order._id));
+    const memberName = String(order.acceptedByName || order.assignedMemberName || ownerAcc.name || 'Member');
+    const messageText = buildMemberTaskReminderMessage({
+      companyName: 'Order Center',
+      memberName,
+      orderCode: String(order.orderCode),
+      productName: String(order.productName || ''),
+      specifications: String(order.specifications || ''),
+      quantity: Number(order.quantity || 1),
+      productLink: String(order.link || ''),
+      taskUrl,
+      assignedAt,
+      elapsedTime,
+      instructions: String(order.note || ''),
+      customMessage,
+    });
+
+    const result = await sendManualMemberTaskReminder({
+      orderId: String(order._id),
+      orderCode: String(order.orderCode),
+      memberId: ownerId,
+      memberName,
+      memberPhone: ownerAcc.phone || '',
+      adminId: actorId,
+      adminName: actorName,
+      messageText,
+      clientRequestId,
+    });
+
+    if (result.duplicate) {
+      return res.status(409).json({
+        code: 'DUPLICATE_REMINDER',
+        message: 'This reminder request has already been processed or is currently sending.',
+        result,
+      });
+    }
+
+    const activity = {
+      action: result.sent ? 'REMINDER_SENT' : 'REMINDER_FAILED',
+      status: String(order.status),
+      actorId,
+      actorName,
+      actorRole,
+      note: result.sent
+        ? `WhatsApp reminder sent to ${memberName}${customMessage ? ` — "${customMessage}"` : ''}`
+        : `WhatsApp reminder to ${memberName} failed: ${result.error || 'Unknown error'}`,
+      timestamp: new Date().toISOString(),
+    };
+
+    if (isDbConnected()) {
+      await MemberOrder.updateOne({ _id: order._id }, { $push: { activityLog: activity } });
+    } else {
+      memberStore.updateOrder(order._id, (ord: MemberOrderData) => ({
+        ...ord,
+        activityLog: [...(ord.activityLog || []), activity],
+      }));
+    }
+
+    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [], {
+      type: 'MEMBER_ORDER_UPDATED',
+      orderId: String(order._id),
+    });
+
+    if (!result.sent) {
+      return res.status(503).json({
+        code: 'WHATSAPP_DELIVERY_FAILED',
+        message: result.error || 'WhatsApp reminder could not be delivered.',
+        result,
+      });
+    }
+
+    return res.json({
+      message: `Reminder sent to ${memberName} via WhatsApp.`,
+      result,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ message: 'Failed to send reminder: ' + err.message });
+  }
+});
+
+// POST /api/member-orders/:id/notifications/:eventKey/retry - Retry failed notification (Admin & Staff)
+router.post('/:id/notifications/:eventKey/retry', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    const eventKey = String(req.params.eventKey || '').trim();
+    const actorId = String(req.user?.id || '');
+    const actorName = String(req.user?.name || req.user?.email || 'Admin');
+    const actorRole = getEffectiveRole(req.user);
+
+    const order: any = await loadOrderByIdOrCode(rawId);
+    if (!order) {
+      return res.status(404).json({ message: 'Member order not found.' });
+    }
+
+    const result = await retryMemberOrderNotification({
+      eventKey,
+      orderId: String(order._id),
+      orderCode: String(order.orderCode),
+      adminId: actorId,
+      adminName: actorName,
+    });
+    if (!result) {
+      return res.status(404).json({ message: 'Notification log entry not found.' });
+    }
+
+    const activity = {
+      action: result.sent ? 'NOTIFICATION_RETRY_SENT' : 'NOTIFICATION_RETRY_FAILED',
+      status: String(order.status),
+      actorId,
+      actorName,
+      actorRole,
+      note: result.sent
+        ? `Retried WhatsApp notification (${eventKey}) — sent successfully.`
+        : `Retried WhatsApp notification (${eventKey}) — failed: ${result.error || 'Unknown error'}`,
+      timestamp: new Date().toISOString(),
+    };
+    if (isDbConnected()) {
+      await MemberOrder.updateOne({ _id: order._id }, { $push: { activityLog: activity } });
+    } else {
+      memberStore.updateOrder(order._id, (ord: MemberOrderData) => ({
+        ...ord,
+        activityLog: [...(ord.activityLog || []), activity],
+      }));
+    }
+
+    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [], {
+      type: 'MEMBER_ORDER_UPDATED',
+      orderId: String(order._id),
+    });
+
+    if (!result.sent) {
+      return res.status(503).json({
+        code: 'WHATSAPP_DELIVERY_FAILED',
+        message: result.error || 'Retry failed: WhatsApp is unavailable.',
+        result,
+      });
+    }
+
+    return res.json({
+      message: 'Notification retried and sent successfully.',
+      result,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ message: 'Failed to retry notification: ' + err.message });
+  }
+});
+
+// ─── Voice Instructions Routes (Authenticated file storage, NEVER Base64 in DB) ───
+
+// POST /api/member-orders/:id/voice-notes - Upload or record a voice instruction (Admin & Staff only)
+router.post('/:id/voice-notes', requireDashboardRoles('admin', 'staff'), rawAudioParser, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    const actorId = String(req.user?.id || '');
+    const actorName = String(req.user?.name || req.user?.email || 'Admin');
+    const actorRole = getEffectiveRole(req.user);
+    const silent = String(req.query.silent || '') === '1';
+
+    const order: any = await loadOrderByIdOrCode(rawId);
+    if (!order) {
+      return res.status(404).json({ message: 'Member order not found.' });
+    }
+
+    const buffer: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buffer || buffer.length === 0) {
+      return res.status(400).json({ message: 'Empty audio recording or unsupported Content-Type.' });
+    }
+    if (buffer.length > MAX_VOICE_SIZE_BYTES) {
+      return res.status(413).json({
+        message: `Audio file exceeds the maximum allowed size of ${MAX_VOICE_FILE_SIZE_MB} MB.`,
+      });
+    }
+
+    const originalName = decodeURIComponent(String(req.headers['x-audio-filename'] || req.query.filename || 'voice-note'));
+    const mimeCheck = normalizeVoiceMimeType(String(req.headers['content-type'] || ''), originalName);
+    if (!mimeCheck) {
+      return res.status(400).json({
+        message: 'Unsupported audio format. Allowed formats: MP4/M4A, WebM, MP3, OGG, WAV, AAC, 3GP, FLAC.',
+      });
+    }
+
+    const rawDuration = Number(req.headers['x-audio-duration'] || req.query.duration || 0);
+    const durationSeconds = Number.isFinite(rawDuration) && rawDuration >= 0 ? Math.round(rawDuration * 10) / 10 : 0;
+    if (durationSeconds > MAX_VOICE_DURATION_SECONDS + 2) {
+      return res.status(400).json({
+        message: `Recording exceeds the maximum allowed duration of ${Math.round(MAX_VOICE_DURATION_SECONDS / 60)} minutes.`,
+      });
+    }
+
+    const { noteId, filename } = buildSafeVoiceFilename(String(order.orderCode || order._id), mimeCheck.extension);
+    writeVoiceBuffer(filename, buffer);
+
+    const nowIso = new Date().toISOString();
+    const voiceNote: MemberOrderVoiceInstruction = {
+      id: noteId,
+      orderId: String(order._id),
+      orderCode: String(order.orderCode || ''),
+      filename,
+      originalName: originalName.slice(0, 120),
+      mimeType: mimeCheck.mimeType,
+      extension: mimeCheck.extension,
+      sizeBytes: buffer.length,
+      durationSeconds,
+      uploadedById: actorId,
+      uploadedByName: actorName,
+      uploadedByRole: actorRole,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const activity = {
+      action: 'VOICE_INSTRUCTION_ADDED',
+      status: String(order.status),
+      actorId,
+      actorName,
+      actorRole,
+      note: `Voice instruction added (${Math.round(durationSeconds)}s, ${(buffer.length / 1024).toFixed(0)} KB) by ${actorName}`,
+      timestamp: nowIso,
+    };
+
+    let updated: any;
+    if (isDbConnected()) {
+      updated = await MemberOrder.findOneAndUpdate(
+        { _id: order._id },
+        { $push: { voiceInstructions: voiceNote, activityLog: activity } },
+        { new: true }
+      ).lean();
+    } else {
+      updated = memberStore.updateOrder(order._id, (ord: MemberOrderData) => ({
+        ...ord,
+        voiceInstructions: [...(ord.voiceInstructions || []), voiceNote],
+        activityLog: [...(ord.activityLog || []), activity],
+      }));
+    }
+
+    memberRealtimeHub.sendToRolesAndUsers(
+      ['admin', 'staff'],
+      [String(order.acceptedById || ''), String(order.assignedMemberId || '')].filter(Boolean),
+      {
+        type: 'MEMBER_ORDER_UPDATED',
+        orderId: String(order._id),
+        order: { _id: order._id, orderCode: order.orderCode, status: order.status },
+      }
+    );
+
+    // Notify assigned/accepting member via existing WhatsApp integration (unless batch-uploading during brand-new creation)
+    const assignedId = String(order.acceptedById || order.assignedMemberId || '');
+    let notification: any = null;
+    if (!silent && assignedId && order.status !== 'Completed' && order.status !== 'Cancelled') {
+      const assignedAcc = await findDashboardAccountById(assignedId);
+      notification = await notifyAssignedMemberOnVoiceInstructionsUpdated({
+        orderId: String(order._id),
+        orderCode: String(order.orderCode),
+        voiceNoteId: noteId,
+        action: 'added',
+        memberId: assignedId,
+        memberName: order.acceptedByName || order.assignedMemberName || assignedAcc?.name || 'Member',
+        memberPhone: assignedAcc?.phone || '',
+        adminId: actorId,
+        adminName: actorName,
+        productName: String(order.productName || ''),
+        taskUrl: buildDirectMemberOrderTaskUrl(req, String(order._id)),
+      });
+    }
+
+    return res.status(201).json({
+      message: 'Voice instruction saved.',
+      voiceNote,
+      notification,
+      order: sanitizeOrderForRole(updated, actorRole),
+    });
+  } catch (err: any) {
+    console.error('Error uploading voice instruction:', err);
+    return res.status(500).json({ message: 'Failed to save voice instruction: ' + err.message });
+  }
+});
+
+// PUT /api/member-orders/:id/voice-notes/:noteId - Replace an existing voice instruction (Admin & Staff only)
+router.put('/:id/voice-notes/:noteId', requireDashboardRoles('admin', 'staff'), rawAudioParser, async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    const noteId = String(req.params.noteId || '').trim();
+    const actorId = String(req.user?.id || '');
+    const actorName = String(req.user?.name || req.user?.email || 'Admin');
+    const actorRole = getEffectiveRole(req.user);
+
+    const order: any = await loadOrderByIdOrCode(rawId);
+    if (!order) return res.status(404).json({ message: 'Member order not found.' });
+
+    const existingList: MemberOrderVoiceInstruction[] = Array.isArray(order.voiceInstructions) ? order.voiceInstructions : [];
+    const oldNote = existingList.find((v) => v.id === noteId);
+    if (!oldNote) return res.status(404).json({ message: 'Voice instruction not found.' });
+
+    const buffer: Buffer | null = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buffer || buffer.length === 0) {
+      return res.status(400).json({ message: 'Empty audio recording or unsupported Content-Type.' });
+    }
+    if (buffer.length > MAX_VOICE_SIZE_BYTES) {
+      return res.status(413).json({
+        message: `Audio file exceeds the maximum allowed size of ${MAX_VOICE_FILE_SIZE_MB} MB.`,
+      });
+    }
+
+    const originalName = decodeURIComponent(String(req.headers['x-audio-filename'] || req.query.filename || oldNote.originalName || 'voice-note'));
+    const mimeCheck = normalizeVoiceMimeType(String(req.headers['content-type'] || ''), originalName);
+    if (!mimeCheck) {
+      return res.status(400).json({ message: 'Unsupported audio format.' });
+    }
+
+    const rawDuration = Number(req.headers['x-audio-duration'] || req.query.duration || 0);
+    const durationSeconds = Number.isFinite(rawDuration) && rawDuration >= 0 ? Math.round(rawDuration * 10) / 10 : 0;
+    if (durationSeconds > MAX_VOICE_DURATION_SECONDS + 2) {
+      return res.status(400).json({
+        message: `Recording exceeds the maximum allowed duration of ${Math.round(MAX_VOICE_DURATION_SECONDS / 60)} minutes.`,
+      });
+    }
+
+    const { filename: newFilename } = buildSafeVoiceFilename(String(order.orderCode || order._id), mimeCheck.extension);
+    writeVoiceBuffer(newFilename, buffer);
+
+    const nowIso = new Date().toISOString();
+    const replacedNote: MemberOrderVoiceInstruction = {
+      ...oldNote,
+      filename: newFilename,
+      originalName: originalName.slice(0, 120),
+      mimeType: mimeCheck.mimeType,
+      extension: mimeCheck.extension,
+      sizeBytes: buffer.length,
+      durationSeconds,
+      uploadedById: actorId,
+      uploadedByName: actorName,
+      uploadedByRole: actorRole,
+      updatedAt: nowIso,
+    };
+
+    const nextList = existingList.map((v) => (v.id === noteId ? replacedNote : v));
+    const activity = {
+      action: 'VOICE_INSTRUCTION_REPLACED',
+      status: String(order.status),
+      actorId,
+      actorName,
+      actorRole,
+      note: `Voice instruction replaced (${Math.round(durationSeconds)}s) by ${actorName}`,
+      timestamp: nowIso,
+    };
+
+    let updated: any;
+    if (isDbConnected()) {
+      updated = await MemberOrder.findOneAndUpdate(
+        { _id: order._id },
+        { $set: { voiceInstructions: nextList }, $push: { activityLog: activity } },
+        { new: true }
+      ).lean();
+    } else {
+      updated = memberStore.updateOrder(order._id, (ord: MemberOrderData) => ({
+        ...ord,
+        voiceInstructions: nextList,
+        activityLog: [...(ord.activityLog || []), activity],
+      }));
+    }
+
+    deleteVoiceFileSafe(oldNote.filename);
+
+    memberRealtimeHub.sendToRolesAndUsers(
+      ['admin', 'staff'],
+      [String(order.acceptedById || ''), String(order.assignedMemberId || '')].filter(Boolean),
+      { type: 'MEMBER_ORDER_UPDATED', orderId: String(order._id) }
+    );
+
+    const assignedId = String(order.acceptedById || order.assignedMemberId || '');
+    let notification: any = null;
+    if (assignedId && order.status !== 'Completed' && order.status !== 'Cancelled') {
+      const assignedAcc = await findDashboardAccountById(assignedId);
+      notification = await notifyAssignedMemberOnVoiceInstructionsUpdated({
+        orderId: String(order._id),
+        orderCode: String(order.orderCode),
+        voiceNoteId: noteId,
+        action: 'replaced',
+        memberId: assignedId,
+        memberName: order.acceptedByName || order.assignedMemberName || assignedAcc?.name || 'Member',
+        memberPhone: assignedAcc?.phone || '',
+        adminId: actorId,
+        adminName: actorName,
+        productName: String(order.productName || ''),
+        taskUrl: buildDirectMemberOrderTaskUrl(req, String(order._id)),
+      });
+    }
+
+    return res.json({
+      message: 'Voice instruction replaced.',
+      voiceNote: replacedNote,
+      notification,
+      order: sanitizeOrderForRole(updated, actorRole),
+    });
+  } catch (err: any) {
+    console.error('Error replacing voice instruction:', err);
+    return res.status(500).json({ message: 'Failed to replace voice instruction: ' + err.message });
+  }
+});
+
+// DELETE /api/member-orders/:id/voice-notes/:noteId - Remove a voice instruction (Admin & Staff only)
+router.delete('/:id/voice-notes/:noteId', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    const noteId = String(req.params.noteId || '').trim();
+    const actorId = String(req.user?.id || '');
+    const actorName = String(req.user?.name || req.user?.email || 'Admin');
+    const actorRole = getEffectiveRole(req.user);
+
+    const order: any = await loadOrderByIdOrCode(rawId);
+    if (!order) return res.status(404).json({ message: 'Member order not found.' });
+
+    const existingList: MemberOrderVoiceInstruction[] = Array.isArray(order.voiceInstructions) ? order.voiceInstructions : [];
+    const target = existingList.find((v) => v.id === noteId);
+    if (!target) return res.status(404).json({ message: 'Voice instruction not found.' });
+
+    const nextList = existingList.filter((v) => v.id !== noteId);
+    const nowIso = new Date().toISOString();
+    const activity = {
+      action: 'VOICE_INSTRUCTION_REMOVED',
+      status: String(order.status),
+      actorId,
+      actorName,
+      actorRole,
+      note: `Voice instruction removed by ${actorName}`,
+      timestamp: nowIso,
+    };
+
+    let updated: any;
+    if (isDbConnected()) {
+      updated = await MemberOrder.findOneAndUpdate(
+        { _id: order._id },
+        { $set: { voiceInstructions: nextList }, $push: { activityLog: activity } },
+        { new: true }
+      ).lean();
+    } else {
+      updated = memberStore.updateOrder(order._id, (ord: MemberOrderData) => ({
+        ...ord,
+        voiceInstructions: nextList,
+        activityLog: [...(ord.activityLog || []), activity],
+      }));
+    }
+
+    deleteVoiceFileSafe(target.filename);
+
+    memberRealtimeHub.sendToRolesAndUsers(
+      ['admin', 'staff'],
+      [String(order.acceptedById || ''), String(order.assignedMemberId || '')].filter(Boolean),
+      { type: 'MEMBER_ORDER_UPDATED', orderId: String(order._id) }
+    );
+
+    const assignedId = String(order.acceptedById || order.assignedMemberId || '');
+    let notification: any = null;
+    if (assignedId && order.status !== 'Completed' && order.status !== 'Cancelled') {
+      const assignedAcc = await findDashboardAccountById(assignedId);
+      notification = await notifyAssignedMemberOnVoiceInstructionsUpdated({
+        orderId: String(order._id),
+        orderCode: String(order.orderCode),
+        voiceNoteId: noteId,
+        action: 'removed',
+        memberId: assignedId,
+        memberName: order.acceptedByName || order.assignedMemberName || assignedAcc?.name || 'Member',
+        memberPhone: assignedAcc?.phone || '',
+        adminId: actorId,
+        adminName: actorName,
+        productName: String(order.productName || ''),
+        taskUrl: buildDirectMemberOrderTaskUrl(req, String(order._id)),
+      });
+    }
+
+    return res.json({
+      message: 'Voice instruction removed.',
+      notification,
+      order: sanitizeOrderForRole(updated, actorRole),
+    });
+  } catch (err: any) {
+    console.error('Error removing voice instruction:', err);
+    return res.status(500).json({ message: 'Failed to remove voice instruction: ' + err.message });
+  }
+});
+
+// GET /api/member-orders/:id/voice-notes/:noteId/audio - Authenticated audio streaming with HTTP Range support (Safari seeking!)
+router.get('/:id/voice-notes/:noteId/audio', requireDashboardRoles('admin', 'staff', 'member'), async (req: AuthRequest, res: Response) => {
+  try {
+    const role = getEffectiveRole(req.user);
+    const userId = String(req.user?.id || '');
+    const rawId = String(req.params.id || '').trim();
+    const noteId = String(req.params.noteId || '').trim();
+
+    const order: any = await loadOrderByIdOrCode(rawId);
+    if (!order) return res.status(404).json({ message: 'Order not found.' });
+
+    if (role === 'member') {
+      const isMine =
+        String(order.assignedMemberId) === userId ||
+        String(order.acceptedById) === userId ||
+        (order.status === 'Pending' && !order.assignedMemberId && !order.acceptedById);
+      if (!isMine) {
+        return res.status(403).json({ message: 'You do not have permission to access this voice instruction.' });
+      }
+    }
+
+    const list: MemberOrderVoiceInstruction[] = Array.isArray(order.voiceInstructions) ? order.voiceInstructions : [];
+    const note = list.find((v) => v.id === noteId);
+    if (!note) return res.status(404).json({ message: 'Voice instruction not found.' });
+
+    const filePath = resolveVoiceFilePath(note.filename);
+    if (!filePath || !fs.existsSync(filePath)) {
+      return res.status(404).json({ message: 'Voice audio file is missing on disk.' });
+    }
+
+    const stat = fs.statSync(filePath);
+    const totalSize = stat.size;
+    const contentType = note.mimeType || 'audio/webm';
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+
+    const range = req.headers.range;
+    if (range) {
+      const match = /bytes=(\d*)-(\d*)/.exec(range);
+      const start = match && match[1] ? parseInt(match[1], 10) : 0;
+      const end = match && match[2] ? Math.min(parseInt(match[2], 10), totalSize - 1) : totalSize - 1;
+      if (isNaN(start) || isNaN(end) || start > end || start >= totalSize) {
+        res.status(416).setHeader('Content-Range', `bytes */${totalSize}`);
+        return res.end();
+      }
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+      res.setHeader('Content-Length', String(end - start + 1));
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+
+    res.setHeader('Content-Length', String(totalSize));
+    fs.createReadStream(filePath).pipe(res);
+  } catch (err: any) {
+    return res.status(500).json({ message: 'Failed to stream voice instruction: ' + err.message });
+  }
+});
+
+// 3B. GET /api/member-orders/:id - Dedicated Member Order Details (RBAC scoped; NEVER auto-marks reviewed!)
+router.get('/:id', requireDashboardRoles('admin', 'staff', 'member'), async (req: AuthRequest, res: Response) => {
+  try {
+    const role = getEffectiveRole(req.user);
+    const userId = String(req.user?.id || '');
+    const rawId = String(req.params.id || '').trim();
+    if (!rawId) return res.status(400).json({ message: 'Order ID is required.' });
+
+    const existing: any = isDbConnected()
+      ? await MemberOrder.findOne(orderIdFilter(rawId)).lean()
+      : memberStore.getOrderById(rawId);
+
+    if (!existing) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+
+    if (role === 'member') {
+      const isMine =
+        String(existing.assignedMemberId) === userId ||
+        String(existing.acceptedById) === userId ||
+        (existing.status === 'Pending' && !existing.assignedMemberId && !existing.acceptedById);
+      if (!isMine) {
+        return res.status(403).json({ message: 'You do not have permission to view this order.' });
+      }
+    }
+
+    return res.json(sanitizeOrderForRole(existing, role));
+  } catch (err: any) {
+    return res.status(500).json({ message: 'Failed to load order details: ' + err.message });
+  }
+});
+
+// 8B. POST /api/member-orders/:id/mark-reviewed - Explicitly mark a submitted/updated member response as Reviewed (Main Admin ONLY)
+// Keeps review state strictly independent of order status, Completed/Sold state, and member commission!
+router.post('/:id/mark-reviewed', requireDashboardRoles('admin'), async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    const actorId = String(req.user?.id || 'admin_1');
+    const actorName = String(req.user?.name || req.user?.email || 'OrderCenter Admin');
+    const nowIso = new Date().toISOString();
+
+    const existing: any = isDbConnected()
+      ? await MemberOrder.findOne(orderIdFilter(rawId)).lean()
+      : memberStore.getOrderById(rawId);
+
+    if (!existing) {
+      return res.status(404).json({ message: 'Order not found.' });
+    }
+    if (!existing.submittedForm) {
+      return res.status(400).json({ message: 'No member response has been submitted for this order yet.' });
+    }
+
+    const activity = {
+      action: 'RESPONSE_REVIEWED',
+      status: existing.status,
+      actorId,
+      actorName,
+      actorRole: 'admin',
+      note: `Member response marked as reviewed by ${actorName}`,
+      timestamp: nowIso,
+    };
+
+    const updated: any = isDbConnected()
+      ? await MemberOrder.findOneAndUpdate(
+          { _id: existing._id },
+          {
+            $set: {
+              responseReviewState: 'reviewed',
+              responseReviewedAt: new Date(nowIso),
+              responseReviewedById: actorId,
+              responseReviewedByName: actorName,
+              submissionUpdatedFlag: false,
+            },
+            $push: { activityLog: activity },
+          },
+          { new: true }
+        ).lean()
+      : memberStore.updateOrder(existing._id, (ord) => ({
+          ...ord,
+          responseReviewState: 'reviewed',
+          responseReviewedAt: nowIso,
+          responseReviewedById: actorId,
+          responseReviewedByName: actorName,
+          submissionUpdatedFlag: false,
+          activityLog: [...(ord.activityLog || []), activity],
+        }));
+
+    memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff'], [], {
+      type: 'MEMBER_ORDER_REVIEWED',
+      orderId: String(updated._id),
+      order: {
+        _id: updated._id,
+        orderCode: updated.orderCode,
+        status: updated.status,
+        responseReviewState: 'reviewed',
+        responseReviewedAt: nowIso,
+        responseReviewedByName: actorName,
+      },
+    });
+
+    return res.json({
+      message: `Response for ${updated.orderCode} marked as reviewed.`,
+      order: sanitizeOrderForRole(updated, 'admin'),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ message: 'Failed to mark response as reviewed: ' + err.message });
+  }
+});
+
 // 10. DELETE /api/member-orders/:id - Admin & Staff only (Members get 403; Staff cannot delete Completed/rewarded orders)
 router.delete('/:id', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
   try {
@@ -3566,6 +4555,13 @@ router.delete('/:id', requireDashboardRoles('admin', 'staff'), async (req: AuthR
       deleted = memberStore.deleteOrder(rawId);
       if (!deleted) {
         return res.status(404).json({ message: 'Order not found.' });
+      }
+    }
+
+    // Delete associated voice instruction files cleanly from disk
+    if (Array.isArray(deleted.voiceInstructions)) {
+      for (const vn of deleted.voiceInstructions) {
+        deleteVoiceFileSafe(vn?.filename);
       }
     }
 

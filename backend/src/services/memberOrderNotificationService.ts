@@ -634,10 +634,149 @@ export interface MemberOrderUpdateNotificationResult {
   triggered: boolean;
   sent: boolean;
   duplicate?: boolean;
+  eventKey?: string;
+  status?: 'queued' | 'sent' | 'delivered' | 'failed';
   channel: MemberOrderNotificationChannel;
   recipientPhone?: string;
   messagePreview: string;
   error?: string;
+}
+
+const inFlightManualReminders = new Set<string>();
+
+const FIELD_LABELS: Record<string, string> = {
+  photo: 'Product Image',
+  additionalPhotos: 'Additional Images / Attachments',
+  productName: 'Product Name',
+  specifications: 'Specifications',
+  quantity: 'Quantity',
+  link: 'Product Website Link',
+  note: 'Notes & Instructions',
+  shippingMethod: 'Shipping Method',
+  deadline: 'Deadline',
+};
+
+export function formatElapsedTime(raw?: string | Date): string {
+  const d = raw instanceof Date ? raw : raw ? new Date(raw) : null;
+  if (!d || isNaN(d.getTime())) return '—';
+  const diffMs = Math.max(0, Date.now() - d.getTime());
+  const totalMinutes = Math.floor(diffMs / 60000);
+  if (totalMinutes < 1) return 'Less than 1 minute';
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? 'day' : 'days'}`);
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hour' : 'hours'}`);
+  if (days === 0 && minutes > 0) parts.push(`${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`);
+  return parts.join(' ');
+}
+
+export function buildMemberTaskReminderMessage(params: {
+  companyName?: string;
+  memberName: string;
+  orderCode: string;
+  productName?: string;
+  specifications?: string;
+  quantity?: number;
+  productLink?: string;
+  taskUrl: string;
+  assignedAt?: string | Date;
+  elapsedTime: string;
+  instructions?: string;
+  customMessage?: string;
+}): string {
+  const company = String(params.companyName || 'Order Center').trim();
+  const lines: string[] = [
+    `🔔 *${company} — Task Reminder*`,
+    '',
+    `Hello ${params.memberName || 'Member'},`,
+    '',
+    `This is a polite reminder that the requested pricing and product information for your assigned task have not yet been submitted.`,
+    '',
+    `📋 *Member Order ID:* ${params.orderCode}`,
+  ];
+
+  if (params.productName && String(params.productName).trim()) {
+    lines.push(`📦 *Product:* ${String(params.productName).trim()}`);
+  }
+  if (params.specifications && String(params.specifications).trim()) {
+    lines.push(`📝 *Description / Specs:* ${String(params.specifications).trim()}`);
+  }
+  if (params.quantity !== undefined && params.quantity !== null && Number(params.quantity) > 0) {
+    lines.push(`🔢 *Quantity:* ${params.quantity}`);
+  }
+  if (params.assignedAt) {
+    lines.push(`📅 *Assigned / Accepted:* ${formatMemberOrderCreatedDate(params.assignedAt)}`);
+  }
+  lines.push(`⏱️ *Time Elapsed:* ${params.elapsedTime}`);
+  if (params.productLink && String(params.productLink).trim()) {
+    lines.push(`🌐 *Product Link:* ${String(params.productLink).trim()}`);
+  }
+  if (params.instructions && String(params.instructions).trim()) {
+    lines.push('', `*Instructions:*`, String(params.instructions).trim());
+  }
+  if (params.customMessage && String(params.customMessage).trim()) {
+    lines.push('', `*Message from Admin:*`, String(params.customMessage).trim());
+  }
+
+  lines.push(
+    '',
+    'Please complete the task as soon as possible, or inform the admin if you are experiencing difficulties or waiting for a supplier response.',
+    '',
+    `🔗 *Open Assigned Task:* ${params.taskUrl}`
+  );
+  return lines.join('\n');
+}
+
+export function buildOrderRequestUpdatedWhatsAppMessage(params: {
+  memberName: string;
+  orderCode: string;
+  productName?: string;
+  adminName: string;
+  updatedAt?: string | Date;
+  modifiedFields: string[];
+  previousValues?: Record<string, any>;
+  updatedValues?: Record<string, any>;
+  productLink?: string;
+  taskUrl: string;
+}): string {
+  const safeFields = params.modifiedFields.filter((f) =>
+    ['photo', 'additionalPhotos', 'productName', 'specifications', 'quantity', 'link', 'note', 'shippingMethod', 'deadline'].includes(f)
+  );
+  const lines: string[] = [
+    '📝 *Order Center — Assigned Task Updated*',
+    '',
+    `Hello ${params.memberName || 'Member'},`,
+    '',
+    `Your assigned member order has been updated by *${params.adminName || 'Admin'}*.`,
+    '',
+    `📋 *Member Order ID:* ${params.orderCode}`,
+  ];
+  if (params.productName && String(params.productName).trim()) {
+    lines.push(`📦 *Product:* ${String(params.productName).trim()}`);
+  }
+  lines.push(`📅 *Updated At:* ${formatMemberOrderCreatedDate(params.updatedAt)}`);
+  lines.push('', '*Changed Fields:*');
+
+  for (const field of safeFields) {
+    const label = FIELD_LABELS[field] || field;
+    if (field === 'photo' || field === 'additionalPhotos') {
+      lines.push(`• *${label}:* Updated — please open the task page to view the latest image(s).`);
+      continue;
+    }
+    const prevVal = params.previousValues?.[field];
+    const nextVal = params.updatedValues?.[field];
+    const prevStr = prevVal === undefined || prevVal === null || String(prevVal).trim() === '' ? '(empty)' : String(prevVal).trim();
+    const nextStr = nextVal === undefined || nextVal === null || String(nextVal).trim() === '' ? '(empty)' : String(nextVal).trim();
+    lines.push(`• *${label}:* ${prevStr} → ${nextStr}`);
+  }
+
+  if (params.productLink && String(params.productLink).trim()) {
+    lines.push('', `🌐 *Current Product Link:* ${String(params.productLink).trim()}`);
+  }
+  lines.push('', `🔗 *Open Updated Task:* ${params.taskUrl}`);
+  return lines.join('\n');
 }
 
 async function sendSingleUpdateWhatsAppMessage(params: {
@@ -648,10 +787,16 @@ async function sendSingleUpdateWhatsAppMessage(params: {
   recipientName: string;
   recipientPhoneRaw?: string;
   messageText: string;
+  notificationType?: string;
+  adminId?: string;
+  adminName?: string;
+  triggeredBy?: string;
   isRetry?: boolean;
 }): Promise<MemberOrderUpdateNotificationResult> {
   const phoneCheck = formatMemberWhatsAppPhone(params.recipientPhoneRaw);
   const nowIso = new Date().toISOString();
+  const notifType = params.notificationType || 'order_request_updated';
+  const trigBy = params.triggeredBy || 'member_activity';
 
   if (!phoneCheck.ok) {
     if (!params.isRetry) {
@@ -664,20 +809,32 @@ async function sendSingleUpdateWhatsAppMessage(params: {
         recipientPhone: String(params.recipientPhoneRaw || ''),
         channel: 'none',
         status: 'failed',
+        notificationType: notifType,
+        messageContent: params.messageText,
+        adminId: params.adminId || '',
+        adminName: params.adminName || '',
+        failureReason: phoneCheck.message,
         whatsappMessageId: '',
         senderPhone: '',
         templateName: '',
         errorCode: 'INVALID_PHONE',
         errorMessage: phoneCheck.message,
-        triggeredBy: 'member_activity',
+        triggeredBy: trigBy,
         sentAt: '',
       });
     } else {
-      await updateLog(params.eventKey, { status: 'failed', errorCode: 'INVALID_PHONE', errorMessage: phoneCheck.message });
+      await updateLog(params.eventKey, {
+        status: 'failed',
+        errorCode: 'INVALID_PHONE',
+        errorMessage: phoneCheck.message,
+        failureReason: phoneCheck.message,
+      });
     }
     return {
       triggered: true,
       sent: false,
+      eventKey: params.eventKey,
+      status: 'failed',
       channel: 'none',
       messagePreview: params.messageText,
       error: phoneCheck.message,
@@ -698,13 +855,19 @@ async function sendSingleUpdateWhatsAppMessage(params: {
       memberName: params.recipientName,
       recipientPhone: phoneCheck.e164Digits,
       channel: 'none',
-      status: 'pending',
+      status: 'queued',
+      notificationType: notifType,
+      messageContent: params.messageText,
+      adminId: params.adminId || '',
+      adminName: params.adminName || '',
+      failureReason: '',
+      retryCount: 0,
       whatsappMessageId: '',
       senderPhone,
       templateName: '',
       errorCode: '',
       errorMessage: '',
-      triggeredBy: 'member_activity',
+      triggeredBy: trigBy,
       sentAt: '',
     });
 
@@ -713,6 +876,8 @@ async function sendSingleUpdateWhatsAppMessage(params: {
         triggered: true,
         sent: false,
         duplicate: true,
+        eventKey: params.eventKey,
+        status: 'queued',
         channel: 'none',
         recipientPhone: phoneCheck.e164Digits,
         messagePreview: params.messageText,
@@ -743,10 +908,13 @@ async function sendSingleUpdateWhatsAppMessage(params: {
           sentAt: new Date().toISOString(),
           errorCode: '',
           errorMessage: '',
+          failureReason: '',
         });
         return {
           triggered: true,
           sent: true,
+          eventKey: params.eventKey,
+          status: 'sent',
           channel: 'linked_whatsapp',
           recipientPhone: phoneCheck.e164Digits,
           messagePreview: params.messageText,
@@ -758,14 +926,75 @@ async function sendSingleUpdateWhatsAppMessage(params: {
         status: 'failed',
         errorCode: linkedRes.code,
         errorMessage: linkedRes.message,
+        failureReason: linkedRes.message,
       });
       return {
         triggered: true,
         sent: false,
+        eventKey: params.eventKey,
+        status: 'failed',
         channel: 'linked_whatsapp',
         recipientPhone: phoneCheck.e164Digits,
         messagePreview: params.messageText,
         error: linkedRes.message,
+      };
+    }
+
+    if (isWhatsAppCloudConfigured()) {
+      const cloudRes = await withTimeout(
+        sendViaWhatsAppCloudApi({
+          recipientPhone: phoneCheck.e164Digits,
+          orderNumber: params.orderCode,
+          createdAtFormatted: formatMemberOrderCreatedDate(nowIso),
+          memberOrderUrl: '',
+          text: params.messageText,
+        }),
+        SEND_TIMEOUT_MS,
+        {
+          ok: false as const,
+          code: 'WHATSAPP_SEND_TIMEOUT',
+          message: 'WhatsApp Cloud API notification timed out.',
+        }
+      );
+
+      if (cloudRes.ok) {
+        await updateLog(params.eventKey, {
+          channel: 'whatsapp_cloud',
+          status: 'sent',
+          whatsappMessageId: cloudRes.whatsappMessageId,
+          templateName: cloudRes.templateName,
+          sentAt: new Date().toISOString(),
+          errorCode: '',
+          errorMessage: '',
+          failureReason: '',
+        });
+        return {
+          triggered: true,
+          sent: true,
+          eventKey: params.eventKey,
+          status: 'sent',
+          channel: 'whatsapp_cloud',
+          recipientPhone: phoneCheck.e164Digits,
+          messagePreview: params.messageText,
+        };
+      }
+
+      await updateLog(params.eventKey, {
+        channel: 'whatsapp_cloud',
+        status: 'failed',
+        errorCode: cloudRes.code,
+        errorMessage: cloudRes.message,
+        failureReason: cloudRes.message,
+      });
+      return {
+        triggered: true,
+        sent: false,
+        eventKey: params.eventKey,
+        status: 'failed',
+        channel: 'whatsapp_cloud',
+        recipientPhone: phoneCheck.e164Digits,
+        messagePreview: params.messageText,
+        error: cloudRes.message,
       };
     }
 
@@ -776,37 +1005,44 @@ async function sendSingleUpdateWhatsAppMessage(params: {
       status: 'failed',
       errorCode: 'WHATSAPP_NOT_CONNECTED',
       errorMessage: msg,
+      failureReason: msg,
     });
     return {
       triggered: true,
       sent: false,
+      eventKey: params.eventKey,
+      status: 'failed',
       channel: 'none',
       recipientPhone: phoneCheck.e164Digits,
       messagePreview: params.messageText,
       error: msg,
     };
   } catch (err: any) {
+    const errMsg = err?.message || 'Unexpected notification error.';
     await updateLog(params.eventKey, {
       channel: 'none',
       status: 'failed',
       errorCode: 'UNEXPECTED_ERROR',
-      errorMessage: err?.message || 'Unexpected notification error.',
-      sentAt: nowIso,
+      errorMessage: errMsg,
+      failureReason: errMsg,
+      sentAt: '',
     });
     return {
       triggered: true,
       sent: false,
+      eventKey: params.eventKey,
+      status: 'failed',
       channel: 'none',
       recipientPhone: phoneCheck.e164Digits,
       messagePreview: params.messageText,
-      error: err?.message || 'Unexpected notification error.',
+      error: errMsg,
     };
   }
 }
 
 /**
- * Notifies the assigned member when the original order creator / Super Admin materially updates an accepted order request.
- * Idempotent per (orderId, editVersion) to prevent duplicate notifications.
+ * Notifies the assigned member when the original order creator / Super Admin materially updates an assigned/accepted order request.
+ * Idempotent per (orderId, memberId, editVersion) to prevent duplicate notifications.
  */
 export async function notifyAssignedMemberOnOrderRequestUpdated(params: {
   orderId: string;
@@ -815,7 +1051,14 @@ export async function notifyAssignedMemberOnOrderRequestUpdated(params: {
   memberId: string;
   memberName: string;
   memberPhone?: string;
+  adminId?: string;
+  adminName?: string;
+  productName?: string;
+  productLink?: string;
   modifiedFields: string[];
+  previousValues?: Record<string, any>;
+  updatedValues?: Record<string, any>;
+  updatedAt?: string | Date;
   memberOrderUrl: string;
 }): Promise<MemberOrderUpdateNotificationResult> {
   const eventKey = `mreq_${crypto
@@ -824,13 +1067,18 @@ export async function notifyAssignedMemberOnOrderRequestUpdated(params: {
     .digest('hex')
     .slice(0, 22)}`;
 
-  const fieldsSummary = params.modifiedFields.length > 0 ? params.modifiedFields.join(', ') : 'request details';
-  const messageText = [
-    `Order ${params.orderCode} has been updated. Please review the latest request details.`,
-    '',
-    `📋 Updated fields: ${fieldsSummary}`,
-    `🔗 ${params.memberOrderUrl}`,
-  ].join('\n');
+  const messageText = buildOrderRequestUpdatedWhatsAppMessage({
+    memberName: params.memberName,
+    orderCode: params.orderCode,
+    productName: params.productName,
+    adminName: params.adminName || 'Admin',
+    updatedAt: params.updatedAt || new Date(),
+    modifiedFields: params.modifiedFields,
+    previousValues: params.previousValues,
+    updatedValues: params.updatedValues,
+    productLink: params.productLink,
+    taskUrl: params.memberOrderUrl,
+  });
 
   return sendSingleUpdateWhatsAppMessage({
     eventKey,
@@ -840,6 +1088,319 @@ export async function notifyAssignedMemberOnOrderRequestUpdated(params: {
     recipientName: params.memberName,
     recipientPhoneRaw: params.memberPhone,
     messageText,
+    notificationType: 'order_request_updated',
+    adminId: params.adminId || '',
+    adminName: params.adminName || 'Admin',
+    triggeredBy: 'admin_order_update',
+  });
+}
+
+export function buildVoiceInstructionsUpdatedMessage(params: {
+  memberName: string;
+  orderCode: string;
+  productName?: string;
+  adminName?: string;
+  action: 'added' | 'replaced' | 'removed';
+  taskUrl: string;
+}): string {
+  const heading =
+    params.action === 'added'
+      ? 'Order Center — New Voice Instructions'
+      : params.action === 'replaced'
+        ? 'Order Center — Voice Instructions Updated'
+        : 'Order Center — Voice Instructions Removed';
+  const bodyLine =
+    params.action === 'added'
+      ? 'The admin has added new voice instructions to your assigned task.'
+      : params.action === 'replaced'
+        ? 'The admin has replaced a voice instruction on your assigned task.'
+        : 'The admin has removed a voice instruction from your assigned task.';
+
+  const lines: string[] = [
+    `🎙️ *${heading}*`,
+    '',
+    `Hello ${params.memberName || 'Member'},`,
+    '',
+    bodyLine,
+    '',
+    `📋 *Order ID:* ${params.orderCode}`,
+  ];
+  if (params.productName && String(params.productName).trim()) {
+    lines.push(`📦 *Product:* ${String(params.productName).trim()}`);
+  }
+  if (params.adminName && String(params.adminName).trim()) {
+    lines.push(`👤 *Updated By:* ${String(params.adminName).trim()}`);
+  }
+  lines.push(
+    '',
+    params.action === 'removed'
+      ? 'Please review the updated task details before continuing your work.'
+      : 'Please listen to the updated instructions before continuing your work.',
+    '',
+    `🔗 *View Task:* ${params.taskUrl}`
+  );
+  return lines.join('\n');
+}
+
+export async function notifyAssignedMemberOnVoiceInstructionsUpdated(params: {
+  orderId: string;
+  orderCode: string;
+  voiceNoteId: string;
+  action: 'added' | 'replaced' | 'removed';
+  memberId: string;
+  memberName: string;
+  memberPhone?: string;
+  adminId?: string;
+  adminName?: string;
+  productName?: string;
+  taskUrl: string;
+}): Promise<MemberOrderUpdateNotificationResult> {
+  const eventKey = `mvoice_${crypto
+    .createHash('sha256')
+    .update(`${params.orderId}|${params.voiceNoteId}|${params.action}|${Date.now().toString().slice(0, -4)}`)
+    .digest('hex')
+    .slice(0, 22)}`;
+
+  const messageText = buildVoiceInstructionsUpdatedMessage({
+    memberName: params.memberName,
+    orderCode: params.orderCode,
+    productName: params.productName,
+    adminName: params.adminName || 'Admin',
+    action: params.action,
+    taskUrl: params.taskUrl,
+  });
+
+  return sendSingleUpdateWhatsAppMessage({
+    eventKey,
+    orderId: params.orderId,
+    orderCode: params.orderCode,
+    recipientId: params.memberId,
+    recipientName: params.memberName,
+    recipientPhoneRaw: params.memberPhone,
+    messageText,
+    notificationType: 'order_request_updated',
+    adminId: params.adminId || '',
+    adminName: params.adminName || 'Admin',
+    triggeredBy: `voice_${params.action}`,
+  });
+}
+
+export async function notifyMemberOnTaskReassigned(params: {
+  orderId: string;
+  orderCode: string;
+  productName?: string;
+  adminId: string;
+  adminName: string;
+  reassignedAt: string;
+  taskUrl: string;
+  previousMember?: { id: string; name: string; phone?: string } | null;
+  newMember?: { id: string; name: string; phone?: string } | null;
+}): Promise<{
+  previousNotification: MemberOrderUpdateNotificationResult | null;
+  newNotification: MemberOrderUpdateNotificationResult | null;
+}> {
+  let previousNotification: MemberOrderUpdateNotificationResult | null = null;
+  let newNotification: MemberOrderUpdateNotificationResult | null = null;
+
+  const stamp = String(params.reassignedAt || new Date().toISOString());
+
+  if (params.previousMember?.id && params.previousMember.id !== params.newMember?.id) {
+    const prevKey = `mreprev_${crypto
+      .createHash('sha256')
+      .update(`${params.orderId}|${params.previousMember.id}|${stamp}`)
+      .digest('hex')
+      .slice(0, 20)}`;
+    const prevMsg = [
+      'ℹ️ *Order Center — Task Reassigned*',
+      '',
+      `Hello ${params.previousMember.name || 'Member'},`,
+      '',
+      `Member Order *${params.orderCode}* has been reassigned by *${params.adminName}* and is no longer assigned to you.`,
+      `📅 *Updated At:* ${formatMemberOrderCreatedDate(stamp)}`,
+      '',
+      'No further action is needed from you on this task.',
+    ].join('\n');
+
+    previousNotification = await sendSingleUpdateWhatsAppMessage({
+      eventKey: prevKey,
+      orderId: params.orderId,
+      orderCode: params.orderCode,
+      recipientId: params.previousMember.id,
+      recipientName: params.previousMember.name,
+      recipientPhoneRaw: params.previousMember.phone,
+      messageText: prevMsg,
+      notificationType: 'task_reassigned_previous',
+      adminId: params.adminId,
+      adminName: params.adminName,
+      triggeredBy: 'task_reassignment',
+    });
+  }
+
+  if (params.newMember?.id && params.newMember.id !== params.previousMember?.id) {
+    const newKey = `mrenew_${crypto
+      .createHash('sha256')
+      .update(`${params.orderId}|${params.newMember.id}|${stamp}`)
+      .digest('hex')
+      .slice(0, 20)}`;
+    const newLines = [
+      '📌 *Order Center — Task Assigned to You*',
+      '',
+      `Hello ${params.newMember.name || 'Member'},`,
+      '',
+      `You have been assigned Member Order *${params.orderCode}* by *${params.adminName}*.`,
+    ];
+    if (params.productName && params.productName.trim()) {
+      newLines.push(`📦 *Product:* ${params.productName.trim()}`);
+    }
+    newLines.push(
+      `📅 *Assigned At:* ${formatMemberOrderCreatedDate(stamp)}`,
+      '',
+      'Please open the task page to review the requirements and submit the requested details.',
+      '',
+      `🔗 *Open Assigned Task:* ${params.taskUrl}`
+    );
+
+    newNotification = await sendSingleUpdateWhatsAppMessage({
+      eventKey: newKey,
+      orderId: params.orderId,
+      orderCode: params.orderCode,
+      recipientId: params.newMember.id,
+      recipientName: params.newMember.name,
+      recipientPhoneRaw: params.newMember.phone,
+      messageText: newLines.join('\n'),
+      notificationType: 'task_reassigned_new',
+      adminId: params.adminId,
+      adminName: params.adminName,
+      triggeredBy: 'task_reassignment',
+    });
+  }
+
+  return { previousNotification, newNotification };
+}
+
+export async function sendManualMemberTaskReminder(params: {
+  orderId: string;
+  orderCode: string;
+  memberId: string;
+  memberName: string;
+  memberPhone?: string;
+  adminId: string;
+  adminName: string;
+  messageText: string;
+  clientRequestId?: string;
+}): Promise<MemberOrderUpdateNotificationResult> {
+  const lockKey = `${params.orderId}`;
+  if (inFlightManualReminders.has(lockKey)) {
+    return {
+      triggered: true,
+      sent: false,
+      duplicate: true,
+      status: 'queued',
+      channel: 'none',
+      messagePreview: params.messageText,
+      error: 'A reminder is already being sent for this task.',
+    };
+  }
+  inFlightManualReminders.add(lockKey);
+  try {
+    const reqSeed =
+      params.clientRequestId && params.clientRequestId.trim()
+        ? params.clientRequestId.trim()
+        : `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const eventKey = `mrem_${crypto
+      .createHash('sha256')
+      .update(`${params.orderId}|${params.memberId}|${reqSeed}`)
+      .digest('hex')
+      .slice(0, 22)}`;
+
+    return await sendSingleUpdateWhatsAppMessage({
+      eventKey,
+      orderId: params.orderId,
+      orderCode: params.orderCode,
+      recipientId: params.memberId,
+      recipientName: params.memberName,
+      recipientPhoneRaw: params.memberPhone,
+      messageText: params.messageText,
+      notificationType: 'task_reminder',
+      adminId: params.adminId,
+      adminName: params.adminName,
+      triggeredBy: 'manual_reminder',
+    });
+  } finally {
+    inFlightManualReminders.delete(lockKey);
+  }
+}
+
+export async function getOrderNotificationHistory(
+  orderId: string,
+  orderCode: string
+): Promise<IMemberOrderWhatsAppLog[]> {
+  if (isDbConnected()) {
+    return await MemberOrderWhatsAppLog.find({
+      $or: [{ orderId }, { orderCode }],
+    })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
+  }
+  return readLocalLogs()
+    .filter((l) => l.orderId === orderId || l.orderCode === orderCode)
+    .slice(0, 100);
+}
+
+export async function retryMemberOrderNotification(params: {
+  eventKey: string;
+  orderId: string;
+  orderCode: string;
+  adminId: string;
+  adminName: string;
+}): Promise<MemberOrderUpdateNotificationResult | null> {
+  const existing = await findLogByEventKey(params.eventKey);
+  if (!existing) return null;
+  if (existing.orderId !== params.orderId && existing.orderCode !== params.orderCode) return null;
+  if (existing.status === 'sent' || existing.status === 'delivered') {
+    return {
+      triggered: true,
+      sent: true,
+      duplicate: true,
+      eventKey: existing.eventKey,
+      status: existing.status,
+      channel: existing.channel,
+      recipientPhone: existing.recipientPhone,
+      messagePreview: existing.messageContent || '',
+    };
+  }
+  const msgText = String(existing.messageContent || '').trim();
+  if (!msgText) {
+    return {
+      triggered: true,
+      sent: false,
+      eventKey: existing.eventKey,
+      status: 'failed',
+      channel: 'none',
+      messagePreview: '',
+      error: 'Original message content was not recorded for this notification.',
+    };
+  }
+  await updateLog(existing.eventKey, {
+    retryCount: Number(existing.retryCount || 0) + 1,
+    status: 'queued',
+    adminId: params.adminId,
+    adminName: params.adminName,
+  });
+  return sendSingleUpdateWhatsAppMessage({
+    eventKey: existing.eventKey,
+    orderId: existing.orderId,
+    orderCode: existing.orderCode,
+    recipientId: existing.memberId,
+    recipientName: existing.memberName,
+    recipientPhoneRaw: existing.recipientPhone,
+    messageText: msgText,
+    notificationType: existing.notificationType || 'task_reminder',
+    adminId: params.adminId,
+    adminName: params.adminName,
+    triggeredBy: existing.triggeredBy || 'retry',
+    isRetry: true,
   });
 }
 

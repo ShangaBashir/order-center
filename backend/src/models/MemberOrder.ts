@@ -46,6 +46,23 @@ const activityLogSchema = new mongoose.Schema({
   timestamp: { type: Date, default: Date.now },
 }, { _id: false });
 
+const voiceInstructionSchema = new mongoose.Schema({
+  id: { type: String, required: true },
+  orderId: { type: String, required: true },
+  orderCode: { type: String, default: '' },
+  filename: { type: String, required: true },
+  originalName: { type: String, default: '' },
+  mimeType: { type: String, required: true },
+  extension: { type: String, default: 'webm' },
+  sizeBytes: { type: Number, required: true },
+  durationSeconds: { type: Number, default: 0 },
+  uploadedById: { type: String, required: true },
+  uploadedByName: { type: String, required: true },
+  uploadedByRole: { type: String, required: true },
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now },
+}, { _id: false });
+
 const memberOrderSchema = new mongoose.Schema({
   orderCode: { type: String, required: true, unique: true },
   photo: { type: String, default: '' },
@@ -114,7 +131,19 @@ const memberOrderSchema = new mongoose.Schema({
   requestUpdatedAt: { type: Date },
   submissionUpdatedFlag: { type: Boolean, default: false },
   submissionUpdatedAt: { type: Date },
+  responseReviewState: {
+    type: String,
+    enum: ['none', 'submitted', 'reviewed', 'updated'],
+    default: 'none',
+    index: true,
+  },
+  responseSubmittedAt: { type: Date },
+  responseUpdatedAt: { type: Date },
+  responseReviewedAt: { type: Date },
+  responseReviewedById: { type: String, default: '' },
+  responseReviewedByName: { type: String, default: '' },
   editHistory: { type: [editHistoryEntrySchema], default: [] },
+  voiceInstructions: { type: [voiceInstructionSchema], default: [] },
   activityLog: { type: [activityLogSchema], default: [] },
 }, { timestamps: true });
 

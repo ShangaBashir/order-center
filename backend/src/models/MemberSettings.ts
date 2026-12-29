@@ -18,6 +18,7 @@ const memberSettingsSchema = new mongoose.Schema(
     notifyOnTaskAccepted: { type: Boolean, default: true },
     notifyOnTaskResponseSubmitted: { type: Boolean, default: true },
     notifyOnTaskResponseUpdated: { type: Boolean, default: true },
+    reminderCooldownMinutes: { type: Number, default: 30, min: 1, max: 1440 },
     pendingEmailVerification: { type: pendingVerificationSchema, default: null },
     updatedBy: { type: String, default: '' },
   },

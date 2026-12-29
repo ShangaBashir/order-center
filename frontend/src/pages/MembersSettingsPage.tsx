@@ -45,6 +45,8 @@ export const MembersSettingsView: React.FC = () => {
   const [activityNotifError, setActivityNotifError] = useState('');
   const [activityNotifSuccess, setActivityNotifSuccess] = useState('');
   const [activityLogs, setActivityLogs] = useState<any[]>([]);
+  const [cooldownInput, setCooldownInput] = useState('30');
+  const [savingCooldown, setSavingCooldown] = useState(false);
 
   const loadSettings = useCallback(async () => {
     if (!isAdminOrStaff) {
@@ -60,6 +62,7 @@ export const MembersSettingsView: React.FC = () => {
         setPendingEmail(data.pendingVerificationEmail);
       }
       setRewardInput(String(data.rewardPerOrder ?? 5000));
+      setCooldownInput(String(data.reminderCooldownMinutes ?? 30));
       if (isAdmin) {
         membersApi.getActivityNotificationLogs(10)
           .then((r) => setActivityLogs(Array.isArray(r.logs) ? r.logs : []))
@@ -170,6 +173,29 @@ export const MembersSettingsView: React.FC = () => {
       setActivityNotifError(err?.message || 'Failed to update notification settings.');
     } finally {
       setSavingActivityNotif(false);
+    }
+  };
+
+  const handleSaveCooldown = async () => {
+    if (!isAdmin || savingCooldown) return;
+    setActivityNotifError('');
+    setActivityNotifSuccess('');
+    const num = Number(cooldownInput);
+    if (!Number.isFinite(num) || num < 1 || num > 1440) {
+      setActivityNotifError('Reminder cooldown must be between 1 and 1440 minutes.');
+      return;
+    }
+    setSavingCooldown(true);
+    try {
+      const res = await membersApi.updateReminderCooldown(Math.round(num));
+      setCooldownInput(String(res.reminderCooldownMinutes));
+      setSettings((prev) => (prev ? { ...prev, reminderCooldownMinutes: res.reminderCooldownMinutes } : prev));
+      setActivityNotifSuccess(res.message);
+      setTimeout(() => setActivityNotifSuccess(''), 3000);
+    } catch (err: any) {
+      setActivityNotifError(err?.message || 'Failed to update reminder cooldown.');
+    } finally {
+      setSavingCooldown(false);
     }
   };
 
@@ -569,6 +595,40 @@ export const MembersSettingsView: React.FC = () => {
                 />
               </label>
             ))}
+          </div>
+
+          {/* Configurable Manual Task Reminder Cooldown (Main Admin only) */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 rounded-xl border border-amber-200 bg-amber-50/50">
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900">Manual Task Reminder Cooldown</div>
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                Minimum wait time between reminders for the same unfinished task (default: 30 minutes).
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                step={1}
+                disabled={!isAdmin || savingCooldown}
+                value={cooldownInput}
+                onChange={(e) => setCooldownInput(e.target.value)}
+                data-testid="reminder-cooldown-input"
+                aria-label="Reminder cooldown in minutes"
+                className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold font-mono text-center disabled:opacity-50"
+              />
+              <span className="text-[11px] font-semibold text-slate-600">min</span>
+              <button
+                type="button"
+                disabled={!isAdmin || savingCooldown}
+                onClick={handleSaveCooldown}
+                data-testid="save-reminder-cooldown-btn"
+                className="px-3.5 py-1.5 rounded-lg bg-[#711612] hover:bg-[#57100d] text-white text-[11px] font-bold disabled:opacity-50 transition"
+              >
+                {savingCooldown ? 'Saving...' : 'Save'}
+              </button>
+            </div>
           </div>
 
           {!isAdmin && (
