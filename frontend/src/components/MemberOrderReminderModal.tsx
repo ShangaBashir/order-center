@@ -65,13 +65,7 @@ export const MemberOrderReminderModal: React.FC<MemberOrderReminderModalProps> =
     if (!info?.messagePreview) return '';
     const trimmed = customMessage.trim();
     if (!trimmed) return info.messagePreview;
-    const marker = '\nPlease complete the task as soon as possible';
-    const idx = info.messagePreview.indexOf(marker);
-    const block = `\n*Message from Admin:*\n${trimmed}\n`;
-    if (idx !== -1) {
-      return info.messagePreview.slice(0, idx) + block + info.messagePreview.slice(idx);
-    }
-    return `${info.messagePreview}\n${block}`;
+    return `${info.messagePreview}\n\nتێبینی: ${trimmed}`;
   }, [info, customMessage]);
 
   if (!order) return null;
@@ -229,9 +223,9 @@ export const MemberOrderReminderModal: React.FC<MemberOrderReminderModalProps> =
                   <div>
                     <div className="font-bold text-slate-700 mb-1">WhatsApp Message Preview</div>
                     <pre
-                      dir="auto"
+                      dir="rtl"
                       data-testid="reminder-message-preview"
-                      className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[11px] text-slate-800 whitespace-pre-wrap font-sans leading-relaxed max-h-52 overflow-y-auto"
+                      className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[12px] text-right text-slate-800 whitespace-pre-wrap font-sans leading-relaxed max-h-52 overflow-y-auto"
                     >
                       {previewText}
                     </pre>

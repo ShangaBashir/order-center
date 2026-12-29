@@ -90,6 +90,57 @@ export function getResponseButtonMeta(state: MemberResponseReviewState): Respons
   }
 }
 
+/**
+ * Dynamic compact Member Order card footer button metadata.
+ * - Pending (no acceptance & no submission): "View Details" (burgundy/maroon)
+ * - Accepted (no submission yet): "Accepted By ([Member Name])" (burgundy/maroon)
+ * - Submitted (unreviewed or updated): "Submitted By ([Member Name])" (green)
+ * - Reviewed: "Reviewed" (slate blue)
+ */
+export function getOrderCardButtonMeta(
+  order: MemberOrder,
+  rState: MemberResponseReviewState
+): {
+  label: string;
+  buttonClass: string;
+  iconType: 'eye' | 'accepted' | 'submitted' | 'reviewed';
+} {
+  if (rState === 'reviewed') {
+    return {
+      label: 'Reviewed',
+      buttonClass: 'bg-slate-600 hover:bg-slate-700 text-white border border-slate-700/20',
+      iconType: 'reviewed',
+    };
+  }
+
+  if (rState === 'submitted' || rState === 'updated') {
+    const memberName = String(order.acceptedByName || order.assignedMemberName || '').trim();
+    return {
+      label: memberName ? `Submitted By (${memberName})` : 'Submitted',
+      buttonClass:
+        rState === 'updated'
+          ? 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-400 ring-2 ring-emerald-300/60'
+          : 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-700/20',
+      iconType: 'submitted',
+    };
+  }
+
+  if (order.status === 'Accepted' && Boolean(order.acceptedById || order.acceptedByName || order.assignedMemberName)) {
+    const memberName = String(order.acceptedByName || order.assignedMemberName || '').trim();
+    return {
+      label: memberName ? `Accepted By (${memberName})` : 'Accepted',
+      buttonClass: 'bg-[#711612] hover:bg-[#57100d] text-white border border-[#D4AF37]/30',
+      iconType: 'accepted',
+    };
+  }
+
+  return {
+    label: 'View Details',
+    buttonClass: 'bg-[#711612] hover:bg-[#57100d] text-white border border-[#D4AF37]/30',
+    iconType: 'eye',
+  };
+}
+
 export type MemberOrdersSortOption = 'default' | 'newest' | 'oldest' | 'code';
 
 export interface MemberOrdersListState {

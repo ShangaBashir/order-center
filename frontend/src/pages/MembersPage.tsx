@@ -12,6 +12,7 @@ import { membersApi } from '../api/membersApi';
 import { useMemberRealtime } from '../utils/memberRealtime';
 import { useFeature } from '../context/FeatureFlagsContext';
 import { FeatureUnavailable } from '../components/FeatureUnavailable';
+import { hasUserPermission } from '../constants/adminStaffPermissions';
 
 type MembersTab = 'dashboard' | 'orders' | 'chat' | 'settings';
 
@@ -42,20 +43,37 @@ const MembersPortal: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const role = (user?.role || '').toLowerCase();
+  const isAdminStaff = role === 'admin_staff';
+  const canAdminStaffRemind = isAdminStaff && hasUserPermission(user, ['members.sendReminders']);
   const isAdminOrStaff = role === 'admin' || role === 'staff';
-  const [activeTab, setActiveTab] = useState<MembersTab>(() => resolveTabFromPath(location.pathname));
+  const [activeTab, setActiveTab] = useState<MembersTab>(() =>
+    canAdminStaffRemind ? 'orders' : resolveTabFromPath(location.pathname)
+  );
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [unreviewedCount, setUnreviewedCount] = useState(0);
 
   useEffect(() => {
     const resolved = resolveTabFromPath(location.pathname);
+    if (isAdminStaff) {
+      if (!canAdminStaffRemind) {
+        navigate('/admin/staff-home', { replace: true });
+        return;
+      }
+      if (resolved !== 'orders') {
+        setActiveTab('orders');
+        navigate('/admin/members/orders', { replace: true });
+        return;
+      }
+      setActiveTab('orders');
+      return;
+    }
     if (resolved === 'settings' && !isAdminOrStaff) {
       setActiveTab('dashboard');
       navigate('/admin/members/dashboard', { replace: true });
       return;
     }
     setActiveTab(resolved);
-  }, [location.pathname, isAdminOrStaff, navigate]);
+  }, [location.pathname, isAdminOrStaff, isAdminStaff, canAdminStaffRemind, navigate]);
 
   const refreshUnread = useCallback(async () => {
     if (!user?.id || !chatOn) return;
@@ -101,15 +119,22 @@ const MembersPortal: React.FC = () => {
     navigate(`/admin/members/${tab}`);
   };
 
-  const TABS = [
-    { id: 'dashboard' as const, label: 'Dashboard', icon: BarChart3 },
-    { id: 'orders' as const, label: 'Orders', icon: ClipboardList },
-    // Owner switch "Members chat": the tab is hidden while it is off
-    ...(chatOn ? [{ id: 'chat' as const, label: 'Chat', icon: MessageSquare, badge: unreadChatCount }] : []),
-  ] as Array<{ id: MembersTab; label: string; icon: any; badge?: number }>;
+  const TABS = (
+    canAdminStaffRemind
+      ? [{ id: 'orders' as const, label: 'Member Orders', icon: ClipboardList }]
+      : [
+          { id: 'dashboard' as const, label: 'Dashboard', icon: BarChart3 },
+          { id: 'orders' as const, label: 'Orders', icon: ClipboardList },
+          // Owner switch "Members chat": the tab is hidden while it is off
+          ...(chatOn ? [{ id: 'chat' as const, label: 'Chat', icon: MessageSquare, badge: unreadChatCount }] : []),
+        ]
+  ) as Array<{ id: MembersTab; label: string; icon: any; badge?: number }>;
 
   return (
-    <AdminLayout title="Members" allowedRoles={['admin', 'staff', 'member']}>
+    <AdminLayout
+      title={canAdminStaffRemind ? 'Member Orders' : 'Members'}
+      allowedRoles={canAdminStaffRemind ? ['admin', 'admin_staff', 'staff', 'member'] : ['admin', 'staff', 'member']}
+    >
       <div className="w-full space-y-4 sm:space-y-6">
         {/* Horizontal Navigation Tabs Bar (Full Width, matching Website CMS style) */}
         <div className="w-full flex items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-2.5 sm:px-4 pt-2 sm:pt-2.5 pb-1.5 sm:pb-2 rounded-2xl border shadow-xs">

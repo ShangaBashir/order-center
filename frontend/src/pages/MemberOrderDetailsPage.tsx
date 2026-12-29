@@ -35,6 +35,7 @@ import { VoiceRecorderSection } from '../components/VoiceRecorderSection';
 import { VoiceInstructionPlayer } from '../components/VoiceInstructionPlayer';
 import { useAuth } from '../context/AuthContext';
 import { useFeature } from '../context/FeatureFlagsContext';
+import { hasUserPermission } from '../constants/adminStaffPermissions';
 import { membersApi } from '../api/membersApi';
 import { useMemberRealtime } from '../utils/memberRealtime';
 import {
@@ -100,9 +101,12 @@ export const MemberOrderDetailsPage: React.FC = () => {
   const financialsOn = useFeature('membersFinancials');
   const role = (user?.role || '').toLowerCase();
   const isAdmin = role === 'admin';
+  const isAdminStaff = role === 'admin_staff';
   const isStaff = role === 'staff';
   const isAdminOrStaff = isAdmin || isStaff;
   const isMember = role === 'member';
+  const canSendReminders =
+    isAdmin || (isAdminStaff && hasUserPermission(user, ['members.sendReminders']));
 
   const [order, setOrder] = useState<MemberOrder | null>(null);
   const [members, setMembers] = useState<DashboardAccount[]>([]);
@@ -194,6 +198,8 @@ export const MemberOrderDetailsPage: React.FC = () => {
       setRewardPerOrder(rewardData.rewardPerOrder ?? 5000);
       if (isAdminOrStaff) {
         setMembers(membersData.filter(u => u.role === 'member' || (isAdmin && u.role === 'staff')));
+      }
+      if (canSendReminders) {
         membersApi
           .getOrderReminderInfo(orderId)
           .then((ri) => setReminderInfo(ri))
@@ -205,7 +211,7 @@ export const MemberOrderDetailsPage: React.FC = () => {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [orderId, isAdminOrStaff, isAdmin]);
+  }, [orderId, isAdminOrStaff, isAdmin, canSendReminders]);
 
   // Note: simply opening this details page NEVER marks the response as reviewed!
   useEffect(() => {
@@ -730,7 +736,7 @@ export const MemberOrderDetailsPage: React.FC = () => {
   return (
     <AdminLayout
       title={order ? `Member Order ${order.orderCode}` : 'Member Order Details'}
-      allowedRoles={['admin', 'staff', 'member']}
+      allowedRoles={canSendReminders ? ['admin', 'admin_staff', 'staff', 'member'] : ['admin', 'staff', 'member']}
     >
       <div className="max-w-5xl mx-auto space-y-5" data-testid="member-order-details-page">
         {/* Top bar */}
@@ -1308,7 +1314,9 @@ export const MemberOrderDetailsPage: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap gap-2">
-                    {isAdminOrStaff && isOrderEligibleForReminder(order) && (
+                    {canSendReminders &&
+                      isOrderEligibleForReminder(order) &&
+                      String(order.acceptedById || order.assignedMemberId || '') !== String(user?.id || '') && (
                       <button
                         type="button"
                         onClick={() => setShowReminderModal(true)}
@@ -1564,8 +1572,8 @@ export const MemberOrderDetailsPage: React.FC = () => {
                   )}
                 </div>
 
-                {/* Reminders & WhatsApp Notification History (Admin / Staff only) */}
-                {isAdminOrStaff && (
+                {/* Reminders & WhatsApp Notification History (Main Admin & Authorized Admin Staff ONLY) */}
+                {canSendReminders && (
                   <div
                     className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3 text-xs"
                     data-testid="details-notification-history-card"
@@ -1630,12 +1638,19 @@ export const MemberOrderDetailsPage: React.FC = () => {
                                   )}
                                 </div>
                               </div>
-                              <div className="text-[10.5px] text-slate-500">
-                                To <span className="font-semibold text-slate-700">{log.memberName}</span>
-                                {log.recipientPhone ? ` (+${log.recipientPhone.replace(/^\+/, '')})` : ''}
-                                {log.adminName ? ` · By ${log.adminName}` : ''}
-                                {' · '}
-                                <span className="font-mono">{log.createdAt ? formatDateTime(log.createdAt) : ''}</span>
+                              <div className="text-[10.5px] text-slate-500 space-y-0.5">
+                                <div>
+                                  To <span className="font-semibold text-slate-700">{log.memberName}</span>
+                                  {log.memberId ? ` (${log.memberId})` : ''}
+                                  {log.recipientPhone ? ` · +${log.recipientPhone.replace(/^\+/, '')}` : ''}
+                                </div>
+                                <div>
+                                  Sender: <span className="font-semibold text-slate-700">{log.adminName || '—'}</span>
+                                  {log.senderRole ? ` (${log.senderRole})` : ''}
+                                  {' · '}
+                                  <span className="font-mono">{log.createdAt ? formatDateTime(log.createdAt) : ''}</span>
+                                </div>
+                                <div className="font-mono text-[9.5px] text-slate-400">ID: {log.eventKey}</div>
                               </div>
                               {(log.failureReason || log.errorMessage) && log.status === 'failed' && (
                                 <div className="text-[10.5px] text-red-700 font-semibold">
@@ -2244,14 +2259,16 @@ export const MemberOrderDetailsPage: React.FC = () => {
         onCancel={() => setDeleteVoiceTarget(null)}
       />
 
-      {/* Manual Task Reminder Confirmation Modal */}
-      <MemberOrderReminderModal
-        order={showReminderModal ? order : null}
-        onClose={() => setShowReminderModal(false)}
-        onSent={() => {
-          loadOrder(true);
-        }}
-      />
+      {/* Manual Task Reminder Confirmation Modal (Main Admin & Authorized Admin Staff ONLY) */}
+      {canSendReminders && (
+        <MemberOrderReminderModal
+          order={showReminderModal ? order : null}
+          onClose={() => setShowReminderModal(false)}
+          onSent={() => {
+            loadOrder(true);
+          }}
+        />
+      )}
 
       {/* Image Enlarge Modal */}
       {previewImage && (

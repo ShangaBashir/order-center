@@ -11,6 +11,7 @@
  *   html2canvas bitmap artifacts or PDFKit RTL word-reversing bugs.
  */
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type { Browser } from 'puppeteer-core';
 
@@ -182,7 +183,60 @@ function getEmbeddedFontCss(): string {
   return cachedFontCss;
 }
 
+function findPuppeteerCachedBrowser(): string | null {
+  const cacheRoots = [
+    process.env.PUPPETEER_CACHE_DIR,
+    path.join(os.homedir(), '.cache', 'puppeteer'),
+  ].filter(Boolean) as string[];
+
+  const exeNames = new Set([
+    'chrome-headless-shell',
+    'chrome-headless-shell.exe',
+    'Google Chrome for Testing',
+    'chrome',
+    'chrome.exe',
+  ]);
+
+  const walk = (dir: string, depth: number): string[] => {
+    if (depth > 6) return [];
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const found: string[] = [];
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        found.push(...walk(full, depth + 1));
+      } else if (entry.isFile() && exeNames.has(entry.name)) {
+        try {
+          fs.accessSync(full, fs.constants.X_OK);
+          found.push(full);
+        } catch {}
+      }
+    }
+    return found;
+  };
+
+  for (const root of cacheRoots) {
+    for (const sub of ['chrome', 'chrome-headless-shell']) {
+      const base = path.join(root, sub);
+      if (!fs.existsSync(base)) continue;
+      const matches = walk(base, 0);
+      if (matches.length > 0) {
+        // Prefer newest version directory alphabetically descending
+        matches.sort((a, b) => b.localeCompare(a));
+        return matches[0];
+      }
+    }
+  }
+  return null;
+}
+
 export function findChromiumExecutable(): string | null {
+  const home = os.homedir();
   const candidates = [
     process.env.PUPPETEER_EXECUTABLE_PATH,
     process.env.CHROME_PATH,
@@ -193,10 +247,12 @@ export function findChromiumExecutable(): string | null {
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
     process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe') : '',
-    // macOS
+    // macOS (system & per-user Applications)
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    path.join(home, 'Applications', 'Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome'),
     '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    path.join(home, 'Applications', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
     // Linux / Docker
     '/usr/bin/chromium-browser',
     '/usr/bin/chromium',
@@ -209,7 +265,8 @@ export function findChromiumExecutable(): string | null {
       if (fs.existsSync(exe)) return exe;
     } catch {}
   }
-  return null;
+
+  return findPuppeteerCachedBrowser();
 }
 
 let browserPromise: Promise<Browser> | null = null;

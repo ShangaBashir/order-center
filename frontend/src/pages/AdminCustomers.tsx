@@ -425,7 +425,15 @@ export const AdminCustomers: React.FC = () => {
                         {cust.name ? cust.name.charAt(0).toUpperCase() : 'C'}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <span dir="auto" className="font-bold text-slate-900 text-sm block truncate text-left" title={cust.name}>{cust.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/admin/customers/${encodeURIComponent(cust.customerId || cust._id || '')}`)}
+                          dir="auto"
+                          className="font-bold text-slate-900 hover:text-[#711612] hover:underline text-sm block truncate text-left max-w-full cursor-pointer"
+                          title={`Open Customer Profile: ${cust.name}`}
+                        >
+                          {cust.name}
+                        </button>
                         <span className="inline-flex items-center gap-1 text-xs font-mono font-bold text-[#711612] whitespace-nowrap">
                           <Hash className="w-3 h-3 text-[#D4AF37]" />{cust.customerId}
                         </span>
@@ -480,7 +488,13 @@ export const AdminCustomers: React.FC = () => {
                             <WhatsAppIcon className="w-4 h-4" />
                           )}
                         </button>
-                        <button onClick={() => setViewCustomer(cust)} className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition" title="View Customer Details" aria-label="View Customer Details">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/admin/customers/${encodeURIComponent(cust.customerId || cust._id || '')}`)}
+                          className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
+                          title="Open Customer Profile"
+                          aria-label="Open Customer Profile"
+                        >
                           <Eye className="w-4 h-4" />
                         </button>
                         <button onClick={() => handleOpenEdit(cust)} className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition" title="Edit Customer Info" aria-label="Edit Customer Info">
@@ -542,7 +556,15 @@ export const AdminCustomers: React.FC = () => {
                             {cust.name ? cust.name.charAt(0).toUpperCase() : 'C'}
                           </div>
                           <div className="min-w-0">
-                            <span dir="auto" className="font-bold text-slate-900 text-sm sm:text-base block leading-tight truncate max-w-[14rem] text-left" title={cust.name}>{cust.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/admin/customers/${encodeURIComponent(cust.customerId || cust._id || '')}`)}
+                              dir="auto"
+                              className="font-bold text-slate-900 hover:text-[#711612] hover:underline text-sm sm:text-base block leading-tight truncate max-w-[14rem] text-left cursor-pointer"
+                              title={`Open Customer Profile: ${cust.name}`}
+                            >
+                              {cust.name}
+                            </button>
                             {cust.archived && (
                               <span className="customer-archived-badge inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold uppercase tracking-wider">
                                 Archived
@@ -615,9 +637,11 @@ export const AdminCustomers: React.FC = () => {
                             )}
                           </button>
                           <button
-                            onClick={() => setViewCustomer(cust)}
+                            type="button"
+                            onClick={() => navigate(`/admin/customers/${encodeURIComponent(cust.customerId || cust._id || '')}`)}
                             className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
-                            title="View Customer Details"
+                            title="Open Customer Profile"
+                            aria-label="Open Customer Profile"
                           >
                             <Eye className="w-4 h-4" />
                           </button>

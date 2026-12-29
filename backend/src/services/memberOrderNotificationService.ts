@@ -14,6 +14,14 @@ import {
   isWhatsAppCloudConfigured,
 } from './whatsappCloudService';
 import {
+  KURDISH_COMPANY_NAME,
+  formatKurdishCurrency,
+  formatKurdishDateTime,
+  formatKurdishElapsedTime,
+  formatKurdishRole,
+  formatKurdishShippingMethod,
+} from '../utils/kurdishWhatsApp';
+import {
   getLinkedWhatsAppStatus,
   isLinkedWhatsAppConnected,
   sendTextMessageViaLinkedWhatsApp,
@@ -58,25 +66,7 @@ export function formatMemberWhatsAppPhone(
 }
 
 export function formatMemberOrderCreatedDate(raw?: string | Date): string {
-  const d = raw instanceof Date ? raw : raw ? new Date(raw) : new Date();
-  const safeDate = isNaN(d.getTime()) ? new Date() : d;
-  try {
-    const datePart = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Baghdad',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(safeDate);
-    const timePart = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Asia/Baghdad',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    }).format(safeDate);
-    return `${datePart} - ${timePart}`;
-  } catch {
-    return safeDate.toISOString().replace('T', ' ').slice(0, 16);
-  }
+  return formatKurdishDateTime(raw).dateTime;
 }
 
 export function buildNewMemberOrderWhatsAppMessage(params: {
@@ -89,23 +79,21 @@ export function buildNewMemberOrderWhatsAppMessage(params: {
   const url = String(params.memberOrderUrl || '').trim();
 
   return [
-    '📦 *Order Center | ئۆردەری نوێ*',
+    `📦 *${KURDISH_COMPANY_NAME} | داواکاریی نوێ*`,
     '',
     'سڵاو بەڕێز،',
     '',
-    'ئۆردەرێکی نوێ لە سیستەمی Order Center زیاد کراوە.',
+    `داواکارییەکی نوێ لە سیستەمی ${KURDISH_COMPANY_NAME} زیاد کراوە.`,
     '',
-    `📋 ژمارەی ئۆردەر: ${orderNumber}`,
-    '',
+    `📋 ژمارەی داواکاری: ${orderNumber}`,
     `📅 بەروار: ${formattedDate}`,
-    '',
     '📌 دۆخ: چاوەڕێی قبوڵکردن',
     '',
-    'بۆ بینینی وردەکارییەکان و قبوڵکردنی ئۆردەرەکە، بچۆرە ناو هەژماری خۆت لە سیستەمی Order Center.',
+    `بۆ بینینی وردەکارییەکان و قبوڵکردنی داواکارییەکە، بچۆرە ناو هەژمارەکەت لە ${KURDISH_COMPANY_NAME}.`,
     '',
     `🔗 ${url}`,
     '',
-    '*تێبینی:* هەر کارمەندێک یەکەم جار ئۆردەرەکە قبوڵ بکات، ئۆردەرەکە دەبێتە بەرپرسیاریەتی ئەو.',
+    '*تێبینی:* هەر ئەندامێک یەکەم جار داواکارییەکە قبوڵ بکات، بەرپرسیاریەتی داواکارییەکە دەکەوێتە سەر ئەندامەکە.',
   ].join('\n');
 }
 
@@ -645,31 +633,19 @@ export interface MemberOrderUpdateNotificationResult {
 const inFlightManualReminders = new Set<string>();
 
 const FIELD_LABELS: Record<string, string> = {
-  photo: 'Product Image',
-  additionalPhotos: 'Additional Images / Attachments',
-  productName: 'Product Name',
-  specifications: 'Specifications',
-  quantity: 'Quantity',
-  link: 'Product Website Link',
-  note: 'Notes & Instructions',
-  shippingMethod: 'Shipping Method',
-  deadline: 'Deadline',
+  photo: 'وێنەی کاڵا',
+  additionalPhotos: 'وێنە و هاوپێچە زیاترەکان',
+  productName: 'ناوی کاڵا',
+  specifications: 'تایبەتمەندییەکان',
+  quantity: 'بڕ',
+  link: 'بەستەری کاڵا',
+  note: 'تێبینی و ڕێنماییەکان',
+  shippingMethod: 'شێوازی گواستنەوە',
+  deadline: 'وادەی کۆتایی',
 };
 
 export function formatElapsedTime(raw?: string | Date): string {
-  const d = raw instanceof Date ? raw : raw ? new Date(raw) : null;
-  if (!d || isNaN(d.getTime())) return '—';
-  const diffMs = Math.max(0, Date.now() - d.getTime());
-  const totalMinutes = Math.floor(diffMs / 60000);
-  if (totalMinutes < 1) return 'Less than 1 minute';
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
-  const parts: string[] = [];
-  if (days > 0) parts.push(`${days} ${days === 1 ? 'day' : 'days'}`);
-  if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hour' : 'hours'}`);
-  if (days === 0 && minutes > 0) parts.push(`${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`);
-  return parts.join(' ');
+  return formatKurdishElapsedTime(raw);
 }
 
 export function buildMemberTaskReminderMessage(params: {
@@ -680,52 +656,30 @@ export function buildMemberTaskReminderMessage(params: {
   specifications?: string;
   quantity?: number;
   productLink?: string;
+  currentStatus?: string;
+  senderName?: string;
   taskUrl: string;
   assignedAt?: string | Date;
   elapsedTime: string;
   instructions?: string;
   customMessage?: string;
 }): string {
-  const company = String(params.companyName || 'Order Center').trim();
+  const memberName = String(params.memberName || '').trim();
+  const orderCode = String(params.orderCode || '').trim();
+  const custom = String(params.customMessage || '').trim();
+
   const lines: string[] = [
-    `🔔 *${company} — Task Reminder*`,
+    `🔔 *${KURDISH_COMPANY_NAME} | ئاگادارکردنەوە*`,
     '',
-    `Hello ${params.memberName || 'Member'},`,
+    `بەڕێز ${memberName}`,
     '',
-    `This is a polite reminder that the requested pricing and product information for your assigned task have not yet been submitted.`,
-    '',
-    `📋 *Member Order ID:* ${params.orderCode}`,
+    `ئۆردەری ${orderCode} هێشتا تەواو نەکراوە. تکایە هۆکاری دواکەوتنەکە ڕوون بکەرەوە و زووترین کات تەواوی بکە.`,
   ];
 
-  if (params.productName && String(params.productName).trim()) {
-    lines.push(`📦 *Product:* ${String(params.productName).trim()}`);
-  }
-  if (params.specifications && String(params.specifications).trim()) {
-    lines.push(`📝 *Description / Specs:* ${String(params.specifications).trim()}`);
-  }
-  if (params.quantity !== undefined && params.quantity !== null && Number(params.quantity) > 0) {
-    lines.push(`🔢 *Quantity:* ${params.quantity}`);
-  }
-  if (params.assignedAt) {
-    lines.push(`📅 *Assigned / Accepted:* ${formatMemberOrderCreatedDate(params.assignedAt)}`);
-  }
-  lines.push(`⏱️ *Time Elapsed:* ${params.elapsedTime}`);
-  if (params.productLink && String(params.productLink).trim()) {
-    lines.push(`🌐 *Product Link:* ${String(params.productLink).trim()}`);
-  }
-  if (params.instructions && String(params.instructions).trim()) {
-    lines.push('', `*Instructions:*`, String(params.instructions).trim());
-  }
-  if (params.customMessage && String(params.customMessage).trim()) {
-    lines.push('', `*Message from Admin:*`, String(params.customMessage).trim());
+  if (custom) {
+    lines.push('', `تێبینی: ${custom}`);
   }
 
-  lines.push(
-    '',
-    'Please complete the task as soon as possible, or inform the admin if you are experiencing difficulties or waiting for a supplier response.',
-    '',
-    `🔗 *Open Assigned Task:* ${params.taskUrl}`
-  );
   return lines.join('\n');
 }
 
@@ -745,37 +699,40 @@ export function buildOrderRequestUpdatedWhatsAppMessage(params: {
     ['photo', 'additionalPhotos', 'productName', 'specifications', 'quantity', 'link', 'note', 'shippingMethod', 'deadline'].includes(f)
   );
   const lines: string[] = [
-    '📝 *Order Center — Assigned Task Updated*',
+    `📝 *${KURDISH_COMPANY_NAME} | نوێکردنەوەی داواکاری*`,
     '',
-    `Hello ${params.memberName || 'Member'},`,
+    `بەڕێز ${params.memberName || 'میمبەر'}`,
     '',
-    `Your assigned member order has been updated by *${params.adminName || 'Admin'}*.`,
+    `داواکارییەکەت لەلایەن *${params.adminName || 'بەڕێوەبەر'}*ەوە نوێ کراوەتەوە.`,
     '',
-    `📋 *Member Order ID:* ${params.orderCode}`,
+    `📋 *ژمارەی داواکاری:* ${params.orderCode}`,
   ];
   if (params.productName && String(params.productName).trim()) {
-    lines.push(`📦 *Product:* ${String(params.productName).trim()}`);
+    lines.push(`📦 *کاڵا:* ${String(params.productName).trim()}`);
   }
-  lines.push(`📅 *Updated At:* ${formatMemberOrderCreatedDate(params.updatedAt)}`);
-  lines.push('', '*Changed Fields:*');
+  lines.push(`📅 *کاتی نوێکردنەوە:* ${formatMemberOrderCreatedDate(params.updatedAt)}`);
+  lines.push('', '*گۆڕانکارییەکان:*');
 
   for (const field of safeFields) {
     const label = FIELD_LABELS[field] || field;
     if (field === 'photo' || field === 'additionalPhotos') {
-      lines.push(`• *${label}:* Updated — please open the task page to view the latest image(s).`);
+      lines.push(`• *${label}:* نوێ کرایەوە — تکایە پەڕەی داواکارییەکە بکەرەوە بۆ بینینی وێنە نوێکان.`);
       continue;
     }
     const prevVal = params.previousValues?.[field];
     const nextVal = params.updatedValues?.[field];
-    const prevStr = prevVal === undefined || prevVal === null || String(prevVal).trim() === '' ? '(empty)' : String(prevVal).trim();
-    const nextStr = nextVal === undefined || nextVal === null || String(nextVal).trim() === '' ? '(empty)' : String(nextVal).trim();
-    lines.push(`• *${label}:* ${prevStr} → ${nextStr}`);
+    const formatVal = (v: any) => {
+      if (v === undefined || v === null || String(v).trim() === '') return '(بەتاڵ)';
+      const s = String(v).trim();
+      return field === 'shippingMethod' ? formatKurdishShippingMethod(s) : s;
+    };
+    lines.push(`• *${label}:* ${formatVal(prevVal)} ← ${formatVal(nextVal)}`);
   }
 
   if (params.productLink && String(params.productLink).trim()) {
-    lines.push('', `🌐 *Current Product Link:* ${String(params.productLink).trim()}`);
+    lines.push('', `🌐 *بەستەری ئێستای کاڵا:* ${String(params.productLink).trim()}`);
   }
-  lines.push('', `🔗 *Open Updated Task:* ${params.taskUrl}`);
+  lines.push('', `🔗 *کردنەوەی داواکاری:* ${params.taskUrl}`);
   return lines.join('\n');
 }
 
@@ -790,6 +747,7 @@ async function sendSingleUpdateWhatsAppMessage(params: {
   notificationType?: string;
   adminId?: string;
   adminName?: string;
+  senderRole?: string;
   triggeredBy?: string;
   isRetry?: boolean;
 }): Promise<MemberOrderUpdateNotificationResult> {
@@ -813,6 +771,7 @@ async function sendSingleUpdateWhatsAppMessage(params: {
         messageContent: params.messageText,
         adminId: params.adminId || '',
         adminName: params.adminName || '',
+        senderRole: params.senderRole || '',
         failureReason: phoneCheck.message,
         whatsappMessageId: '',
         senderPhone: '',
@@ -860,6 +819,7 @@ async function sendSingleUpdateWhatsAppMessage(params: {
       messageContent: params.messageText,
       adminId: params.adminId || '',
       adminName: params.adminName || '',
+      senderRole: params.senderRole || '',
       failureReason: '',
       retryCount: 0,
       whatsappMessageId: '',
@@ -1105,39 +1065,39 @@ export function buildVoiceInstructionsUpdatedMessage(params: {
 }): string {
   const heading =
     params.action === 'added'
-      ? 'Order Center — New Voice Instructions'
+      ? `${KURDISH_COMPANY_NAME} | ڕێنمایی دەنگیی نوێ`
       : params.action === 'replaced'
-        ? 'Order Center — Voice Instructions Updated'
-        : 'Order Center — Voice Instructions Removed';
+        ? `${KURDISH_COMPANY_NAME} | نوێکردنەوەی ڕێنمایی دەنگی`
+        : `${KURDISH_COMPANY_NAME} | سڕینەوەی ڕێنمایی دەنگی`;
   const bodyLine =
     params.action === 'added'
-      ? 'The admin has added new voice instructions to your assigned task.'
+      ? 'بەڕێوەبەر ڕێنمایی دەنگیی نوێی بۆ داواکارییەکەت زیاد کرد.'
       : params.action === 'replaced'
-        ? 'The admin has replaced a voice instruction on your assigned task.'
-        : 'The admin has removed a voice instruction from your assigned task.';
+        ? 'بەڕێوەبەر ڕێنمایی دەنگیی داواکارییەکەی نوێ کردەوە.'
+        : 'بەڕێوەبەر ڕێنماییەکی دەنگی لە داواکارییەکەت سڕییەوە.';
 
   const lines: string[] = [
     `🎙️ *${heading}*`,
     '',
-    `Hello ${params.memberName || 'Member'},`,
+    `بەڕێز ${params.memberName || 'میمبەر'}`,
     '',
     bodyLine,
     '',
-    `📋 *Order ID:* ${params.orderCode}`,
+    `📋 *ژمارەی داواکاری:* ${params.orderCode}`,
   ];
   if (params.productName && String(params.productName).trim()) {
-    lines.push(`📦 *Product:* ${String(params.productName).trim()}`);
+    lines.push(`📦 *کاڵا:* ${String(params.productName).trim()}`);
   }
   if (params.adminName && String(params.adminName).trim()) {
-    lines.push(`👤 *Updated By:* ${String(params.adminName).trim()}`);
+    lines.push(`👤 *نوێکرایەوە لەلایەن:* ${String(params.adminName).trim()}`);
   }
   lines.push(
     '',
     params.action === 'removed'
-      ? 'Please review the updated task details before continuing your work.'
-      : 'Please listen to the updated instructions before continuing your work.',
+      ? 'تکایە پێش بەردەوامبوون وردەکارییە نوێکراوەکانی داواکارییەکە ببینە.'
+      : 'تکایە پێش بەردەوامبوون گوێ لە ڕێنماییە دەنگییە نوێیەکان بگرە.',
     '',
-    `🔗 *View Task:* ${params.taskUrl}`
+    `🔗 *کردنەوەی داواکاری:* ${params.taskUrl}`
   );
   return lines.join('\n');
 }
@@ -1211,14 +1171,14 @@ export async function notifyMemberOnTaskReassigned(params: {
       .digest('hex')
       .slice(0, 20)}`;
     const prevMsg = [
-      'ℹ️ *Order Center — Task Reassigned*',
+      `ℹ️ *${KURDISH_COMPANY_NAME} | گۆڕینی بەرپرسی داواکاری*`,
       '',
-      `Hello ${params.previousMember.name || 'Member'},`,
+      `بەڕێز ${params.previousMember.name || 'میمبەر'}`,
       '',
-      `Member Order *${params.orderCode}* has been reassigned by *${params.adminName}* and is no longer assigned to you.`,
-      `📅 *Updated At:* ${formatMemberOrderCreatedDate(stamp)}`,
+      `داواکاریی ژمارە *${params.orderCode}* لەلایەن *${params.adminName}*ەوە سپێردرا بە ئەندامێکی تر و چیتر لای تۆ نییە.`,
+      `📅 *کاتی نوێکردنەوە:* ${formatMemberOrderCreatedDate(stamp)}`,
       '',
-      'No further action is needed from you on this task.',
+      'هیچ کارێکی زیاتر لەسەر ئەم داواکارییە پێویست نییە.',
     ].join('\n');
 
     previousNotification = await sendSingleUpdateWhatsAppMessage({
@@ -1243,21 +1203,21 @@ export async function notifyMemberOnTaskReassigned(params: {
       .digest('hex')
       .slice(0, 20)}`;
     const newLines = [
-      '📌 *Order Center — Task Assigned to You*',
+      `📌 *${KURDISH_COMPANY_NAME} | سپاردنی داواکاری*`,
       '',
-      `Hello ${params.newMember.name || 'Member'},`,
+      `بەڕێز ${params.newMember.name || 'میمبەر'}`,
       '',
-      `You have been assigned Member Order *${params.orderCode}* by *${params.adminName}*.`,
+      `داواکاریی ژمارە *${params.orderCode}* لەلایەن *${params.adminName}*ەوە سپێردرا بە تۆ.`,
     ];
     if (params.productName && params.productName.trim()) {
-      newLines.push(`📦 *Product:* ${params.productName.trim()}`);
+      newLines.push(`📦 *کاڵا:* ${params.productName.trim()}`);
     }
     newLines.push(
-      `📅 *Assigned At:* ${formatMemberOrderCreatedDate(stamp)}`,
+      `📅 *کاتی سپاردن:* ${formatMemberOrderCreatedDate(stamp)}`,
       '',
-      'Please open the task page to review the requirements and submit the requested details.',
+      'تکایە پەڕەی داواکارییەکە بکەرەوە بۆ بینینی داواکارییەکان و ناردنی وردەکارییەکان.',
       '',
-      `🔗 *Open Assigned Task:* ${params.taskUrl}`
+      `🔗 *کردنەوەی داواکاری:* ${params.taskUrl}`
     );
 
     newNotification = await sendSingleUpdateWhatsAppMessage({
@@ -1286,6 +1246,7 @@ export async function sendManualMemberTaskReminder(params: {
   memberPhone?: string;
   adminId: string;
   adminName: string;
+  senderRole: string;
   messageText: string;
   clientRequestId?: string;
 }): Promise<MemberOrderUpdateNotificationResult> {
@@ -1324,6 +1285,7 @@ export async function sendManualMemberTaskReminder(params: {
       notificationType: 'task_reminder',
       adminId: params.adminId,
       adminName: params.adminName,
+      senderRole: params.senderRole,
       triggeredBy: 'manual_reminder',
     });
   } finally {
@@ -1354,6 +1316,7 @@ export async function retryMemberOrderNotification(params: {
   orderCode: string;
   adminId: string;
   adminName: string;
+  senderRole?: string;
 }): Promise<MemberOrderUpdateNotificationResult | null> {
   const existing = await findLogByEventKey(params.eventKey);
   if (!existing) return null;
@@ -1387,6 +1350,7 @@ export async function retryMemberOrderNotification(params: {
     status: 'queued',
     adminId: params.adminId,
     adminName: params.adminName,
+    senderRole: params.senderRole || existing.senderRole || '',
   });
   return sendSingleUpdateWhatsAppMessage({
     eventKey: existing.eventKey,
@@ -1399,6 +1363,7 @@ export async function retryMemberOrderNotification(params: {
     notificationType: existing.notificationType || 'task_reminder',
     adminId: params.adminId,
     adminName: params.adminName,
+    senderRole: params.senderRole || existing.senderRole || '',
     triggeredBy: existing.triggeredBy || 'retry',
     isRetry: true,
   });
@@ -1429,12 +1394,17 @@ export async function notifyAdminOnMemberSubmissionUpdated(params: {
     .digest('hex')
     .slice(0, 22)}`;
 
-  const fieldsSummary = params.modifiedFields.length > 0 ? params.modifiedFields.join(', ') : 'submission details';
+  const fieldsSummary =
+    params.modifiedFields.length > 0
+      ? params.modifiedFields.map((f) => SUBMITTED_FIELD_LABELS[f] || f).join('، ')
+      : 'وردەکارییەکانی وەڵام';
   const messageText = [
-    `Member submission for ${params.orderCode} has been updated. Please review the revised information.`,
+    `📝 *${KURDISH_COMPANY_NAME} | نوێکردنەوەی وەڵامی داواکاری*`,
     '',
-    `👤 Updated by: ${params.memberName}`,
-    `📋 Updated fields: ${fieldsSummary}`,
+    `وەڵامی داواکاریی ژمارە ${params.orderCode} نوێ کراوەتەوە. تکایە زانیارییە نوێیەکان بپشکنە.`,
+    '',
+    `👤 نوێکرایەوە لەلایەن: ${params.memberName}`,
+    `📋 بوارە نوێکراوەکان: ${fieldsSummary}`,
     `🔗 ${params.memberOrderUrl}`,
   ].join('\n');
 
@@ -1452,26 +1422,7 @@ export async function notifyAdminOnMemberSubmissionUpdated(params: {
 // ─── Automated Admin WhatsApp Notifications for Member Task Activities ────────
 
 export function formatActivityDateTime(raw?: string | Date): { date: string; time: string; dateTime: string } {
-  const d = raw instanceof Date ? raw : raw ? new Date(raw) : new Date();
-  const safeDate = isNaN(d.getTime()) ? new Date() : d;
-  try {
-    const date = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Baghdad',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(safeDate);
-    const time = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Asia/Baghdad',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    }).format(safeDate);
-    return { date, time, dateTime: `${date} - ${time}` };
-  } catch {
-    const iso = safeDate.toISOString();
-    return { date: iso.slice(0, 10), time: iso.slice(11, 16), dateTime: `${iso.slice(0, 10)} - ${iso.slice(11, 16)}` };
-  }
+  return formatKurdishDateTime(raw);
 }
 
 async function resolveMainAdminWhatsAppRecipient(): Promise<{ phone: string; recipientId: string; recipientName: string }> {
@@ -1564,32 +1515,27 @@ async function resolveEmployeePhone(actorId?: string, actorEmail?: string): Prom
 }
 
 const SUBMITTED_FIELD_LABELS: Record<string, string> = {
-  productTitle: 'Product Name',
-  price: 'Product Price',
-  amount: 'Amount',
-  currency: 'Currency',
-  weight: 'Weight (kg)',
-  cbm: 'CBM',
-  quantity: 'Quantity',
-  supplierName: 'Supplier Name',
-  supplierLink: 'Supplier / Product Link',
-  shippingInfo: 'Shipping Information',
-  specifications: 'Specifications',
-  trackingCode: 'Tracking Code',
-  customerName: 'Customer Name',
-  customerPhone: 'Customer Phone',
-  deliveryAddress: 'Delivery Address',
-  proofImage: 'Attachment / Proof Image',
-  note: 'Notes',
-  completionNotes: 'Completion Notes',
+  productTitle: 'ناوی کاڵا',
+  price: 'نرخی کاڵا',
+  amount: 'بڕی پارە',
+  currency: 'دراو',
+  weight: 'کێش (کیلۆگرام)',
+  cbm: 'قەبارە (مەتر سێجا)',
+  quantity: 'بڕ',
+  supplierName: 'ناوی دابینکەر',
+  supplierLink: 'بەستەری دابینکەر / کاڵا',
+  shippingInfo: 'زانیاری گواستنەوە',
+  specifications: 'تایبەتمەندییەکان',
+  trackingCode: 'کۆدی شوێنکەوتن',
+  customerName: 'ناوی کڕیار',
+  customerPhone: 'ژمارەی تەلەفۆنی کڕیار',
+  deliveryAddress: 'ناونیشانی گەیاندن',
+  proofImage: 'وێنە / هاوپێچ',
+  note: 'تێبینی',
+  completionNotes: 'تێبینی تەواوکردن',
 };
 
-const formatRoleLabel = (role?: string): string => {
-  const r = String(role || 'member').trim().toLowerCase();
-  if (r === 'admin') return 'Admin';
-  if (r === 'staff') return 'Staff';
-  return 'Member';
-};
+const formatRoleLabel = (role?: string): string => formatKurdishRole(role);
 
 export function buildTaskAcceptedWhatsAppMessage(params: {
   employeeName: string;
@@ -1599,19 +1545,17 @@ export function buildTaskAcceptedWhatsAppMessage(params: {
   acceptedAt?: string | Date;
 }): string {
   const { date, time } = formatActivityDateTime(params.acceptedAt);
-  const phoneLine = params.employeePhone?.trim() || 'Not registered';
+  const phoneLine = params.employeePhone?.trim() || 'تۆمار نەکراوە';
   return [
-    '📋 *TASK ACCEPTED*',
+    `📋 *${KURDISH_COMPANY_NAME} | قبوڵکردنی داواکاری*`,
     '',
-    `Employee: ${params.employeeName}`,
-    `Phone: ${phoneLine}`,
-    `Role: ${formatRoleLabel(params.employeeRole)}`,
-    `Task ID: ${params.taskId}`,
-    'Status: Accepted',
-    `Date: ${date}`,
-    `Time: ${time}`,
-    '',
-    'The employee has successfully accepted this task.',
+    `میمبەر: ${params.employeeName}`,
+    `ژمارەی تەلەفۆن: ${phoneLine}`,
+    `ڕۆڵ: ${formatRoleLabel(params.employeeRole)}`,
+    `ژمارەی داواکاری: ${params.taskId}`,
+    'دۆخ: قبوڵکرا',
+    `بەروار: ${date}`,
+    `کات: ${time}`,
   ].join('\n');
 }
 
@@ -1627,7 +1571,7 @@ export function buildTaskResponseSubmittedWhatsAppMessage(params: {
   taskUrl?: string;
 }): string {
   const { dateTime } = formatActivityDateTime(params.submittedAt);
-  const phoneLine = params.employeePhone?.trim() || 'Not registered';
+  const phoneLine = params.employeePhone?.trim() || 'تۆمار نەکراوە';
   const f = params.submittedForm || {};
 
   const fieldLines: string[] = [];
@@ -1638,67 +1582,68 @@ export function buildTaskResponseSubmittedWhatsAppMessage(params: {
     fieldLines.push(`${label}: ${str}`);
   };
 
-  pushIfPresent('Product Name', f.productTitle || params.orderProductName);
+  pushIfPresent('ناوی کاڵا', f.productTitle || params.orderProductName);
   if (f.price !== undefined && f.price !== null && String(f.price).trim() !== '') {
-    fieldLines.push(`Product Price: ${Number(f.price).toLocaleString('en-US')}`);
+    fieldLines.push(`نرخی کاڵا: ${Number(f.price).toLocaleString('en-US')}`);
   }
   if (f.weight !== undefined && f.weight !== null && String(f.weight).trim() !== '') {
-    fieldLines.push(`Weight: ${f.weight} kg`);
+    fieldLines.push(`کێش: ${f.weight} کیلۆگرام`);
   }
   if (f.cbm !== undefined && f.cbm !== null && String(f.cbm).trim() !== '') {
-    fieldLines.push(`CBM: ${f.cbm}`);
+    fieldLines.push(`قەبارە: ${f.cbm} مەتر سێجا`);
   }
   if (f.amount !== undefined && f.amount !== null && Number(f.amount) > 0) {
-    fieldLines.push(`Amount: ${Number(f.amount).toLocaleString('en-US')}${f.currency ? ` ${f.currency}` : ''}`);
+    fieldLines.push(
+      `بڕی پارە: ${Number(f.amount).toLocaleString('en-US')}${f.currency ? ` ${formatKurdishCurrency(f.currency)}` : ''}`
+    );
   } else if (f.currency && String(f.currency).trim()) {
-    fieldLines.push(`Currency: ${String(f.currency).trim()}`);
+    fieldLines.push(`دراو: ${formatKurdishCurrency(String(f.currency).trim())}`);
   }
   if (f.quantity !== undefined && f.quantity !== null && Number(f.quantity) > 0) {
-    fieldLines.push(`Quantity: ${f.quantity}`);
+    fieldLines.push(`بڕ: ${f.quantity}`);
   } else if (params.orderQuantity && Number(params.orderQuantity) > 0) {
-    fieldLines.push(`Quantity: ${params.orderQuantity}`);
+    fieldLines.push(`بڕ: ${params.orderQuantity}`);
   }
-  pushIfPresent('Supplier Name', f.supplierName);
-  pushIfPresent('Supplier Link', f.supplierLink);
-  pushIfPresent('Product Link', params.orderLink && params.orderLink !== f.supplierLink ? params.orderLink : '');
-  pushIfPresent('Shipping Info', f.shippingInfo);
-  pushIfPresent('Specifications', f.specifications);
-  pushIfPresent('Tracking Code', f.trackingCode);
-  pushIfPresent('Customer Name', f.customerName);
-  pushIfPresent('Customer Phone', f.customerPhone);
-  pushIfPresent('Delivery Address', f.deliveryAddress);
+  pushIfPresent('ناوی دابینکەر', f.supplierName);
+  pushIfPresent('بەستەری دابینکەر', f.supplierLink);
+  pushIfPresent('بەستەری کاڵا', params.orderLink && params.orderLink !== f.supplierLink ? params.orderLink : '');
+  pushIfPresent('زانیاری گواستنەوە', f.shippingInfo);
+  pushIfPresent('تایبەتمەندییەکان', f.specifications);
+  pushIfPresent('کۆدی شوێنکەوتن', f.trackingCode);
+  pushIfPresent('ناوی کڕیار', f.customerName);
+  pushIfPresent('تەلەفۆنی کڕیار', f.customerPhone);
+  pushIfPresent('ناونیشانی گەیاندن', f.deliveryAddress);
 
   if (f.proofImage && String(f.proofImage).trim()) {
     const imgStr = String(f.proofImage).trim();
     if (/^https?:\/\//i.test(imgStr)) {
-      fieldLines.push(`Attachment Link: ${imgStr}`);
+      fieldLines.push(`بەستەری هاوپێچ: ${imgStr}`);
     } else if (/^data:image\//i.test(imgStr)) {
-      fieldLines.push('Attachment: Image uploaded (view securely in Admin Dashboard)');
+      fieldLines.push('هاوپێچ: وێنە بارکراوە (لە پانێڵی بەڕێوەبەرەوە بیبینە)');
     }
   }
 
   const notesParts = [String(f.note || '').trim(), String(f.completionNotes || '').trim()].filter(Boolean);
   const lines = [
-    '✅ *TASK RESPONSE SUBMITTED*',
+    `✅ *${KURDISH_COMPANY_NAME} | تەواوکردنی داواکاری*`,
     '',
-    `Employee: ${params.employeeName}`,
-    `Phone: ${phoneLine}`,
-    `Task ID: ${params.taskId}`,
+    `میمبەر: ${params.employeeName}`,
+    `ژمارەی تەلەفۆن: ${phoneLine}`,
+    `ژمارەی داواکاری: ${params.taskId}`,
     '',
-    '*Submitted Information:*',
+    '*زانیارییە نێردراوەکان:*',
     '',
-    ...(fieldLines.length > 0 ? fieldLines : ['(Response saved)']),
+    ...(fieldLines.length > 0 ? fieldLines : ['(وەڵام پاشەکەوت کرا)']),
   ];
 
   if (notesParts.length > 0) {
-    lines.push('', '*Notes:*', notesParts.join('\n'));
+    lines.push('', '*تێبینی:*', notesParts.join('\n'));
   }
 
-  lines.push('', `Submitted At: ${dateTime}`);
+  lines.push('', `کاتی ناردن: ${dateTime}`);
   if (params.taskUrl) {
-    lines.push(`Link: ${params.taskUrl}`);
+    lines.push(`بەستەر: ${params.taskUrl}`);
   }
-  lines.push('', 'The employee has successfully submitted a response for this task.');
 
   return lines.join('\n');
 }
@@ -1719,30 +1664,33 @@ export function buildTaskResponseUpdatedWhatsAppMessage(params: {
       const label = SUBMITTED_FIELD_LABELS[key] || key;
       const prevRaw = params.previousValues?.[key];
       const nextRaw = params.updatedValues?.[key];
-      const prevStr = prevRaw !== undefined && prevRaw !== null && String(prevRaw).trim() !== '' ? String(prevRaw).trim() : '(empty)';
-      const nextStr = nextRaw !== undefined && nextRaw !== null && String(nextRaw).trim() !== '' ? String(nextRaw).trim() : '(empty)';
+      const prevStr = prevRaw !== undefined && prevRaw !== null && String(prevRaw).trim() !== '' ? String(prevRaw).trim() : '(بەتاڵ)';
+      const nextStr = nextRaw !== undefined && nextRaw !== null && String(nextRaw).trim() !== '' ? String(nextRaw).trim() : '(بەتاڵ)';
       if (key === 'proofImage') {
-        return `${label}: Updated (view securely in Admin Dashboard)`;
+        return `${label}: نوێ کرایەوە (لە پانێڵی بەڕێوەبەرەوە بیبینە)`;
       }
-      return `${label}: ${prevStr} → ${nextStr}`;
+      if (key === 'currency') {
+        return `${label}: ${formatKurdishCurrency(prevStr)} ← ${formatKurdishCurrency(nextStr)}`;
+      }
+      return `${label}: ${prevStr} ← ${nextStr}`;
     })
     .filter(Boolean);
 
   const lines = [
-    '📝 *TASK RESPONSE UPDATED*',
+    `📝 *${KURDISH_COMPANY_NAME} | نوێکردنەوەی وەڵام*`,
     '',
-    `Employee: ${params.employeeName}`,
-    ...(params.employeePhone?.trim() ? [`Phone: ${params.employeePhone.trim()}`] : []),
-    `Task ID: ${params.taskId}`,
+    `میمبەر: ${params.employeeName}`,
+    ...(params.employeePhone?.trim() ? [`ژمارەی تەلەفۆن: ${params.employeePhone.trim()}`] : []),
+    `ژمارەی داواکاری: ${params.taskId}`,
     '',
-    '*Updated Information:*',
+    '*زانیارییە نوێکراوەکان:*',
     '',
-    ...(changedLines.length > 0 ? changedLines : ['Submission details updated']),
+    ...(changedLines.length > 0 ? changedLines : ['وردەکارییەکانی وەڵام نوێ کرانەوە']),
     '',
-    `Updated At: ${dateTime}`,
+    `کاتی نوێکردنەوە: ${dateTime}`,
   ];
   if (params.taskUrl) {
-    lines.push(`Link: ${params.taskUrl}`);
+    lines.push(`بەستەر: ${params.taskUrl}`);
   }
   return lines.join('\n');
 }
@@ -1762,6 +1710,13 @@ function scheduleActivityRetry(params: {
   messageText: string;
   attempt: number;
 }) {
+  // Never auto-retry manual reminders or disabled task-acceptance notifications
+  if (
+    String(params.eventKey || '').startsWith('mact_acc_') ||
+    String(params.eventKey || '').startsWith('mrem_')
+  ) {
+    return;
+  }
   if (params.attempt > ACTIVITY_RETRY_DELAYS_MS.length) return;
   if (activeActivityRetries.has(params.eventKey)) return;
   activeActivityRetries.add(params.eventKey);
@@ -1840,7 +1795,7 @@ async function dispatchAdminActivityNotification(params: {
   return result;
 }
 
-export async function notifyAdminOnTaskAccepted(params: {
+export async function notifyAdminOnTaskAccepted(_params: {
   orderId: string;
   orderCode: string;
   employeeId: string;
@@ -1849,25 +1804,13 @@ export async function notifyAdminOnTaskAccepted(params: {
   employeeRole: string;
   acceptedAt: string;
 }): Promise<MemberOrderUpdateNotificationResult> {
-  const employeePhone = await resolveEmployeePhone(params.employeeId, params.employeeEmail);
-  const eventKey = `mact_acc_${crypto
-    .createHash('sha256')
-    .update(`${params.orderId}|${params.employeeId}|${params.acceptedAt}`)
-    .digest('hex')
-    .slice(0, 22)}`;
-  const messageText = buildTaskAcceptedWhatsAppMessage({
-    employeeName: params.employeeName,
-    employeePhone,
-    employeeRole: params.employeeRole,
-    taskId: params.orderCode,
-    acceptedAt: params.acceptedAt,
-  });
-  return dispatchAdminActivityNotification({
-    eventKey,
-    orderId: params.orderId,
-    orderCode: params.orderCode,
-    messageText,
-  });
+  // Intentionally disabled: Member Order acceptance must NOT send WhatsApp notifications or queue pending logs.
+  return {
+    triggered: false,
+    sent: false,
+    channel: 'none',
+    messagePreview: '',
+  };
 }
 
 export async function notifyAdminOnTaskResponseSubmitted(params: {

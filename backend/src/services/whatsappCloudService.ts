@@ -115,17 +115,19 @@ export function formatCustomerWhatsAppPhone(
 }
 
 export function buildInvoiceWhatsAppCaption(customerName: string, invoiceId: string): string {
-  const safeName = (customerName || 'Valued Customer').trim();
+  const safeName = (customerName || 'کڕیاری بەڕێز').trim();
   return [
-    `Hello ${safeName},`,
+    '🧾 *ئۆردەر سەنتەر | پسووڵە*',
     '',
-    `Your invoice #${invoiceId} is ready.`,
+    `بەڕێز ${safeName}`,
     '',
-    'Please find your invoice attached as a PDF document.',
+    `پسووڵەی ژمارە ${invoiceId} بۆتان ئامادە کراوە.`,
     '',
-    '🌐 Visit our website: https://ordercenteriq.com/',
+    'تکایە بۆ بینینی وردەکارییەکان سەیری فایلە هاوپێچەکە بکەن.',
     '',
-    'Thank you for choosing us!',
+    'https://ordercenteriq.com/',
+    '',
+    'سوپاس بۆ متمانەتان.',
   ].join('\n');
 }
 

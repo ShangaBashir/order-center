@@ -25,6 +25,7 @@ import {
   notifyCustomerOnOrderStatusChange,
   normalizeOrderNotificationStatus,
 } from '../services/orderStatusNotificationService';
+import { enqueueWhatsAppJob } from '../services/whatsappQueue';
 
 const router = Router();
 const isDbConnected = () => mongoose.connection.readyState === 1;
@@ -1191,14 +1192,24 @@ router.put('/:orderId', requireAdminOrPermission('orders.edit', 'tracking.update
       const explicitEventId = String(
         req.body?.statusEventId || req.headers['x-idempotency-key'] || ''
       ).trim();
-      whatsappNotification = await notifyCustomerOnOrderStatusChange({
-        order: finalUpdated,
-        previousStatus,
-        newStatus: finalUpdated.status,
-        updatedAt: finalUpdated.updatedAt || statusUpdateTimestamp,
-        triggeredBy: req.user?.email || req.user?.id || 'admin',
-        explicitEventId: explicitEventId || undefined,
+      const jobKey = `osn_${finalUpdated.orderId}_${previousStatus}_${finalUpdated.status}_${explicitEventId || statusUpdateTimestamp.toISOString()}`;
+      const q = enqueueWhatsAppJob({
+        key: jobKey,
+        label: `order-status:${finalUpdated.orderId}:${finalUpdated.status}`,
+        run: () =>
+          notifyCustomerOnOrderStatusChange({
+            order: finalUpdated,
+            previousStatus,
+            newStatus: finalUpdated.status,
+            updatedAt: finalUpdated.updatedAt || statusUpdateTimestamp,
+            triggeredBy: req.user?.email || req.user?.id || 'admin',
+            explicitEventId: explicitEventId || undefined,
+          }),
       });
+      whatsappNotification = {
+        triggered: true,
+        status: q.duplicate ? 'duplicate' : 'queued',
+      };
     }
 
     return res.json({
@@ -1284,14 +1295,24 @@ router.put('/:orderId/status', requireAdminOrPermission('orders.status', 'tracki
       const explicitEventId = String(
         req.body?.statusEventId || req.headers['x-idempotency-key'] || ''
       ).trim();
-      whatsappNotification = await notifyCustomerOnOrderStatusChange({
-        order: finalStatusOrder,
-        previousStatus,
-        newStatus: finalStatusOrder.status,
-        updatedAt: now,
-        triggeredBy: req.user?.email || req.user?.id || 'admin',
-        explicitEventId: explicitEventId || undefined,
+      const jobKey = `osn_${finalStatusOrder.orderId}_${previousStatus}_${finalStatusOrder.status}_${explicitEventId || now.toISOString()}`;
+      const q = enqueueWhatsAppJob({
+        key: jobKey,
+        label: `order-status:${finalStatusOrder.orderId}:${finalStatusOrder.status}`,
+        run: () =>
+          notifyCustomerOnOrderStatusChange({
+            order: finalStatusOrder,
+            previousStatus,
+            newStatus: finalStatusOrder.status,
+            updatedAt: now,
+            triggeredBy: req.user?.email || req.user?.id || 'admin',
+            explicitEventId: explicitEventId || undefined,
+          }),
       });
+      whatsappNotification = {
+        triggered: true,
+        status: q.duplicate ? 'duplicate' : 'queued',
+      };
     }
 
     return res.json({

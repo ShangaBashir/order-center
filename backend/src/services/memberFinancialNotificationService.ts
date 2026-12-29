@@ -13,6 +13,11 @@ import {
   formatMemberOrderCreatedDate,
 } from './memberOrderNotificationService';
 import {
+  KURDISH_COMPANY_NAME,
+  formatKurdishCurrency,
+  formatKurdishDateTime,
+} from '../utils/kurdishWhatsApp';
+import {
   getWhatsAppCloudConfig,
   isWhatsAppCloudConfigured,
 } from './whatsappCloudService';
@@ -39,29 +44,26 @@ export function buildCommissionWhatsAppMessage(params: {
   currency: string;
   newBalance: number;
   date?: string | Date;
+  memberName?: string;
 }): string {
   const orderNumber = String(params.orderNumber || '').trim();
   const amount = formatMoneyAmount(params.amount);
-  const currency = String(params.currency || 'IQD').trim() || 'IQD';
+  const currency = formatKurdishCurrency(params.currency);
   const newBalance = formatMoneyAmount(params.newBalance);
-  const date = formatMemberOrderCreatedDate(params.date);
+  const date = formatKurdishDateTime(params.date).dateTime;
+  const greeting = params.memberName?.trim() ? `بەڕێز ${params.memberName.trim()}` : 'بەڕێز میمبەری خۆشەویست';
 
   return [
-    '🎉 پیرۆزە! ئۆردەرەکەت فرۆشرا',
+    `💰 *${KURDISH_COMPANY_NAME} | زیادکردنی پاداشت*`,
     '',
-    `📦 ژمارەی ئۆردەر: ${orderNumber}`,
+    greeting,
     '',
-    '✅ ئۆردەرەکەت لەلایەن ئەدمینەوە پەسەند کرا و کۆمیشنەکەت بۆ حسابەکەت زیاد کرا.',
-    '',
-    `💰 بڕی کۆمیشن: ${amount} ${currency}`,
+    `بڕی ${amount} ${currency} وەک پاداشتی داواکاریی ژمارە ${orderNumber} زیاد کرا بۆ باڵانسەکەت.`,
     '',
     `💳 باڵانسی ئێستات: ${newBalance} ${currency}`,
-    '',
     `📅 بەروار: ${date}`,
     '',
-    '❤️ سوپاس بۆ هەوڵ و ماندووبوونت.',
-    '',
-    'Order Center',
+    'سوپاس بۆ هەوڵ و ماندووبوونت.',
   ].join('\n');
 }
 
@@ -76,24 +78,21 @@ export function buildGiftWhatsAppMessage(params: {
 }): string {
   const memberName = String(params.memberName || '').trim();
   const amount = formatMoneyAmount(params.amount);
-  const currency = String(params.currency || 'IQD').trim() || 'IQD';
+  const currency = formatKurdishCurrency(params.currency);
   const reason = String(params.reason || '').trim();
   const newBalance = formatMoneyAmount(params.newBalance);
-  const date = formatMemberOrderCreatedDate(params.date);
+  const date = formatKurdishDateTime(params.date).dateTime;
 
   return [
-    '🎁 Order Center | دیاری و پاداشت',
+    `🎁 *${KURDISH_COMPANY_NAME} | دیاری و پاداشت*`,
     '',
     `بەڕێز ${memberName}`,
     '',
     'دیارییەکی دارایی بۆ حسابەکەت زیاد کراوە.',
     '',
     `🎁 بڕی دیاری: ${amount} ${currency}`,
-    '',
     `📝 هۆکار: ${reason}`,
-    '',
     `💳 باڵانسی ئێستات: ${newBalance} ${currency}`,
-    '',
     `📅 بەروار: ${date}`,
     '',
     'سوپاس بۆ هاوکاریت.',
@@ -113,24 +112,21 @@ export function buildDeductionWhatsAppMessage(params: {
 }): string {
   const memberName = String(params.memberName || '').trim();
   const amount = formatMoneyAmount(params.amount);
-  const currency = String(params.currency || 'IQD').trim() || 'IQD';
+  const currency = formatKurdishCurrency(params.currency);
   const reason = String(params.reason || '').trim();
   const newBalance = formatMoneyAmount(params.newBalance);
-  const date = formatMemberOrderCreatedDate(params.date);
+  const date = formatKurdishDateTime(params.date).dateTime;
 
   return [
-    '📋 Order Center | نوێکردنەوەی حساب',
+    `📋 *${KURDISH_COMPANY_NAME} | نوێکردنەوەی حساب*`,
     '',
     `بەڕێز ${memberName}`,
     '',
     'بڕە پارەیەک لە باڵانسی حسابەکەت کەم کراوەتەوە.',
     '',
     `➖ بڕی کەمکراوە: ${amount} ${currency}`,
-    '',
     `📝 هۆکار: ${reason}`,
-    '',
     `💳 باڵانسی ئێستا: ${newBalance} ${currency}`,
-    '',
     `📅 بەروار: ${date}`,
   ].join('\n');
 }
@@ -144,20 +140,18 @@ export function buildFullPaymentWhatsAppMessage(params: {
 }): string {
   const memberName = String(params.memberName || '').trim();
   const amount = formatMoneyAmount(params.amount);
-  const currency = String(params.currency || 'IQD').trim() || 'IQD';
-  const date = formatMemberOrderCreatedDate(params.date);
+  const currency = formatKurdishCurrency(params.currency);
+  const date = formatKurdishDateTime(params.date).dateTime;
 
   return [
-    '✅ Order Center | تەواوکردنی پارەدان',
+    `✅ *${KURDISH_COMPANY_NAME} | تەواوکردنی پارەدان*`,
     '',
     `بەڕێز ${memberName}`,
     '',
     'هەموو باڵانسی ماوەی حسابەکەت وەک پارەدان تۆمار کراوە.',
     '',
     `💵 بڕی پارەدان: ${amount} ${currency}`,
-    '',
     `💳 باڵانسی ماوە: 0 ${currency}`,
-    '',
     `📅 بەروار: ${date}`,
   ].join('\n');
 }
@@ -599,6 +593,7 @@ export async function notifyMemberCommissionCredited(params: {
     currency: params.currency || 'IQD',
     newBalance: params.newBalance,
     date: params.date,
+    memberName: params.memberName,
   });
   return dispatchMemberFinancialNotification({
     messageType: 'COMMISSION',

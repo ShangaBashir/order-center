@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   PlusCircle, Search, CheckCircle2, CheckCheck, Eye, Clock,
-  Upload, X, AlertCircle, RefreshCw, Bell, Mic,
+  Upload, X, AlertCircle, RefreshCw, Bell, Mic, UserCheck,
   ChevronLeft, ChevronRight, Trash2, BadgeCheck, Pencil, History
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -10,13 +10,14 @@ import { MemberOrderImagePreview } from '../components/MemberOrderImagePreview';
 import { MemberOrderReminderModal } from '../components/MemberOrderReminderModal';
 import { VoiceRecorderSection } from '../components/VoiceRecorderSection';
 import { useAuth } from '../context/AuthContext';
+import { hasUserPermission } from '../constants/adminStaffPermissions';
 import { membersApi } from '../api/membersApi';
 import { useMemberRealtime } from '../utils/memberRealtime';
 import { formatDateTime } from '../utils/formatters';
 import {
   clearMemberOrdersListState,
+  getOrderCardButtonMeta,
   getResponseActivityTimestamp,
-  getResponseButtonMeta,
   getResponseReviewState,
   isOrderEligibleForReminder,
   isUnreviewedResponse,
@@ -66,10 +67,15 @@ const emptyCompletionForm: MemberOrderSubmittedForm = {
 
 export const MembersOrdersView: React.FC = () => {
   const { user } = useAuth();
-  const role = (user?.role || '').toLowerCase() as DashboardRole;
+  const role = (user?.role || '').toLowerCase() as DashboardRole | 'admin_staff';
   const isAdmin = role === 'admin';
+  const isAdminStaff = role === 'admin_staff';
   const isStaff = role === 'staff';
   const isAdminOrStaff = isAdmin || isStaff;
+  // STRICT: Only Main Admin OR Administrative Staff ('admin_staff') with explicit 'members.sendReminders' may send reminders.
+  // Procurement Staff ('staff') and Members ('member') NEVER see or trigger the Send Reminder button.
+  const canSendReminders =
+    isAdmin || (isAdminStaff && hasUserPermission(user, ['members.sendReminders']));
 
   const [orders, setOrders] = useState<MemberOrder[]>([]);
   const [members, setMembers] = useState<DashboardAccount[]>([]);
@@ -677,7 +683,11 @@ export const MembersOrdersView: React.FC = () => {
       if (sortBy === 'code') {
         return String(b.orderCode || '').localeCompare(String(a.orderCode || ''));
       }
-      // Default: Prioritize unreviewed member responses (Updated & Submitted) at the top for Admin/Staff
+      // Default for Members: strictly Newest to Oldest by original creation timestamp (before pagination)
+      if (!isAdminOrStaff && !isAdminStaff) {
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }
+      // Default for Admin/Staff: Prioritize unreviewed member responses (Updated & Submitted) at the top
       if (isAdminOrStaff) {
         const stateA = getResponseReviewState(a);
         const stateB = getResponseReviewState(b);
@@ -741,8 +751,10 @@ export const MembersOrdersView: React.FC = () => {
               aria-label="Sort orders"
               className="w-full sm:w-auto px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white"
             >
-              <option value="default">Sort: Priority (Unreviewed First)</option>
-              <option value="newest">Sort: Newest First</option>
+              <option value="default">
+                {isAdminOrStaff ? 'Sort: Priority (Unreviewed First)' : 'Sort: Newest First'}
+              </option>
+              {isAdminOrStaff && <option value="newest">Sort: Newest First</option>}
               <option value="oldest">Sort: Oldest First</option>
               <option value="code">Sort: Order ID</option>
             </select>
@@ -838,7 +850,7 @@ export const MembersOrdersView: React.FC = () => {
               const canDeleteOrder =
                 isAdmin || (isStaff && order.status !== 'Completed' && !order.rewardGranted);
               const rState = getResponseReviewState(order);
-              const rMeta = getResponseButtonMeta(rState);
+              const cardBtnMeta = getOrderCardButtonMeta(order, rState);
 
               return (
                 <article
@@ -877,7 +889,9 @@ export const MembersOrdersView: React.FC = () => {
                       >
                         {order.status}
                       </span>
-                      {isAdminOrStaff && isOrderEligibleForReminder(order) && (
+                      {canSendReminders &&
+                        isOrderEligibleForReminder(order) &&
+                        String(order.acceptedById || order.assignedMemberId || '') !== String(user?.id || '') && (
                         <button
                           type="button"
                           onClick={() => setReminderTarget(order)}
@@ -933,16 +947,19 @@ export const MembersOrdersView: React.FC = () => {
                       onClick={() => openOrderDetails(order)}
                       data-testid={`member-order-details-btn-${order.orderCode}`}
                       data-review-state={rState}
-                      className={`w-full h-[40px] px-4 text-xs font-bold rounded-lg shadow-sm flex items-center justify-center gap-2 transition ${rMeta.buttonClass}`}
+                      title={cardBtnMeta.label}
+                      className={`w-full h-[40px] px-3 text-xs font-bold rounded-lg shadow-sm flex items-center justify-center gap-2 min-w-0 transition ${cardBtnMeta.buttonClass}`}
                     >
-                      {rState === 'reviewed' ? (
+                      {cardBtnMeta.iconType === 'reviewed' ? (
                         <CheckCheck className="w-4 h-4 flex-shrink-0" />
-                      ) : rState === 'submitted' || rState === 'updated' ? (
+                      ) : cardBtnMeta.iconType === 'submitted' ? (
                         <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                      ) : cardBtnMeta.iconType === 'accepted' ? (
+                        <UserCheck className="w-4 h-4 text-[#D4AF37] flex-shrink-0" />
                       ) : (
                         <Eye className="w-4 h-4 text-[#D4AF37] flex-shrink-0" />
                       )}
-                      <span>{rMeta.label}</span>
+                      <span className="truncate">{cardBtnMeta.label}</span>
                     </button>
                   </div>
                 </article>
@@ -1918,14 +1935,16 @@ export const MembersOrdersView: React.FC = () => {
           </div>
         )}
 
-        {/* Manual Task Reminder Confirmation Modal */}
-        <MemberOrderReminderModal
-          order={reminderTarget}
-          onClose={() => setReminderTarget(null)}
-          onSent={() => {
-            loadData();
-          }}
-        />
+        {/* Manual Task Reminder Confirmation Modal (Main Admin & Authorized Admin Staff ONLY) */}
+        {canSendReminders && (
+          <MemberOrderReminderModal
+            order={reminderTarget}
+            onClose={() => setReminderTarget(null)}
+            onSent={() => {
+              loadData();
+            }}
+          />
+        )}
 
         {/* Image Preview Lightbox */}
         {previewImage && (

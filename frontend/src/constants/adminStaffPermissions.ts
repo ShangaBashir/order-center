@@ -110,6 +110,18 @@ export const ADMIN_STAFF_PERMISSION_CATEGORIES: AdminPermissionCategory[] = [
       { key: 'reports.export', label: 'Export Data & Backups', description: 'Generate and download data exports.' },
     ],
   },
+  {
+    id: 'members',
+    label: 'Member Orders',
+    description: 'Permission-scoped reminders for assigned procurement members.',
+    permissions: [
+      {
+        key: 'members.sendReminders',
+        label: 'Send Member Order Reminders',
+        description: 'Send manual WhatsApp task reminders to assigned Members for pending or unfinished orders.',
+      },
+    ],
+  },
 ];
 
 export const ALL_ADMIN_STAFF_PERMISSION_KEYS: string[] =

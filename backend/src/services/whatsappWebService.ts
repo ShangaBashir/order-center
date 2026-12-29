@@ -528,6 +528,22 @@ async function resolveWhatsAppTargetJid(
  * Sends a Kurdish A4 Invoice PDF directly from the linked WhatsApp number (+964 751 194 6651)
  * to the customer's WhatsApp number.
  */
+let activeSockSendChain: Promise<void> = Promise.resolve();
+async function withSocketSendLock<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = activeSockSendChain;
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  activeSockSendChain = prev.then(() => next, () => next);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
 export async function sendInvoicePdfViaLinkedWhatsApp(params: {
   recipientPhone: string;
   pdfBuffer: Buffer;
@@ -572,12 +588,14 @@ export async function sendInvoicePdfViaLinkedWhatsApp(params: {
     const targetJid = resolved.jid;
 
     const caption = buildInvoiceWhatsAppCaption(params.customerName, params.invoiceId);
-    const sent = await activeSock.sendMessage(targetJid, {
-      document: params.pdfBuffer,
-      mimetype: 'application/pdf',
-      fileName: params.filename,
-      caption,
-    });
+    const sent: any = await withSocketSendLock<any>(() =>
+      activeSock.sendMessage(targetJid, {
+        document: params.pdfBuffer,
+        mimetype: 'application/pdf',
+        fileName: params.filename,
+        caption,
+      })
+    );
     verifiedJidCache.set(digits, {
       jid: targetJid,
       exists: true,
@@ -610,29 +628,30 @@ export function buildCustomerWelcomeWhatsAppMessage(customer: {
   email?: string;
   password?: string;
 }): string {
-  const name = String(customer.name || 'Valued Customer').trim();
+  const name = String(customer.name || 'کڕیاری بەڕێز').trim();
   const customerId = String(customer.customerId || '—').trim();
   const phone = String(customer.phone || '—').trim();
-  const email = String(customer.email || '').trim() || 'Not provided';
-  const password = String(customer.password || '').trim() || 'Not set';
+  const email = String(customer.email || '').trim() || 'تۆمار نەکراوە';
+  const password = String(customer.password || '').trim() || 'دیاری نەکراوە';
 
   return [
-    '*Welcome to Order Center!* 🎉',
+    '🎉 *بەخێربێن بۆ ئۆردەر سەنتەر*',
     '',
-    `Hello *${name}*,`,
-    'Welcome to *Order Center*! Your customer account has been created successfully. Here are your account details:',
+    `بەڕێز *${name}*،`,
     '',
-    `• *Customer ID:* ${customerId}`,
-    `• *Customer Name:* ${name}`,
-    `• *Phone Number:* ${phone}`,
-    `• *Email:* ${email}`,
-    `• *Password:* ${password}`,
+    'هەژماری کڕیارت لە *ئۆردەر سەنتەر* بە سەرکەوتوویی دروست کرا. ئەمانە زانیارییەکانی هەژمارەکەتن:',
     '',
-    `Please keep your Customer ID (*${customerId}*) and password safe to track your orders and log in to your account anytime.`,
+    `• *ناسنامەی کڕیار:* ${customerId}`,
+    `• *ناوی کڕیار:* ${name}`,
+    `• *ژمارەی تەلەفۆن:* ${phone}`,
+    `• *ئیمەیڵ:* ${email}`,
+    `• *وشەی نهێنی:* ${password}`,
     '',
-    '🌐 *Visit our website:* https://ordercenteriq.com/',
+    `تکایە ناسنامەی کڕیار (*${customerId}*) و وشەی نهێنییەکەت بپارێزە بۆ شوێنکەوتنی داواکارییەکانت و چوونەژوورەوەی هەژمارەکەت.`,
     '',
-    'Thank you for choosing *Order Center*! We are happy to serve you.',
+    '🌐 *سەردانی وێبسایتەکەمان:* https://ordercenteriq.com/',
+    '',
+    'سوپاس بۆ متمانەتان بە *ئۆردەر سەنتەر*.',
   ].join('\n');
 }
 
@@ -678,9 +697,11 @@ export async function sendTextMessageViaLinkedWhatsApp(params: {
     if (!resolved.ok) return resolved;
     const targetJid = resolved.jid;
 
-    const sent = await activeSock.sendMessage(targetJid, {
-      text: params.text,
-    });
+    const sent: any = await withSocketSendLock<any>(() =>
+      activeSock.sendMessage(targetJid, {
+        text: params.text,
+      })
+    );
     verifiedJidCache.set(digits, {
       jid: targetJid,
       exists: true,

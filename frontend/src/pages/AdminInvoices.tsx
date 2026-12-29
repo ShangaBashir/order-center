@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  FileText, Plus, Trash2, Search, Eye, Edit, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, AlertTriangle, UserCheck, ArrowLeft, Package, ExternalLink, Wallet, FileBarChart2, RotateCcw, Stamp, PenTool
+  FileText, Plus, Trash2, Search, Eye, Printer, Download, Save, X, RefreshCw, CheckCircle2, AlertCircle, AlertTriangle, UserCheck, ArrowLeft, Package, ExternalLink, RotateCcw, Stamp, PenTool
 } from 'lucide-react';
 import { AdminLayout } from '../components/AdminLayout';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -12,6 +12,11 @@ import {
 } from '../components/InvoiceDocument';
 import { InvoicePaymentsView } from '../components/InvoicePaymentsView';
 import { InvoiceReportView } from '../components/InvoiceReportView';
+import {
+  InvoiceRowActionButtons,
+  InvoiceQuickAction,
+  InvoiceActionPermissions,
+} from '../components/InvoiceRowActionButtons';
 import {
   DualCurrencyPriceInput,
   MonetarySectionState,
@@ -341,6 +346,30 @@ interface PendingInvoiceNav {
   target?: string;
 }
 
+export interface EmbeddedInvoiceActionRequest {
+  invoice: AdminInvoice;
+  action: InvoiceQuickAction;
+  nonce: number;
+}
+
+export interface EmbeddedInvoiceActionsProps {
+  actionRequest: EmbeddedInvoiceActionRequest | null;
+  onUpdated?: () => void;
+  onBusyChange?: (busy: { sendingWhatsAppIds: Record<string, boolean>; exportingKey: string | null }) => void;
+}
+
+/**
+ * Headless-compatible host mounted inside Admin Customer Center so every invoice
+ * Quick Action executes directly using the exact same AdminInvoices handlers, modals,
+ * preview, editor, payments view, report view, refund modal, delete confirmation,
+ * printing, PDF export, and WhatsApp sending pipeline — zero duplication, zero redirect.
+ */
+export const EmbeddedInvoiceActionsHost: React.FC<EmbeddedInvoiceActionsProps> = (props) => {
+  const on = useFeature('adminInvoices');
+  if (!on) return null;
+  return <AdminInvoicesInner embedded={props} />;
+};
+
 // Switch: Admin -> Settings -> Website sections -> adminInvoices
 export const AdminInvoices: React.FC = () => {
   const on = useFeature('adminInvoices');
@@ -354,13 +383,30 @@ export const AdminInvoices: React.FC = () => {
   return <AdminInvoicesInner />;
 };
 
-const AdminInvoicesInner: React.FC = () => {
+const AdminInvoicesInner: React.FC<{ embedded?: EmbeddedInvoiceActionsProps }> = ({ embedded }) => {
+  const isEmbedded = Boolean(embedded);
   const { user } = useAuth();
   const isSuperAdmin = (user?.role || '').toLowerCase() === 'admin';
+  const staffPerms: Record<string, boolean> = ((user as any)?.permissions || {}) as Record<string, boolean>;
+  const rowActionPermissions: InvoiceActionPermissions = useMemo(
+    () => ({
+      refund: isSuperAdmin || Boolean(staffPerms['payments.refund']),
+      whatsapp: isSuperAdmin || Boolean(staffPerms['invoices.export']),
+      payments: isSuperAdmin || Boolean(staffPerms['payments.view'] || staffPerms['payments.record']),
+      report: isSuperAdmin || Boolean(staffPerms['invoices.view']),
+      view: isSuperAdmin || Boolean(staffPerms['invoices.view']),
+      edit: isSuperAdmin || Boolean(staffPerms['invoices.edit']),
+      print: isSuperAdmin || Boolean(staffPerms['invoices.export']),
+      pdf: isSuperAdmin || Boolean(staffPerms['invoices.export']),
+      delete: isSuperAdmin || Boolean(staffPerms['invoices.delete']),
+    }),
+    [isSuperAdmin, staffPerms]
+  );
   const waOn = useFeature('whatsappMessaging');
   const refundsOn = useFeature('invoiceRefunds');
   const { usdToIqdRate } = useSettings();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { registerGuard } = useNavigationGuard();
 
   const [invoices, setInvoices] = useState<AdminInvoice[]>([]);
@@ -368,7 +414,8 @@ const AdminInvoicesInner: React.FC = () => {
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [businessInfo, setBusinessInfo] = useState<InvoiceBusinessInfo>(DEFAULT_INVOICE_BUSINESS_INFO);
   const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get('search') || '');
+  const appliedCreateQueryRef = useRef<string | null>(null);
 
   // View state: 'list', 'form' (Create/Edit), 'payments' (Partial/Full Payment Manager), or 'report' (Full Report)
   const [viewMode, setViewMode] = useState<'list' | 'form' | 'payments' | 'report'>('list');
@@ -677,6 +724,79 @@ const AdminInvoicesInner: React.FC = () => {
   useEffect(() => {
     loadData();
   }, []);
+
+  // Support deep-linking from Customer Profile (?new=1&customerId=... and ?search=...)
+  useEffect(() => {
+    if (isEmbedded) return;
+    const qSearch = searchParams.get('search');
+    if (qSearch !== null) {
+      setSearchQuery(qSearch);
+    }
+    const wantNew = searchParams.get('new') === '1';
+    const targetCustId = (searchParams.get('customerId') || '').trim();
+    if (!wantNew || !targetCustId || loading) return;
+    const key = `${targetCustId}|${searchParams.get('new')}`;
+    if (appliedCreateQueryRef.current === key) return;
+    const found = customers.find(
+      (c) => (c.customerId || '').toLowerCase() === targetCustId.toLowerCase() || c._id === targetCustId
+    );
+    if (!found) return;
+    appliedCreateQueryRef.current = key;
+    const today = getTodayIso();
+    const numRate = usdToIqdRate || 1500;
+    const rate = String(numRate);
+    const initialRows = [makeEmptyRow(numRate)];
+    const preName = found.name || '';
+    const prePhone = formatPhoneNumber(found.phone || '');
+    const preAddress = found.address || '';
+
+    setEditingInvoiceId(null);
+    setEditingOriginalInvoiceId(null);
+    setSelectedCustomerId(found.customerId || found._id || '');
+    setSelectedOrderId('');
+    setCustomerName(preName);
+    setInvoiceDate(today);
+    setCustomerPhone(prePhone);
+    setCustomerAddress(preAddress);
+    setExchangeRateInput(rate);
+    setRows(initialRows);
+    setDiscountUsd('');
+    setDiscountIqd('');
+    setAdvanceUsd('');
+    setAdvanceIqd('');
+    setNotes('');
+    setFormError(null);
+    setInitialFormSnapshot(
+      serializeInvoiceForm({
+        customerName: preName,
+        invoiceDate: today,
+        customerPhone: prePhone,
+        customerAddress: preAddress,
+        exchangeRateInput: rate,
+        discountUsd: '',
+        advanceUsd: '',
+        notes: '',
+        rows: initialRows,
+      })
+    );
+    setViewMode('form');
+  }, [searchParams, customers, loading, usdToIqdRate, isEmbedded]);
+
+  // Report live WhatsApp & export busy state back to Customer Center rows
+  const onBusyChangeRef = useRef(embedded?.onBusyChange);
+  onBusyChangeRef.current = embedded?.onBusyChange;
+  const embeddedOnUpdatedRef = useRef(embedded?.onUpdated);
+  embeddedOnUpdatedRef.current = embedded?.onUpdated;
+  const handledEmbeddedNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!isEmbedded) return;
+    onBusyChangeRef.current?.({ sendingWhatsAppIds, exportingKey });
+  }, [isEmbedded, sendingWhatsAppIds, exportingKey]);
+
+  const notifyEmbeddedUpdated = () => {
+    if (isEmbedded) embeddedOnUpdatedRef.current?.();
+  };
 
   const effectiveRate = useMemo(() => {
     const r = Number(exchangeRateInput);
@@ -1297,6 +1417,7 @@ const AdminInvoicesInner: React.FC = () => {
         setBannerSuccess(`Invoice #${created.invoiceId} created successfully.`);
       }
       setTimeout(() => setBannerSuccess(null), 4000);
+      notifyEmbeddedUpdated();
       return true;
     } catch (err: any) {
       setFormError(err?.message || 'Could not save invoice.');
@@ -1369,6 +1490,7 @@ const AdminInvoicesInner: React.FC = () => {
       setDeleteTarget(null);
       setBannerSuccess(`Invoice #${deleteTarget.invoiceId} deleted.`);
       setTimeout(() => setBannerSuccess(null), 3500);
+      notifyEmbeddedUpdated();
     } catch (err: any) {
       setActionError(err?.message || 'Could not delete invoice.');
     } finally {
@@ -1445,6 +1567,7 @@ const AdminInvoicesInner: React.FC = () => {
       );
       setPreviewApprovalNotice(res.message);
       setTimeout(() => setPreviewApprovalNotice((prev) => (prev === res.message ? null : prev)), 4000);
+      notifyEmbeddedUpdated();
     } catch (err: any) {
       setPreviewApprovalError(err?.message || `Could not update invoice ${kind}.`);
     } finally {
@@ -1502,42 +1625,26 @@ const AdminInvoicesInner: React.FC = () => {
       // Capture exact rendered InvoiceDocument HTML and send directly to the unified backend
       // Chromium vector PDF engine (embedded Noto Sans Arabic + Inter, identical to Download PDF)
       let html: string | undefined;
-      const safeCustomer = (inv.customerName || 'customer')
-        .replace(/[^\w\u0600-\u06FF-]+/g, '_')
-        .slice(0, 32);
-      const filename = `Invoice_${inv.invoiceId}_${safeCustomer}.pdf`;
-      try {
-        let sourceEl: HTMLElement | null = null;
-        if (previewInvoice && (previewInvoice._id === inv._id || previewInvoice.invoiceId === inv.invoiceId) && previewSheetRef.current) {
-          sourceEl = previewSheetRef.current;
-        } else {
-          let resolvedAssets: ResolvedInvoiceApprovalAssets | null = null;
-          if ((inv.approval?.stampApplied || inv.approval?.signatureApplied) && (inv._id || inv.invoiceId)) {
-            try {
-              const aRes = await invoiceApi.getInvoiceApprovalAssets(inv._id || inv.invoiceId);
-              resolvedAssets = aRes.approvalAssets || null;
-            } catch {}
-          }
-          setDirectExportApprovalAssets(resolvedAssets);
-          setDirectExportInvoice(inv);
-          mountedOffscreen = true;
-          for (let attempt = 0; attempt < 10 && !directExportRef.current; attempt++) {
-            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-          }
-          sourceEl = directExportRef.current;
-        }
-
-        if (sourceEl) {
-          html = serializeElementForPdf(sourceEl);
-        }
-      } catch (renderErr) {
-        console.warn('Could not serialize InvoiceDocument HTML; falling back to backend Chromium invoice builder:', renderErr);
-      } finally {
-        if (mountedOffscreen) {
-          setDirectExportInvoice(null);
-          setDirectExportApprovalAssets(null);
+      const cleanInvoiceCode = String(inv.invoiceId || 'invoice')
+        .trim()
+        .replace(/[\\/:*?"<>|]+/g, '_')
+        .replace(/\.pdf$/i, '');
+      const filename = `${cleanInvoiceCode}.pdf`;
+      // Reuse the backend's cached vector Chromium PDF (same layout, fonts, stamp & signature)
+      // instead of mounting an offscreen DOM and uploading ~1MB+ of HTML on every send.
+      // Only serialize live preview HTML when the user already has that exact invoice open in Preview.
+      if (
+        previewInvoice &&
+        (previewInvoice._id === inv._id || previewInvoice.invoiceId === inv.invoiceId) &&
+        previewSheetRef.current
+      ) {
+        try {
+          html = serializeElementForPdf(previewSheetRef.current);
+        } catch (renderErr) {
+          console.warn('Could not serialize open InvoiceDocument HTML; using backend cached PDF:', renderErr);
         }
       }
+      void mountedOffscreen;
 
       const result = await invoiceApi.sendInvoiceWhatsApp(rowKey, { forceRetry, html, filename });
 
@@ -1561,6 +1668,7 @@ const AdminInvoicesInner: React.FC = () => {
         })`
       );
       setTimeout(() => setBannerSuccess(null), 6500);
+      notifyEmbeddedUpdated();
     } catch (err: any) {
       if (err?.needsWhatsAppLink || err?.code === 'WHATSAPP_NOT_CONNECTED' || err?.code === 'WHATSAPP_NOT_CONFIGURED') {
         void handleOpenWhatsAppModal('qr', inv);
@@ -1671,6 +1779,7 @@ const AdminInvoicesInner: React.FC = () => {
         inv._id === updated._id || inv.invoiceId === updated.invoiceId ? updated : inv
       )
     );
+    notifyEmbeddedUpdated();
   };
 
   // ---- Customer Refund Modal Helpers ----
@@ -1793,12 +1902,85 @@ const AdminInvoicesInner: React.FC = () => {
     }
   };
 
+  const handleQuickAction = (action: InvoiceQuickAction, inv: AdminInvoice) => {
+    switch (action) {
+      case 'refund':
+        openRefundModal(inv);
+        break;
+      case 'whatsapp':
+        void handleSendInvoiceViaWhatsApp(inv);
+        break;
+      case 'payments':
+        openPaymentsPage(inv);
+        break;
+      case 'report':
+        openReportPage(inv);
+        break;
+      case 'view':
+        setPreviewInvoice(inv);
+        break;
+      case 'edit':
+        openEditForm(inv);
+        break;
+      case 'print':
+        void handleDirectRowExport(inv, 'print');
+        break;
+      case 'pdf':
+        void handleDirectRowExport(inv, 'pdf');
+        break;
+      case 'delete':
+        setDeleteTarget(inv);
+        break;
+    }
+  };
+
+  // Dispatch incoming Customer Center Quick Actions immediately on first click
+  useEffect(() => {
+    if (!isEmbedded || !embedded?.actionRequest) return;
+    const req = embedded.actionRequest;
+    if (req.nonce === handledEmbeddedNonceRef.current) return;
+    handledEmbeddedNonceRef.current = req.nonce;
+
+    const targetInv = req.invoice;
+    setInvoices((prev) => {
+      const idx = prev.findIndex(
+        (item) =>
+          (item._id && targetInv._id && item._id === targetInv._id) ||
+          item.invoiceId === targetInv.invoiceId
+      );
+      if (idx === -1) return [targetInv, ...prev];
+      const next = [...prev];
+      next[idx] = { ...next[idx], ...targetInv };
+      return next;
+    });
+    handleQuickAction(req.action, targetInv);
+  }, [isEmbedded, embedded?.actionRequest]);
+
+  const OuterWrapper: React.ComponentType<{ title?: string; children: React.ReactNode }> = isEmbedded
+    ? ({ children }) => <>{children}</>
+    : AdminLayout;
+
+  const isEmbeddedSubViewOpen = isEmbedded && viewMode !== 'list';
+
   return (
-    <AdminLayout title="Invoices">
-      <div className="max-w-6xl mx-auto space-y-6">
+    <OuterWrapper title="Invoices">
+      <div
+        className={
+          isEmbeddedSubViewOpen
+            ? 'fixed inset-0 z-[60] bg-slate-50 overflow-y-auto p-4 sm:p-6'
+            : isEmbedded
+              ? ''
+              : 'max-w-6xl mx-auto space-y-6'
+        }
+      >
+      <div className={isEmbedded && !isEmbeddedSubViewOpen ? '' : 'max-w-6xl mx-auto space-y-6'}>
         {/* Notifications */}
         {bannerSuccess && (
-          <div className="p-3.5 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-lg flex items-center justify-between gap-2 shadow-sm">
+          <div
+            className={`p-3.5 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-lg flex items-center justify-between gap-2 shadow-sm ${
+              isEmbedded && !isEmbeddedSubViewOpen ? 'fixed bottom-5 right-5 z-[9998] max-w-md shadow-xl' : ''
+            }`}
+          >
             <span className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
               {bannerSuccess}
@@ -1809,7 +1991,12 @@ const AdminInvoicesInner: React.FC = () => {
           </div>
         )}
         {actionError && (
-          <div role="alert" className="p-3.5 bg-red-50 border border-red-300 text-red-800 text-xs font-bold rounded-lg flex flex-wrap items-center justify-between gap-2 shadow-sm">
+          <div
+            role="alert"
+            className={`p-3.5 bg-red-50 border border-red-300 text-red-800 text-xs font-bold rounded-lg flex flex-wrap items-center justify-between gap-2 shadow-sm ${
+              isEmbedded && !isEmbeddedSubViewOpen ? 'fixed bottom-5 right-5 z-[9998] max-w-md shadow-xl' : ''
+            }`}
+          >
             <span className="flex items-center gap-2 min-w-0">
               <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />
               <span>{actionError}</span>
@@ -1841,7 +2028,7 @@ const AdminInvoicesInner: React.FC = () => {
         )}
 
         {/* ==================== LIST VIEW ==================== */}
-        {viewMode === 'list' && (
+        {!isEmbedded && viewMode === 'list' && (
           <>
             {/* Header Bar */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -2052,116 +2239,16 @@ const AdminInvoicesInner: React.FC = () => {
                               })()}
                             </td>
                             <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                              <div className="flex items-center justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => openRefundModal(inv)}
-                                  style={refundsOn ? undefined : { display: 'none' }}
-                                  className="w-9 h-9 flex items-center justify-center rounded bg-rose-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 transition"
-                                  title="Record Customer Refund"
-                                  aria-label="Record Customer Refund"
-                                  data-testid={`invoice-refund-btn-${inv.invoiceId}`}
-                                >
-                                  <RotateCcw className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={!!sendingWhatsAppIds[rowKey]}
-                                  onClick={() => handleSendInvoiceViaWhatsApp(inv)}
-                                  style={waOn ? undefined : { display: 'none' }}
-                                  className="w-9 h-9 flex items-center justify-center rounded bg-[#25D366]/15 hover:bg-[#25D366] text-[#128C7E] hover:text-white border border-[#25D366]/40 transition disabled:opacity-50"
-                                  title={
-                                    sendingWhatsAppIds[rowKey]
-                                      ? 'Sending PDF via WhatsApp...'
-                                      : inv.customerPhone
-                                        ? `Send PDF Invoice directly via WhatsApp (${inv.customerPhone})`
-                                        : 'Send PDF Invoice directly via WhatsApp'
-                                  }
-                                  aria-label="Send PDF Invoice via WhatsApp"
-                                  data-testid={`invoice-whatsapp-btn-${inv.invoiceId}`}
-                                >
-                                  {sendingWhatsAppIds[rowKey] ? (
-                                    <RefreshCw className="w-4 h-4 animate-spin" />
-                                  ) : (
-                                    <WhatsAppIcon className="w-4 h-4" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openPaymentsPage(inv)}
-                                  className="w-9 h-9 flex items-center justify-center rounded bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 transition"
-                                  title="Manage Payments (Partial / Full)"
-                                  aria-label="Manage Payments"
-                                  data-testid={`invoice-payments-btn-${inv.invoiceId}`}
-                                >
-                                  <Wallet className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openReportPage(inv)}
-                                  className="w-9 h-9 flex items-center justify-center rounded bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 transition"
-                                  title="Full Invoice & Order Report"
-                                  aria-label="Full Invoice & Order Report"
-                                  data-testid={`invoice-report-btn-${inv.invoiceId}`}
-                                >
-                                  <FileBarChart2 className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setPreviewInvoice(inv)}
-                                  className="w-9 h-9 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-slate-700 hover:text-white transition"
-                                  title="View Invoice"
-                                  aria-label="View Invoice"
-                                >
-                                  <Eye className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openEditForm(inv)}
-                                  className="w-9 h-9 flex items-center justify-center rounded bg-slate-100 hover:bg-[#711612] text-[#711612] hover:text-white transition"
-                                  title="Edit Invoice"
-                                  aria-label="Edit Invoice"
-                                >
-                                  <Edit className="w-4 h-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={exportingKey === `print-${rowKey}`}
-                                  onClick={() => handleDirectRowExport(inv, 'print')}
-                                  className="w-9 h-9 flex items-center justify-center rounded bg-slate-100 hover:bg-slate-800 text-slate-700 hover:text-white transition disabled:opacity-50"
-                                  title="Print Invoice (A4)"
-                                  aria-label="Print Invoice"
-                                >
-                                  {exportingKey === `print-${rowKey}` ? (
-                                    <RefreshCw className="w-4 h-4 animate-spin" />
-                                  ) : (
-                                    <Printer className="w-4 h-4" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={exportingKey === `pdf-${rowKey}`}
-                                  onClick={() => handleDirectRowExport(inv, 'pdf')}
-                                  className="w-9 h-9 flex items-center justify-center rounded bg-amber-50 hover:bg-[#711612] text-[#711612] hover:text-white border border-[#D4AF37]/40 transition disabled:opacity-50"
-                                  title="Download Invoice as PDF"
-                                  aria-label="Download Invoice PDF"
-                                >
-                                  {exportingKey === `pdf-${rowKey}` ? (
-                                    <RefreshCw className="w-4 h-4 animate-spin" />
-                                  ) : (
-                                    <Download className="w-4 h-4" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDeleteTarget(inv)}
-                                  className="w-9 h-9 flex items-center justify-center rounded bg-red-50 hover:bg-red-600 text-red-600 hover:text-white transition"
-                                  title="Delete Invoice"
-                                  aria-label="Delete Invoice"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </div>
+                              <InvoiceRowActionButtons
+                                invoice={inv}
+                                rowKey={rowKey}
+                                waOn={waOn}
+                                refundsOn={refundsOn}
+                                sendingWhatsApp={!!sendingWhatsAppIds[rowKey]}
+                                exportingKey={exportingKey}
+                                permissions={rowActionPermissions}
+                                onAction={handleQuickAction}
+                              />
                             </td>
                           </tr>
                         );
@@ -2773,6 +2860,7 @@ const AdminInvoicesInner: React.FC = () => {
             </form>
           </div>
         )}
+      </div>
       </div>
 
       {/* ==================== A4 PREVIEW / PRINT / PDF MODAL ==================== */}
@@ -3537,6 +3625,6 @@ const AdminInvoicesInner: React.FC = () => {
           if (!deleting) setDeleteTarget(null);
         }}
       />
-    </AdminLayout>
+    </OuterWrapper>
   );
 };

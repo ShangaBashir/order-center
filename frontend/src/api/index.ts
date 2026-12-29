@@ -1046,6 +1046,83 @@ export const customerApi = {
       wrapped.needsWhatsAppLink = Boolean(serverData?.needsWhatsAppLink);
       throw wrapped;
     }
+  },
+
+  async getCustomerProfileCenter(id: string): Promise<{
+    customer: Customer;
+    permissions: {
+      canViewOrders: boolean;
+      canViewInvoices: boolean;
+      canViewPayments: boolean;
+      canRecordPayments: boolean;
+      canCreateOrders: boolean;
+      canCreateInvoices: boolean;
+      canEditCustomers: boolean;
+    };
+    summary: {
+      totalOrders: number;
+      totalInvoices: number;
+      totalInvoiceUsd: number;
+      totalInvoiceIqd: number;
+      totalPaidUsd: number;
+      totalPaidIqd: number;
+      outstandingUsd: number;
+      outstandingIqd: number;
+      arrivedOrders: number;
+      inTransitOrders: number;
+    };
+    orders: AdminOrder[];
+    invoices: any[];
+    payments: Array<{
+      paymentId: string;
+      invoiceDbId: string;
+      invoiceId: string;
+      paidAt: string;
+      amountUsd: number;
+      amountIqd: number;
+      exchangeRate: number;
+      paymentType: string;
+      paymentMethod: string;
+      recordedBy: string;
+      adminNote: string;
+    }>;
+  }> {
+    try {
+      const res = await api.get(`/customers/${encodeURIComponent(id)}/profile-center`);
+      return res.data;
+    } catch (err: any) {
+      throw apiError(err, 'Failed to load customer profile.');
+    }
+  },
+
+  async recordCustomerBulkPayment(
+    id: string,
+    payload: {
+      allocations: Array<{
+        invoiceId: string;
+        amountUsd?: number;
+        amountIqd?: number;
+        paymentMethod?: string;
+        adminNote?: string;
+      }>;
+      clientRequestId: string;
+      paymentMethod?: string;
+      adminNote?: string;
+      paidAt?: string;
+    }
+  ): Promise<{
+    duplicate?: boolean;
+    message: string;
+    updatedInvoices: any[];
+    totalAppliedUsd: number;
+    totalAppliedIqd: number;
+  }> {
+    try {
+      const res = await api.post(`/customers/${encodeURIComponent(id)}/bulk-payment`, payload);
+      return res.data;
+    } catch (err: any) {
+      throw apiError(err, 'Failed to record bulk payment.');
+    }
   }
 };
 

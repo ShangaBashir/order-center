@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, UserCog, Settings, LogOut, ShieldCheck, X, Globe, Link2, FileText, DatabaseBackup, ClipboardList, Home
+  LayoutDashboard, ShoppingBag, PlusCircle, Search, Users, UserCog, Settings, LogOut, ShieldCheck, X, Globe, Link2, FileText, DatabaseBackup, ClipboardList, Home, Bell
 } from 'lucide-react';
 import { hasUserPermission } from '../constants/adminStaffPermissions';
 import { linkRequestApi } from '../api';
@@ -114,6 +114,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
     ? [
         { path: '/admin/staff-home', label: 'My Workspace', icon: Home, show: true },
         { path: '/admin/my-tasks', label: 'My Tasks', icon: ClipboardList, show: hasUserPermission(user, ['tasks.view', 'tasks.manage']) },
+        { path: '/admin/members/orders', label: 'Member Orders', icon: Bell, show: membersOn && hasUserPermission(user, ['members.sendReminders']) },
         { path: '/admin/website', label: 'Website CMS', icon: Globe, show: hasUserPermission(user, ['website.view', 'website.edit']) },
       ].filter((x) => x.show)
     : [];

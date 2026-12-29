@@ -807,12 +807,7 @@ export const MembersDashboardView: React.FC = () => {
 
   const memberOrdersFiltered = (memberData?.orders || [])
     .filter(o => (memberStatusTab === 'ALL' ? true : o.status === memberStatusTab))
-    .sort((a, b) => {
-      const groupA = a.status === 'Completed' || a.status === 'Cancelled' ? 1 : 0;
-      const groupB = b.status === 'Completed' || b.status === 'Cancelled' ? 1 : 0;
-      if (groupA !== groupB) return groupA - groupB;
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-    });
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   return (
     <div className="space-y-6">

@@ -182,7 +182,7 @@ function getTodayIso(): string {
 // Local dev persistence (used ONLY when MongoDB is not connected)
 let localInvoicesCache: IInvoice[] | null = null;
 
-function readLocalInvoices(): IInvoice[] {
+export function readLocalInvoices(): IInvoice[] {
   if (localInvoicesCache !== null) return localInvoicesCache;
   try {
     if (fs.existsSync(LOCAL_INVOICES_FILE)) {
@@ -197,7 +197,7 @@ function readLocalInvoices(): IInvoice[] {
   return localInvoicesCache;
 }
 
-function writeLocalInvoices(list: IInvoice[]) {
+export function writeLocalInvoices(list: IInvoice[]) {
   localInvoicesCache = list;
   try {
     const dir = path.dirname(LOCAL_INVOICES_FILE);
@@ -1016,7 +1016,7 @@ async function findAuthorizedCustomerInvoice(
 }
 
 // Helper: broadcast invoice changes over the existing SSE stream without exposing any private/customer data
-const broadcastInvoiceEvent = (type: 'INVOICE_CREATED' | 'INVOICE_UPDATED' | 'INVOICE_DELETED', invoiceId?: string) => {
+export const broadcastInvoiceEvent = (type: 'INVOICE_CREATED' | 'INVOICE_UPDATED' | 'INVOICE_DELETED', invoiceId?: string) => {
   try {
     realtimeHub.broadcast({
       type,
@@ -1951,26 +1951,40 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
   const sentBy = req.user?.email || req.user?.id || 'admin';
 
   try {
-    // Load registered customer record once so we always use the customer's live registered phone
+    // Load registered customer record once with targeted lookup (no full-collection scan)
     let registeredCustomer: any = null;
-    const custList: any[] = isDbConnected()
-      ? await Customer.find().lean()
-      : memoryStore.getAllCustomers();
-
-    const invCid = String(found.customerId || '').trim().toLowerCase();
-    if (invCid) {
-      registeredCustomer =
-        custList.find(
-          (c) =>
-            String(c.customerId || '').trim().toLowerCase() === invCid ||
-            String(c._id || '').trim().toLowerCase() === invCid
-        ) || null;
-    }
-    if (!registeredCustomer && found.customerName) {
-      const nameKey = String(found.customerName).trim().toLowerCase();
-      const matchesByName = custList.filter((c) => String(c.name || '').trim().toLowerCase() === nameKey);
-      if (matchesByName.length === 1) {
-        registeredCustomer = matchesByName[0];
+    const invCid = String(found.customerId || '').trim();
+    if (isDbConnected()) {
+      if (invCid) {
+        const escapedCid = invCid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const orClauses: any[] = [{ customerId: new RegExp(`^${escapedCid}$`, 'i') }];
+        if (mongoose.Types.ObjectId.isValid(invCid)) orClauses.push({ _id: invCid });
+        registeredCustomer = await Customer.findOne({ $or: orClauses }).lean();
+      }
+      if (!registeredCustomer && found.customerName) {
+        const escapedName = String(found.customerName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const matchesByName = await Customer.find({ name: new RegExp(`^${escapedName}$`, 'i') }).limit(2).lean();
+        if (matchesByName.length === 1) {
+          registeredCustomer = matchesByName[0];
+        }
+      }
+    } else {
+      const custList: any[] = memoryStore.getAllCustomers();
+      const invCidLower = invCid.toLowerCase();
+      if (invCidLower) {
+        registeredCustomer =
+          custList.find(
+            (c) =>
+              String(c.customerId || '').trim().toLowerCase() === invCidLower ||
+              String(c._id || '').trim().toLowerCase() === invCidLower
+          ) || null;
+      }
+      if (!registeredCustomer && found.customerName) {
+        const nameKey = String(found.customerName).trim().toLowerCase();
+        const matchesByName = custList.filter((c) => String(c.name || '').trim().toLowerCase() === nameKey);
+        if (matchesByName.length === 1) {
+          registeredCustomer = matchesByName[0];
+        }
       }
     }
 
@@ -2057,7 +2071,6 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
     // 3. Else generate directly via backend `getOrGenerateInvoicePdf(invoice)` (also Chromium + Noto Sans Arabic).
     // Result: WhatsApp attachment is 100% identical in layout, shaping, and embedded fonts to Download PDF!
     let pdfBuffer: Buffer;
-    let filename: string;
     const rawHtml = typeof req.body?.html === 'string' ? req.body.html.trim() : '';
     const rawPdfBase64 = typeof req.body?.pdfBase64 === 'string' ? req.body.pdfBase64 : '';
     const cleanPdfBase64 = rawPdfBase64.replace(/^data:application\/pdf;base64,/i, '').trim();
@@ -2065,22 +2078,21 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
     const hasValidClientPdf =
       Boolean(clientPdfBuffer && clientPdfBuffer.length >= 100 && clientPdfBuffer.subarray(0, 5).toString('ascii') === '%PDF-');
 
-    const requestedName = String(req.body?.filename || `Invoice_${invoice.invoiceId}.pdf`)
-      .replace(/[^\w.\-\u0600-\u06FF]+/g, '_');
-    const normalizedRequestedName = requestedName.toLowerCase().endsWith('.pdf')
-      ? requestedName
-      : `${requestedName}.pdf`;
+    // WhatsApp attachment filename standard: strictly [InvoiceCode].pdf (preserves prefixes, hyphens, leading zeros)
+    // Does not affect invoice downloads outside WhatsApp.
+    const safeInvoiceCode = String(invoice.invoiceId || 'invoice')
+      .trim()
+      .replace(/[\\/:*?"<>|]+/g, '_')
+      .replace(/\.pdf$/i, '');
+    const filename = `${safeInvoiceCode}.pdf`;
 
     if (rawHtml.length >= 20) {
       pdfBuffer = await renderHtmlToA4PdfBuffer(rawHtml, { title: `Invoice #${invoice.invoiceId}` });
-      filename = normalizedRequestedName;
     } else if (hasValidClientPdf && clientPdfBuffer) {
       pdfBuffer = clientPdfBuffer;
-      filename = normalizedRequestedName;
     } else {
       const generated = await getOrGenerateInvoicePdf(invoice);
       pdfBuffer = generated.buffer;
-      filename = generated.filename;
     }
 
     // Primary path when user's own WhatsApp number (+964 751 194 6651) is linked via Linked Devices

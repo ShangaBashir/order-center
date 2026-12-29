@@ -9,7 +9,14 @@ import { memoryStore } from '../memoryStore';
 import User from '../models/User';
 import LinkRequest from '../models/LinkRequest';
 import RetiredCustomerId from '../models/RetiredCustomerId';
-import { syncCustomerAcrossInvoices } from './invoices';
+import Invoice from '../models/Invoice';
+import {
+  broadcastInvoiceEvent,
+  readLocalInvoices,
+  syncCustomerAcrossInvoices,
+  writeLocalInvoices,
+} from './invoices';
+import { hasAnyPermission, normalizeAdminStaffPermissions } from '../constants/adminStaffPermissions';
 import { newCustomerIdCandidate, isDuplicateKeyError } from '../utils/customerId';
 import { phoneKey } from '../utils/orderAccess';
 import { formatCustomerWhatsAppPhone } from '../services/whatsappCloudService';
@@ -873,7 +880,7 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
       phone: customer.phone || customer.secondaryPhone,
       email: customer.email,
       password: userHasOwnPassword
-        ? 'The password you chose (use "Forgot password" on the website if you need a new one)'
+        ? 'ئەو وشەی نهێنییەی خۆتان دیاریتان کردووە (ئەگەر پێویستتان بوو دەتوانن لە وێبسایتەکە نوێی بکەنەوە)'
         : accountPassword,
     });
 
@@ -908,6 +915,395 @@ router.post('/:id/send-whatsapp', adminOnly, async (req: AuthRequest, res: Respo
     });
   } finally {
     inFlightCustomerWaSends.delete(lockKey);
+  }
+});
+
+// ─── Customer Management Center Endpoints ────────────────────────────────────
+
+const customerBulkPaymentLocks = new Map<string, Promise<void>>();
+async function withCustomerBulkPaymentLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = customerBulkPaymentLocks.get(key) || Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => { release = resolve; });
+  const chained = prev.then(() => next);
+  customerBulkPaymentLocks.set(key, chained);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (customerBulkPaymentLocks.get(key) === chained) customerBulkPaymentLocks.delete(key);
+  }
+}
+
+const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+
+function invoicesOfCustomer(cust: any, invoices: any[]): any[] {
+  const cid = String(cust?.customerId || '').trim().toUpperCase();
+  const keys = customerPhoneKeys(cust);
+  return invoices.filter((inv) => {
+    const icid = String(inv?.customerId || '').trim().toUpperCase();
+    if (icid) return Boolean(cid) && icid === cid;
+    return keys.length > 0 && keys.includes(phoneKey(inv?.customerPhone));
+  });
+}
+
+function deriveInvoicePaymentStatus(inv: any): 'paid' | 'partial' | 'unpaid' {
+  const netUsd = Math.max(0, r2((Number(inv?.subtotalUsd) || 0) - (Number(inv?.discountUsd) || 0)));
+  const netIqd = Math.max(0, Math.round((Number(inv?.subtotalIqd) || 0) - (Number(inv?.discountIqd) || 0)));
+  const paidUsd = Math.max(0, r2(Number(inv?.advancePaymentUsd) || 0));
+  const paidIqd = Math.max(0, Math.round(Number(inv?.advancePaymentIqd) || 0));
+  const remUsd = Math.max(0, r2(Number(inv?.remainingBalanceUsd ?? (netUsd - paidUsd))));
+  const remIqd = Math.max(0, Math.round(Number(inv?.remainingBalanceIqd ?? (netIqd - paidIqd))));
+  if ((netUsd > 0 && remUsd <= 0.01) || (netUsd === 0 && netIqd > 0 && remIqd <= 1)) return 'paid';
+  if (paidUsd > 0.005 || paidIqd > 0) return 'partial';
+  return 'unpaid';
+}
+
+// GET /api/customers/:id/profile-center - Centralized read view of a single customer's orders, invoices, payments & KPIs
+router.get('/:id/profile-center', requireAdminOrPermission('customers.view', 'customers.edit'), async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    if (!rawId) return res.status(400).json({ message: 'Customer ID is required.' });
+
+    const customer: any = isDbConnected()
+      ? await Customer.findOne(customerIdFilter(rawId)).lean()
+      : memoryStore.findCustomerById(rawId);
+    if (!customer) return res.status(404).json({ message: 'Customer not found.' });
+
+    const role = String(req.user?.role || '').toLowerCase();
+    const isAdmin = role === 'admin';
+    const perms = normalizeAdminStaffPermissions(req.user?.permissions);
+    const canViewOrders = isAdmin || hasAnyPermission(perms, ['orders.view', 'orders.create', 'orders.edit', 'tracking.view']);
+    const canViewInvoices = isAdmin || hasAnyPermission(perms, ['invoices.view', 'invoices.create', 'invoices.edit', 'invoices.export', 'payments.view', 'payments.record']);
+    const canViewPayments = isAdmin || hasAnyPermission(perms, ['payments.view', 'payments.record', 'payments.refund']);
+
+    const allOrders: any[] = canViewOrders
+      ? (isDbConnected() ? await Order.find().sort({ createdAt: -1 }).lean() : memoryStore.getAllOrders())
+      : [];
+    const customerOrders = canViewOrders
+      ? ordersOfCustomer(customer, allOrders).sort(
+          (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+        )
+      : [];
+
+    const allInvoices: any[] = canViewInvoices
+      ? (isDbConnected() ? await Invoice.find().sort({ createdAt: -1 }).lean() : readLocalInvoices())
+      : [];
+    const customerInvoices = canViewInvoices
+      ? invoicesOfCustomer(customer, allInvoices)
+          .map((inv) => ({
+            ...inv,
+            netTotalUsd: Math.max(0, r2((Number(inv.subtotalUsd) || 0) - (Number(inv.discountUsd) || 0))),
+            netTotalIqd: Math.max(0, Math.round((Number(inv.subtotalIqd) || 0) - (Number(inv.discountIqd) || 0))),
+            paymentStatus: deriveInvoicePaymentStatus(inv),
+          }))
+          .sort((a, b) => {
+            const da = new Date(a.invoiceDate || a.createdAt || 0).getTime();
+            const db = new Date(b.invoiceDate || b.createdAt || 0).getTime();
+            if (db !== da) return db - da;
+            return String(b.invoiceId || '').localeCompare(String(a.invoiceId || ''));
+          })
+      : [];
+
+    // Flatten existing payment records across this customer's invoices (NO duplicate payment DB!)
+    const payments: any[] = [];
+    if (canViewPayments) {
+      for (const inv of customerInvoices) {
+        for (const p of Array.isArray(inv.payments) ? inv.payments : []) {
+          payments.push({
+            paymentId: String(p.id || ''),
+            invoiceDbId: String(inv._id || inv.invoiceId),
+            invoiceId: String(inv.invoiceId || ''),
+            paidAt: p.paidAt || inv.createdAt || '',
+            amountUsd: r2(Number(p.amountUsd) || 0),
+            amountIqd: Math.round(Number(p.amountIqd) || 0),
+            exchangeRate: Number(p.exchangeRate || inv.exchangeRate || 1500),
+            paymentType: p.paymentType || inv.paymentMode || 'partial',
+            paymentMethod: p.paymentMethod || 'Manual',
+            recordedBy: p.recordedBy || '',
+            adminNote: p.adminNote || '',
+          });
+        }
+      }
+      payments.sort((a, b) => new Date(b.paidAt || 0).getTime() - new Date(a.paidAt || 0).getTime());
+    }
+
+    // Authoritative totals directly from existing invoice fields (USD and IQD kept strictly separate!)
+    const totalInvoiceUsd = r2(customerInvoices.reduce((s, inv) => s + (Number(inv.netTotalUsd) || 0), 0));
+    const totalInvoiceIqd = Math.round(customerInvoices.reduce((s, inv) => s + (Number(inv.netTotalIqd) || 0), 0));
+    const totalPaidUsd = r2(customerInvoices.reduce((s, inv) => s + (Number(inv.advancePaymentUsd) || 0), 0));
+    const totalPaidIqd = Math.round(customerInvoices.reduce((s, inv) => s + (Number(inv.advancePaymentIqd) || 0), 0));
+    const outstandingUsd = r2(customerInvoices.reduce((s, inv) => s + Math.max(0, Number(inv.remainingBalanceUsd) || 0), 0));
+    const outstandingIqd = Math.round(customerInvoices.reduce((s, inv) => s + Math.max(0, Number(inv.remainingBalanceIqd) || 0), 0));
+
+    const arrivedOrders = customerOrders.filter((o) => String(o.status || '') === 'Arrived').length;
+    const inTransitOrders = customerOrders.filter((o) => {
+      const st = String(o.status || '');
+      return st === 'Received in Warehouse' || st === 'Dispatched from Warehouse';
+    }).length;
+
+    const { accountPassword: _hidden, ...safeCust } = customer;
+
+    return res.json({
+      customer: {
+        ...safeCust,
+        accountPassword: safeCust.savedPasswordEnc ? decryptCustomerPassword(safeCust.savedPasswordEnc) : undefined,
+      },
+      permissions: {
+        canViewOrders,
+        canViewInvoices,
+        canViewPayments,
+        canRecordPayments: isAdmin || hasAnyPermission(perms, ['payments.record']),
+        canCreateOrders: isAdmin || hasAnyPermission(perms, ['orders.create']),
+        canCreateInvoices: isAdmin || hasAnyPermission(perms, ['invoices.create']),
+        canEditCustomers: isAdmin || hasAnyPermission(perms, ['customers.edit']),
+      },
+      summary: {
+        totalOrders: customerOrders.length,
+        totalInvoices: customerInvoices.length,
+        totalInvoiceUsd,
+        totalInvoiceIqd,
+        totalPaidUsd,
+        totalPaidIqd,
+        outstandingUsd,
+        outstandingIqd,
+        arrivedOrders,
+        inTransitOrders,
+      },
+      orders: customerOrders,
+      invoices: customerInvoices,
+      payments,
+    });
+  } catch (err: any) {
+    console.error('Error loading customer profile center:', err);
+    return res.status(500).json({ message: 'Failed to load customer profile center.' });
+  }
+});
+
+// POST /api/customers/:id/bulk-payment - Atomic bulk payment across multiple invoices belonging to the SAME customer
+router.post('/:id/bulk-payment', requireAdminOrPermission('payments.record'), async (req: AuthRequest, res: Response) => {
+  const rawId = String(req.params.id || '').trim();
+  const actorName = String(req.user?.name || req.user?.email || 'Admin');
+
+  try {
+    const result = await withCustomerBulkPaymentLock(rawId.toUpperCase(), async () => {
+      const customer: any = isDbConnected()
+        ? await Customer.findOne(customerIdFilter(rawId)).lean()
+        : memoryStore.findCustomerById(rawId);
+      if (!customer) return { statusCode: 404, error: 'Customer not found.' };
+
+      const allocationsRaw = Array.isArray(req.body?.allocations) ? req.body.allocations : [];
+      if (allocationsRaw.length === 0) {
+        return { statusCode: 400, error: 'Please select at least one invoice allocation.' };
+      }
+
+      const clientRequestId = String(req.body?.clientRequestId || '').trim();
+      const defaultMethod = String(req.body?.paymentMethod || 'Manual').trim().slice(0, 60);
+      const defaultNote = String(req.body?.adminNote || '').trim().slice(0, 400);
+      const paidAtRaw = String(req.body?.paidAt || '').trim();
+      const paidAtIso = paidAtRaw && !isNaN(new Date(paidAtRaw).getTime())
+        ? new Date(paidAtRaw).toISOString()
+        : new Date().toISOString();
+
+      const seenInvIds = new Set<string>();
+      for (const a of allocationsRaw) {
+        const key = String(a?.invoiceId || '').trim();
+        if (!key) return { statusCode: 400, error: 'Every allocation requires an invoiceId.' };
+        if (seenInvIds.has(key)) return { statusCode: 400, error: `Duplicate invoice ${key} in bulk payment request.` };
+        seenInvIds.add(key);
+      }
+
+      const reqHash = clientRequestId
+        ? crypto.createHash('sha256').update(`${customer.customerId}|${clientRequestId}`).digest('hex').slice(0, 10)
+        : '';
+
+      const allInvoices: any[] = isDbConnected()
+        ? await Invoice.find({ invoiceId: { $in: [...seenInvIds] } }).lean()
+        : readLocalInvoices();
+
+      const customerKeys = customerPhoneKeys(customer);
+      const canonicalCustId = normCustId(customer.customerId);
+
+      // Phase 1: Pre-validate ALL allocations before writing a single record (atomic guarantee)
+      const prepared: Array<{
+        existing: any;
+        paymentId: string;
+        duplicate: boolean;
+        newEntry: any;
+        updateFields: any;
+      }> = [];
+
+      for (const alloc of allocationsRaw) {
+        const invKey = String(alloc.invoiceId).trim();
+        const existing = allInvoices.find(
+          (i) => String(i.invoiceId) === invKey || String(i._id) === invKey
+        );
+        if (!existing) {
+          return { statusCode: 404, error: `Invoice #${invKey} not found.` };
+        }
+
+        // Strict customer ownership validation
+        const invCid = normCustId(existing.customerId);
+        const belongsToCustomer = invCid
+          ? Boolean(canonicalCustId) && invCid === canonicalCustId
+          : customerKeys.length > 0 && customerKeys.includes(phoneKey(existing.customerPhone));
+        if (!belongsToCustomer) {
+          return { statusCode: 403, error: `Invoice #${existing.invoiceId} does not belong to customer ${customer.name}.` };
+        }
+
+        const paymentId = reqHash
+          ? `bpay_${reqHash}_${String(existing.invoiceId)}`
+          : `pay_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+
+        const currentPayments = Array.isArray(existing.payments) ? existing.payments : [];
+        if (reqHash && currentPayments.some((p: any) => String(p.id) === paymentId)) {
+          prepared.push({ existing, paymentId, duplicate: true, newEntry: null, updateFields: null });
+          continue;
+        }
+
+        const rate = Number(existing.exchangeRate) >= 1 ? Number(existing.exchangeRate) : 1500;
+        const subtotalUsd = Number(existing.subtotalUsd) || 0;
+        const subtotalIqd = Number(existing.subtotalIqd) || 0;
+        const discountUsd = Number(existing.discountUsd) || 0;
+        const discountIqd = Number(existing.discountIqd) || 0;
+        const curPaidUsd = r2(currentPayments.reduce((s: number, p: any) => s + (Number(p.amountUsd) || 0), 0));
+        const curPaidIqd = Math.round(currentPayments.reduce((s: number, p: any) => s + (Number(p.amountIqd) || 0), 0));
+        const remUsd = Math.max(0, r2(subtotalUsd - discountUsd - curPaidUsd));
+        const remIqd = Math.max(0, Math.round(subtotalIqd - discountIqd - curPaidIqd));
+
+        let addUsd = alloc.amountUsd !== undefined && alloc.amountUsd !== '' ? Number(alloc.amountUsd) : 0;
+        let addIqd = alloc.amountIqd !== undefined && alloc.amountIqd !== '' ? Number(alloc.amountIqd) : 0;
+        if (!Number.isFinite(addUsd) || addUsd < 0 || !Number.isFinite(addIqd) || addIqd < 0) {
+          return { statusCode: 400, error: `Invalid payment amount for Invoice #${existing.invoiceId}.` };
+        }
+        if (addUsd > 0 && addIqd === 0) addIqd = Math.round(addUsd * rate);
+        else if (addIqd > 0 && addUsd === 0) addUsd = r2(addIqd / rate);
+        else {
+          addUsd = r2(addUsd);
+          addIqd = Math.round(addIqd);
+        }
+
+        if (addUsd <= 0 && addIqd <= 0) {
+          return { statusCode: 400, error: `Payment amount for Invoice #${existing.invoiceId} must be greater than zero.` };
+        }
+        if (addUsd > remUsd + 0.01) {
+          return {
+            statusCode: 400,
+            error: `Overpayment blocked on Invoice #${existing.invoiceId}: $${addUsd.toFixed(2)} exceeds remaining $${remUsd.toFixed(2)}.`,
+          };
+        }
+        if (addIqd > remIqd + Math.max(50, Math.round(rate * 0.05))) {
+          return {
+            statusCode: 400,
+            error: `Overpayment blocked on Invoice #${existing.invoiceId}: ${addIqd.toLocaleString()} IQD exceeds remaining ${remIqd.toLocaleString()} IQD.`,
+          };
+        }
+
+        const nextPaidUsd = Math.min(r2(subtotalUsd - discountUsd), r2(curPaidUsd + addUsd));
+        const nextPaidIqd = Math.min(Math.round(subtotalIqd - discountIqd), Math.round(curPaidIqd + addIqd));
+        const nextRemUsd = Math.max(0, r2(subtotalUsd - discountUsd - nextPaidUsd));
+        const nextRemIqd = Math.max(0, Math.round(subtotalIqd - discountIqd - nextPaidIqd));
+        const isFullSettlement = nextRemUsd <= 0.01 && nextRemIqd <= 5;
+
+        const newEntry = {
+          id: paymentId,
+          paymentType: isFullSettlement ? 'full' : 'partial',
+          amountUsd: addUsd,
+          amountIqd: addIqd,
+          exchangeRate: rate,
+          paidAt: paidAtIso,
+          paymentMethod: String(alloc.paymentMethod || defaultMethod || 'Manual').slice(0, 60),
+          recordedBy: actorName,
+          adminNote: String(alloc.adminNote ?? defaultNote).slice(0, 400),
+        };
+
+        const nextPayments = [...currentPayments, newEntry];
+        const updateFields = {
+          paymentMode: isFullSettlement ? 'full' : 'partial',
+          payments: nextPayments,
+          advancePaymentUsd: nextPaidUsd,
+          advancePaymentIqd: nextPaidIqd,
+          remainingBalanceUsd: nextRemUsd,
+          remainingBalanceIqd: nextRemIqd,
+        };
+
+        prepared.push({ existing, paymentId, duplicate: false, newEntry, updateFields });
+      }
+
+      const toApply = prepared.filter((p) => !p.duplicate);
+      if (toApply.length === 0) {
+        return {
+          statusCode: 200,
+          duplicate: true,
+          message: 'This bulk payment was already recorded.',
+          updatedInvoices: [],
+          totalAppliedUsd: 0,
+          totalAppliedIqd: 0,
+        };
+      }
+
+      // Phase 2: Commit atomically
+      const updatedInvoices: any[] = [];
+      if (isDbConnected()) {
+        const session = await mongoose.startSession();
+        try {
+          await session.withTransaction(async () => {
+            for (const item of toApply) {
+              const doc = await Invoice.findByIdAndUpdate(
+                item.existing._id,
+                { $set: item.updateFields },
+                { new: true, runValidators: true, session }
+              ).lean();
+              if (doc) updatedInvoices.push(doc);
+            }
+          });
+        } finally {
+          await session.endSession();
+        }
+      } else {
+        const list = readLocalInvoices();
+        const backup = JSON.parse(JSON.stringify(list));
+        try {
+          const nextList = [...list];
+          const now = new Date().toISOString();
+          for (const item of toApply) {
+            const idx = nextList.findIndex(
+              (i) => String(i._id) === String(item.existing._id) || String(i.invoiceId) === String(item.existing.invoiceId)
+            );
+            if (idx === -1) throw new Error(`Invoice #${item.existing.invoiceId} vanished during commit.`);
+            const upd = { ...nextList[idx], ...item.updateFields, updatedAt: now };
+            nextList[idx] = upd;
+            updatedInvoices.push(upd);
+          }
+          writeLocalInvoices(nextList);
+        } catch (err) {
+          writeLocalInvoices(backup);
+          throw err;
+        }
+      }
+
+      for (const upd of updatedInvoices) {
+        broadcastInvoiceEvent('INVOICE_UPDATED', upd?.invoiceId);
+      }
+
+      return {
+        statusCode: 200,
+        duplicate: false,
+        message: `Bulk payment recorded across ${updatedInvoices.length} invoice${updatedInvoices.length === 1 ? '' : 's'}.`,
+        updatedInvoices,
+        totalAppliedUsd: r2(toApply.reduce((s, x) => s + x.newEntry.amountUsd, 0)),
+        totalAppliedIqd: Math.round(toApply.reduce((s, x) => s + x.newEntry.amountIqd, 0)),
+      };
+    });
+
+    if ('error' in result && result.error) {
+      return res.status(result.statusCode).json({ message: result.error });
+    }
+    return res.status(result.statusCode).json(result);
+  } catch (err: any) {
+    console.error('Error recording bulk payment:', err);
+    return res.status(500).json({ message: 'Failed to record bulk payment: ' + (err?.message || 'Unknown error') });
   }
 });
 

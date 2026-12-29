@@ -307,6 +307,7 @@ export interface MemberOrderNotificationLog {
   messageContent?: string;
   adminId?: string;
   adminName?: string;
+  senderRole?: string;
   failureReason?: string;
   retryCount?: number;
   whatsappMessageId?: string;
@@ -332,6 +333,7 @@ export interface MemberOrderReminderInfo {
   };
   productName: string;
   quantity: number;
+  currentStatus?: string;
   assignedAt: string;
   elapsedTime: string;
   taskUrl: string;

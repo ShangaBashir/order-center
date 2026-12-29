@@ -23,6 +23,7 @@ const AdminAddOrder = lazy(() => import('./pages/AdminAddOrder').then((m) => ({ 
 const AdminTracking = lazy(() => import('./pages/AdminTracking').then((m) => ({ default: m.AdminTracking })));
 const AdminInvoices = lazy(() => import('./pages/AdminInvoices').then((m) => ({ default: m.AdminInvoices })));
 const AdminCustomers = lazy(() => import('./pages/AdminCustomers').then((m) => ({ default: m.AdminCustomers })));
+const AdminCustomerProfilePage = lazy(() => import('./pages/AdminCustomerProfilePage').then((m) => ({ default: m.AdminCustomerProfilePage })));
 const AdminLinkRequests = lazy(() => import('./pages/AdminLinkRequests').then((m) => ({ default: m.AdminLinkRequests })));
 const AddCustomerPage = lazy(() => import('./pages/AddCustomerPage').then((m) => ({ default: m.AddCustomerPage })));
 const AdminDataExport = lazy(() => import('./pages/AdminDataExport').then((m) => ({ default: m.AdminDataExport })));
@@ -93,6 +94,7 @@ function MainLayout() {
           <Route path="/admin/tracking" element={<RequireAdminAccess permissions={['tracking.view', 'tracking.update']}><AdminTracking /></RequireAdminAccess>} />
           <Route path="/admin/invoices" element={<RequireAdminAccess permissions={['invoices.view', 'invoices.create', 'invoices.edit', 'invoices.export', 'payments.view', 'payments.record', 'payments.refund']}><AdminInvoices /></RequireAdminAccess>} />
           <Route path="/admin/customers" element={<RequireAdminAccess permissions={['customers.view', 'customers.create', 'customers.edit']}><AdminCustomers /></RequireAdminAccess>} />
+          <Route path="/admin/customers/:customerId" element={<RequireAdminAccess permissions={['customers.view', 'customers.edit']}><AdminCustomerProfilePage /></RequireAdminAccess>} />
           <Route path="/admin/link-requests" element={<RequireAdmin><AdminLinkRequests /></RequireAdmin>} />
           <Route path="/admin/add-customer" element={<RequireAdminAccess permissions={['customers.create']}><AddCustomerPage /></RequireAdminAccess>} />
           <Route path="/admin/website" element={<RequireAdminAccess permissions={['website.view', 'website.edit']}><AdminWebsiteContent /></RequireAdminAccess>} />

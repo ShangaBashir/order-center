@@ -11,6 +11,7 @@ import {
   getLinkedWhatsAppStatus,
   startLinkedWhatsAppConnection,
 } from '../services/whatsappWebService';
+import { getWhatsAppQueueStats } from '../services/whatsappQueue';
 import { WhatsAppDeliveryStatus } from '../models/WhatsAppLog';
 import { isFeatureOn, sendFeatureDisabled } from '../utils/featureFlags';
 
@@ -30,6 +31,7 @@ router.get('/status', adminOnly, (_req: AuthRequest, res: Response) => {
     webhookConfigured: Boolean(cfg.webhookVerifyToken),
     defaultCountryCode: cfg.defaultCountryCode,
     linkedDevice,
+    queueStats: getWhatsAppQueueStats(),
   });
 });
 

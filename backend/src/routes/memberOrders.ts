@@ -6,13 +6,46 @@ import MemberOrder from '../models/MemberOrder';
 import MemberReward from '../models/MemberReward';
 import MemberSettings from '../models/MemberSettings';
 import MemberTransaction from '../models/MemberTransaction';
-import { AuthRequest, requireDashboardRoles, getEffectiveRole } from '../middleware/auth';
+import { AuthRequest, authMiddleware, requireAdminOrPermission, requireDashboardRoles, getEffectiveRole } from '../middleware/auth';
 import { isFeatureOn, sendFeatureDisabled } from '../utils/featureFlags';
+import { hasAnyPermission, normalizeAdminStaffPermissions } from '../constants/adminStaffPermissions';
 
 // Switch: Admin -> Settings -> Website sections -> membersFinancials (gifts, cash payments, deductions, Mark as Sold)
 const requireMembersFinancials = async (_req: any, res: any, next: any) => {
   if (!(await isFeatureOn('membersFinancials'))) return sendFeatureDisabled(res, 'membersFinancials');
   next();
+};
+
+// STRICT Reminder Permission: Main Admin OR Administrative Staff ('admin_staff') with explicit 'members.sendReminders' permission.
+// Procurement Members ('member'), Procurement Staff ('staff'), unauthorized admin_staff, and customers are ALWAYS denied (403).
+const requireMemberReminderAccess = async (req: AuthRequest, res: Response, next: any) => {
+  if (!(await isFeatureOn('membersPortal'))) return sendFeatureDisabled(res, 'membersPortal');
+  return requireAdminOrPermission('members.sendReminders')(req, res, next);
+};
+
+// Read-only Member Orders access for Main Admin, Procurement Staff/Members (existing), OR Administrative Staff with 'members.sendReminders'.
+const requireMemberOrdersReadAccess = (req: AuthRequest, res: Response, next: any) => {
+  authMiddleware(req, res, async () => {
+    try {
+      if (!(await isFeatureOn('membersPortal'))) return sendFeatureDisabled(res, 'membersPortal');
+      const role = getEffectiveRole(req.user);
+      if (role === 'admin' || role === 'staff' || role === 'member') {
+        return requireDashboardRoles('admin', 'staff', 'member')(req, res, next);
+      }
+      if (role === 'admin_staff') {
+        const livePerms = normalizeAdminStaffPermissions(req.user?.permissions);
+        if (hasAnyPermission(livePerms, ['members.sendReminders'])) {
+          return next();
+        }
+        return res.status(403).json({
+          message: 'You do not have permission to view Member Orders. Contact the Main Admin to grant "Send Member Order Reminders".',
+        });
+      }
+      return res.status(403).json({ message: 'Access denied.' });
+    } catch {
+      return res.status(500).json({ message: 'Authorization verification failed' });
+    }
+  });
 };
 import { memberStore, MemberOrderData, MemberOrderVoiceInstruction, MemberSettingsData, MemberTransactionData } from '../memberStore';
 import { memberRealtimeHub } from '../memberRealtime';
@@ -29,7 +62,6 @@ import {
   notifyAssignedMemberOnOrderRequestUpdated,
   notifyAssignedMemberOnVoiceInstructionsUpdated,
   notifyMemberOnTaskReassigned,
-  notifyAdminOnTaskAccepted,
   notifyAdminOnTaskResponseSubmitted,
   notifyAdminOnTaskResponseUpdated,
   getRecentMemberActivityNotificationLogs,
@@ -48,6 +80,7 @@ import {
   notifyMemberFullBalancePaid,
   MemberFinancialWhatsAppResult,
 } from '../services/memberFinancialNotificationService';
+import { enqueueWhatsAppJob } from '../services/whatsappQueue';
 
 import {
   ALLOWED_VOICE_MIME_TYPES,
@@ -186,6 +219,20 @@ const sanitizeOrderForRole = (order: any, role: string) => {
     // Staff sees operational order details & lastEditedAt, but complete editHistory is Super Admin only
     const { editHistory: _hiddenHistory, ...staffSafe } = plain;
     return staffSafe;
+  }
+  if (role === 'admin_staff') {
+    // Administrative Staff (e.g. with members.sendReminders) sees operational order fields only:
+    // no customer contact info, no complete editHistory, and no internal reward/commission amounts.
+    const {
+      editHistory: _hiddenHistory,
+      contactName: _cn,
+      contactPhone: _cp,
+      socialMediaLink: _sm,
+      rewardAmount: _ra,
+      soldRewardAmount: _sra,
+      ...adminStaffSafe
+    } = plain;
+    return adminStaffSafe;
   }
   // Members must not see internal administrative, complete editHistory, or customer contact fields
   const {
@@ -860,19 +907,31 @@ router.post('/members/:memberId/gift', requireDashboardRoles('admin'), requireMe
         memberId,
       });
 
-      // MESSAGE B — Gift / Bonus WhatsApp notification (non-blocking, idempotent by transactionId)
-      whatsappNotification = await notifyMemberGiftAdded({
-        transactionId: String(result.transaction?.transactionId || result.transaction?._id || ''),
-        memberId,
-        memberName: member.name,
-        memberPhone: member.phone,
-        amount,
-        currency,
-        reason: note,
-        newBalance: result.financialSummary.availableBalance,
-        date: result.transaction?.createdAt,
-        triggeredBy: adminName,
+      // MESSAGE B — Gift / Bonus WhatsApp notification (queued in background, idempotent by transactionId)
+      const giftTxId = String(result.transaction?.transactionId || result.transaction?._id || '');
+      const giftQueued = enqueueWhatsAppJob({
+        key: `mfin_gift_${giftTxId}_${memberId}`,
+        label: `member-gift:${memberId}:${giftTxId}`,
+        run: () =>
+          notifyMemberGiftAdded({
+            transactionId: giftTxId,
+            memberId,
+            memberName: member.name,
+            memberPhone: member.phone,
+            amount,
+            currency,
+            reason: note,
+            newBalance: result.financialSummary.availableBalance,
+            date: result.transaction?.createdAt,
+            triggeredBy: adminName,
+          }),
       });
+      whatsappNotification = {
+        triggered: true,
+        messageType: 'GIFT',
+        status: giftQueued.duplicate ? 'duplicate' : 'queued',
+        eventKey: `mfin_gift_${giftTxId}`,
+      } as any;
     }
 
     return res.status(result.duplicate ? 200 : 201).json({
@@ -1035,18 +1094,30 @@ router.post('/members/:memberId/cash-payment', requireDashboardRoles('admin'), r
         memberId,
       });
 
-      // MESSAGE E — Full Balance Payment ONLY (MESSAGE C for partial cash payments is intentionally REMOVED)
+      // MESSAGE E — Full Balance Payment ONLY (queued in background; MESSAGE C intentionally REMOVED)
       if (mode === 'full') {
-        whatsappNotification = await notifyMemberFullBalancePaid({
-          transactionId: String(result.transaction?.transactionId || result.transaction?._id || ''),
-          memberId,
-          memberName: member.name,
-          memberPhone: member.phone,
-          amount: paidAmount,
-          currency,
-          date: result.transaction?.createdAt,
-          triggeredBy: adminName,
+        const payTxId = String(result.transaction?.transactionId || result.transaction?._id || '');
+        const payQueued = enqueueWhatsAppJob({
+          key: `mfin_full_${payTxId}_${memberId}`,
+          label: `member-full-payment:${memberId}:${payTxId}`,
+          run: () =>
+            notifyMemberFullBalancePaid({
+              transactionId: payTxId,
+              memberId,
+              memberName: member.name,
+              memberPhone: member.phone,
+              amount: paidAmount,
+              currency,
+              date: result.transaction?.createdAt,
+              triggeredBy: adminName,
+            }),
         });
+        whatsappNotification = {
+          triggered: true,
+          messageType: 'FULL_PAYMENT',
+          status: payQueued.duplicate ? 'duplicate' : 'queued',
+          eventKey: `mfin_full_${payTxId}`,
+        } as any;
       }
     }
 
@@ -1199,19 +1270,31 @@ router.post('/members/:memberId/deduction', requireDashboardRoles('admin'), requ
         memberId,
       });
 
-      // MESSAGE D — Manual Balance Deduction WhatsApp notification (NEVER sent for cash payments)
-      whatsappNotification = await notifyMemberManualDeduction({
-        transactionId: String(result.transaction?.transactionId || result.transaction?._id || ''),
-        memberId,
-        memberName: member.name,
-        memberPhone: member.phone,
-        amount,
-        currency,
-        reason: note,
-        newBalance: Number(result.financialSummary?.availableBalance ?? 0),
-        date: result.transaction?.createdAt,
-        triggeredBy: adminName,
+      // MESSAGE D — Manual Balance Deduction WhatsApp notification (queued in background; NEVER sent for cash payments)
+      const dedTxId = String(result.transaction?.transactionId || result.transaction?._id || '');
+      const dedQueued = enqueueWhatsAppJob({
+        key: `mfin_ded_${dedTxId}_${memberId}`,
+        label: `member-deduction:${memberId}:${dedTxId}`,
+        run: () =>
+          notifyMemberManualDeduction({
+            transactionId: dedTxId,
+            memberId,
+            memberName: member.name,
+            memberPhone: member.phone,
+            amount,
+            currency,
+            reason: note,
+            newBalance: Number(result.financialSummary?.availableBalance ?? 0),
+            date: result.transaction?.createdAt,
+            triggeredBy: adminName,
+          }),
       });
+      whatsappNotification = {
+        triggered: true,
+        messageType: 'DEDUCTION',
+        status: dedQueued.duplicate ? 'duplicate' : 'queued',
+        eventKey: `mfin_ded_${dedTxId}`,
+      } as any;
     }
 
     return res.status(result.statusCode).json({
@@ -1501,8 +1584,8 @@ router.put('/settings/reminder-cooldown', requireDashboardRoles('admin'), async 
   }
 });
 
-// 3. GET /api/member-orders - List Member Orders (RBAC scoped)
-router.get('/', requireDashboardRoles('admin', 'staff', 'member'), async (req: AuthRequest, res: Response) => {
+// 3. GET /api/member-orders - List Member Orders (RBAC scoped; read-only allowed for authorized admin_staff)
+router.get('/', requireMemberOrdersReadAccess, async (req: AuthRequest, res: Response) => {
   try {
     const role = getEffectiveRole(req.user);
     const userId = String(req.user?.id || '');
@@ -1554,7 +1637,13 @@ router.get('/', requireDashboardRoles('admin', 'staff', 'member'), async (req: A
       return true;
     });
 
-    return res.json(scoped.map(o => sanitizeOrderForRole(o, role)));
+    return res.json(
+    role === 'member'
+      ? [...scoped]
+          .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+          .map(o => sanitizeOrderForRole(o, role))
+      : scoped.map(o => sanitizeOrderForRole(o, role))
+  );
   } catch (err: any) {
     return res.status(500).json({ message: 'Failed to load member orders: ' + err.message });
   }
@@ -1770,12 +1859,28 @@ router.post('/', requireDashboardRoles('admin', 'staff'), async (req: AuthReques
       const waOrigin = String(
         process.env.PUBLIC_APP_URL || req.headers.origin || process.env.FRONTEND_URL || 'https://ordercenteriq.com'
       ).replace(/\/$/, '');
-      whatsappNotification = await notifyActiveMembersOnNewOrder({
-        order: created,
-        members: eligibleWaMembers,
-        memberOrderUrl: `${waOrigin}/admin/members/orders`,
-        triggeredBy: actorName,
-      });
+      const queuedCount = eligibleWaMembers.length;
+      if (queuedCount > 0) {
+        enqueueWhatsAppJob({
+          key: `mon_create_${String(created._id || created.orderCode)}`,
+          label: `new-member-order:${created.orderCode}`,
+          run: () =>
+            notifyActiveMembersOnNewOrder({
+              order: created,
+              members: eligibleWaMembers,
+              memberOrderUrl: `${waOrigin}/admin/members/orders`,
+              triggeredBy: actorName,
+            }),
+        });
+      }
+      whatsappNotification = {
+        triggered: queuedCount > 0,
+        status: queuedCount > 0 ? 'queued' : 'skipped',
+        totalEligible: queuedCount,
+        sentCount: 0,
+        failedCount: 0,
+        skippedCount: 0,
+      } as any;
     } catch (waErr: any) {
       console.error('Non-blocking member order WhatsApp notification error:', waErr);
       whatsappNotification = {
@@ -1909,28 +2014,17 @@ router.post('/:id/accept', requireDashboardRoles('staff', 'member'), async (req:
     memberRealtimeHub.sendToRolesAndUsers(['admin', 'staff', 'member'], [memberId], {
       type: 'MEMBER_ORDER_ACCEPTED',
       orderId: String(updated._id),
-      order: { _id: updated._id, orderCode: updated.orderCode, status: updated.status },
+      order: {
+        _id: updated._id,
+        orderCode: updated.orderCode,
+        status: updated.status,
+        acceptedById: updated.acceptedById,
+        acceptedByName: updated.acceptedByName,
+      },
     });
 
-    // Automated WhatsApp notification to Main Admin (non-blocking; respects admin toggle)
-    void (async () => {
-      try {
-        const s = await getLiveMemberSettings();
-        if (s.notifyOnTaskAccepted !== false) {
-          await notifyAdminOnTaskAccepted({
-            orderId: String(updated._id),
-            orderCode: String(updated.orderCode),
-            employeeId: memberId,
-            employeeName: memberName,
-            employeeEmail: memberEmail,
-            employeeRole: actorRole,
-            acceptedAt: now,
-          });
-        }
-      } catch (notifErr) {
-        console.warn('[MemberActivityWhatsApp] Task accepted notification error:', notifErr);
-      }
-    })();
+    // Member Order Acceptance WhatsApp notifications are intentionally disabled.
+    // Acceptance still saves status, accepting Member, timestamp, SSE sync, and internal activityLog.
 
     return res.json(sanitizeOrderForRole(updated, actorRole));
   } catch (err: any) {
@@ -2739,54 +2833,76 @@ router.put('/:id/request', requireDashboardRoles('admin', 'staff'), async (req: 
       }
     );
 
-    // Trigger WhatsApp notification to assigned/accepting member when a task changes
+    // Queue WhatsApp notification to assigned/accepting member in background so edit responds immediately
     let notificationResult: any = null;
     if (result.shouldNotifyMember && assignedId) {
-      const assignedAcc = await findDashboardAccountById(assignedId);
       const updatedAtIso = String(updatedOrder.lastEditedAt || new Date().toISOString());
       const prevVals = result.editEntry?.previousValues || {};
       const nextVals = result.editEntry?.updatedValues || {};
-      notificationResult = await notifyAssignedMemberOnOrderRequestUpdated({
-        orderId: String(updatedOrder._id),
-        orderCode: String(updatedOrder.orderCode),
-        editVersion: result.editVersion!,
-        memberId: assignedId,
-        memberName: updatedOrder.acceptedByName || updatedOrder.assignedMemberName || assignedAcc?.name || 'Member',
-        memberPhone: assignedAcc?.phone || '',
-        adminId: actorId,
-        adminName: actorName,
-        productName: String(updatedOrder.productName || ''),
-        productLink: String(updatedOrder.link || ''),
-        modifiedFields: result.modifiedFields,
-        previousValues: prevVals,
-        updatedValues: nextVals,
-        updatedAt: updatedAtIso,
-        memberOrderUrl: buildDirectMemberOrderTaskUrl(req, String(updatedOrder._id)),
-      });
+      const orderMongoId = String(updatedOrder._id);
+      const orderCodeVal = String(updatedOrder.orderCode);
+      const modFields = [...result.modifiedFields];
+      const editVer = result.editVersion!;
+      const taskUrlVal = buildDirectMemberOrderTaskUrl(req, orderMongoId);
+      const recipientFallbackName = updatedOrder.acceptedByName || updatedOrder.assignedMemberName || 'Member';
+      const productNameVal = String(updatedOrder.productName || '');
+      const productLinkVal = String(updatedOrder.link || '');
 
-      const notifActivity = {
-        action: notificationResult.sent
-          ? 'ORDER_UPDATE_NOTIFIED'
-          : notificationResult.duplicate
-            ? 'ORDER_UPDATE_NOTIFICATION_DEDUPED'
-            : 'ORDER_UPDATE_NOTIFICATION_FAILED',
-        status: updatedOrder.status,
-        actorId,
-        actorName,
-        actorRole,
-        note: notificationResult.sent
-          ? `WhatsApp update notification sent to ${updatedOrder.acceptedByName || updatedOrder.assignedMemberName || 'member'} (${result.modifiedFields.join(', ')})`
-          : notificationResult.error || 'Update notification could not be delivered.',
-        timestamp: new Date().toISOString(),
+      const q = enqueueWhatsAppJob({
+        key: `mreq_${orderMongoId}_${assignedId}_v${editVer}`,
+        label: `order-request-updated:${orderCodeVal}:v${editVer}`,
+        run: async () => {
+          const assignedAcc = await findDashboardAccountById(assignedId);
+          const sentRes = await notifyAssignedMemberOnOrderRequestUpdated({
+            orderId: orderMongoId,
+            orderCode: orderCodeVal,
+            editVersion: editVer,
+            memberId: assignedId,
+            memberName: recipientFallbackName !== 'Member' ? recipientFallbackName : assignedAcc?.name || 'Member',
+            memberPhone: assignedAcc?.phone || '',
+            adminId: actorId,
+            adminName: actorName,
+            productName: productNameVal,
+            productLink: productLinkVal,
+            modifiedFields: modFields,
+            previousValues: prevVals,
+            updatedValues: nextVals,
+            updatedAt: updatedAtIso,
+            memberOrderUrl: taskUrlVal,
+          });
+          const notifActivity = {
+            action: sentRes.sent
+              ? 'ORDER_UPDATE_NOTIFIED'
+              : sentRes.duplicate
+                ? 'ORDER_UPDATE_NOTIFICATION_DEDUPED'
+                : 'ORDER_UPDATE_NOTIFICATION_FAILED',
+            status: updatedOrder.status,
+            actorId,
+            actorName,
+            actorRole,
+            note: sentRes.sent
+              ? `WhatsApp update notification sent to ${recipientFallbackName} (${modFields.join(', ')})`
+              : sentRes.error || 'Update notification could not be delivered.',
+            timestamp: new Date().toISOString(),
+          };
+          if (isDbConnected()) {
+            await MemberOrder.updateOne({ _id: updatedOrder._id }, { $push: { activityLog: notifActivity } });
+          } else {
+            memberStore.updateOrder(updatedOrder._id, (ord: MemberOrderData) => ({
+              ...ord,
+              activityLog: [...(ord.activityLog || []), notifActivity],
+            }));
+          }
+        },
+      });
+      notificationResult = {
+        triggered: true,
+        sent: false,
+        duplicate: q.duplicate,
+        status: q.duplicate ? 'queued' : 'queued',
+        channel: 'none',
+        messagePreview: '',
       };
-      if (isDbConnected()) {
-        await MemberOrder.updateOne({ _id: updatedOrder._id }, { $push: { activityLog: notifActivity } });
-      } else {
-        memberStore.updateOrder(updatedOrder._id, (ord: MemberOrderData) => ({
-          ...ord,
-          activityLog: [...(ord.activityLog || []), notifActivity],
-        }));
-      }
     }
 
     return res.json({
@@ -3091,29 +3207,47 @@ router.put('/:id/submission', requireDashboardRoles('admin', 'staff', 'member'),
       }
     );
 
-    // Notify Main Admin via WhatsApp when a member/staff updates their submission (respects admin toggle)
+    // Notify Main Admin via WhatsApp in background when a member/staff updates their submission (respects admin toggle)
     let notificationResult: any = null;
     if (result.notifyAdmin) {
-      try {
-        const s = await getLiveMemberSettings();
-        if (s.notifyOnTaskResponseUpdated !== false) {
-          notificationResult = await notifyAdminOnTaskResponseUpdated({
-            orderId: String(updatedOrder._id),
-            orderCode: String(updatedOrder.orderCode),
-            editVersion: result.editVersion!,
-            employeeId: actorId,
-            employeeName: actorName,
-            employeeEmail: String(req.user?.email || ''),
-            modifiedFields: result.modifiedFields,
-            previousValues: result.previousValues,
-            updatedValues: result.updatedValues,
-            updatedAt: result.updatedAt || new Date().toISOString(),
-            taskUrl: buildPublicMemberOrderUrl(req, String(updatedOrder.orderCode)),
-          });
-        }
-      } catch (notifErr) {
-        console.warn('[MemberActivityWhatsApp] Task response updated notification error:', notifErr);
-      }
+      const updOrderId = String(updatedOrder._id);
+      const updOrderCode = String(updatedOrder.orderCode);
+      const updVer = result.editVersion!;
+      const updEmail = String(req.user?.email || '');
+      const updFields = [...result.modifiedFields];
+      const updPrev = result.previousValues;
+      const updNext = result.updatedValues;
+      const updAt = result.updatedAt || new Date().toISOString();
+      const updTaskUrl = buildPublicMemberOrderUrl(req, updOrderCode);
+
+      const q = enqueueWhatsAppJob({
+        key: `mact_upd_${updOrderId}_${actorId}_v${updVer}`,
+        label: `task-response-updated:${updOrderCode}:v${updVer}`,
+        run: async () => {
+          const s = await getLiveMemberSettings();
+          if (s.notifyOnTaskResponseUpdated !== false) {
+            await notifyAdminOnTaskResponseUpdated({
+              orderId: updOrderId,
+              orderCode: updOrderCode,
+              editVersion: updVer,
+              employeeId: actorId,
+              employeeName: actorName,
+              employeeEmail: updEmail,
+              modifiedFields: updFields,
+              previousValues: updPrev,
+              updatedValues: updNext,
+              updatedAt: updAt,
+              taskUrl: updTaskUrl,
+            });
+          }
+        },
+      });
+      notificationResult = {
+        triggered: true,
+        sent: false,
+        duplicate: q.duplicate,
+        status: 'queued',
+      };
     }
 
     return res.json({
@@ -3442,24 +3576,31 @@ router.post('/:id/mark-sold', requireDashboardRoles('admin'), requireMembersFina
       memberId: assigneeId,
     });
 
-    // MESSAGE A — Automatic Commission WhatsApp notification (non-blocking; failure never rolls back sale or reward)
-    let whatsappNotification: MemberFinancialWhatsAppResult | undefined;
-    try {
-      whatsappNotification = await notifyMemberCommissionCredited({
-        transactionId: `COM-${updated.orderCode || String(updated._id)}`,
-        orderNumber: updated.orderCode,
-        memberId: assigneeId,
-        memberName: assigneeName,
-        memberPhone: assigneePhone,
-        amount: rewardAmount,
-        currency: 'IQD',
-        newBalance: updatedFinance.availableBalance,
-        date: nowIso,
-        triggeredBy: actorName,
-      });
-    } catch (waErr) {
-      console.error('[MemberFinanceWhatsApp] Non-blocking mark-sold notification error:', waErr);
-    }
+    // MESSAGE A — Automatic Commission WhatsApp notification (queued in background; failure never rolls back sale or reward)
+    const saleTxId = `COM-${updated.orderCode || String(updated._id)}`;
+    const saleQueued = enqueueWhatsAppJob({
+      key: `mfin_com_${saleTxId}_${assigneeId}`,
+      label: `commission-sold:${updated.orderCode}`,
+      run: () =>
+        notifyMemberCommissionCredited({
+          transactionId: saleTxId,
+          orderNumber: updated.orderCode,
+          memberId: assigneeId,
+          memberName: assigneeName,
+          memberPhone: assigneePhone,
+          amount: rewardAmount,
+          currency: 'IQD',
+          newBalance: updatedFinance.availableBalance,
+          date: nowIso,
+          triggeredBy: actorName,
+        }),
+    });
+    const whatsappNotification: any = {
+      triggered: true,
+      messageType: 'COMMISSION',
+      status: saleQueued.duplicate ? 'duplicate' : 'queued',
+      eventKey: `mfin_com_${saleTxId}`,
+    };
 
     return res.json({
       ...updated,
@@ -3621,28 +3762,37 @@ router.post('/:id/complete', requireDashboardRoles('admin'), async (req: AuthReq
     // MESSAGE A — Commission Added After Successful Sale (ONLY when commission was newly credited)
     let whatsappNotification: MemberFinancialWhatsAppResult | undefined;
     if (rewardCreated && creditedUserId) {
-      try {
-        const [creditedAccount, allRewards, allTransactions] = await Promise.all([
-          findDashboardAccountById(creditedUserId),
-          fetchAllRewards(),
-          fetchAllTransactions(),
-        ]);
-        const updatedFinance = computeMemberFinancialSummary(creditedUserId, allRewards, allTransactions);
-        whatsappNotification = await notifyMemberCommissionCredited({
-          transactionId: `COM-${updated.orderCode || String(updated._id)}`,
-          orderNumber: updated.orderCode,
-          memberId: creditedUserId,
-          memberName: creditedAccount?.name || updated.acceptedByName || updated.assignedMemberName || 'Member',
-          memberPhone: creditedAccount?.phone || '',
-          amount: rewardAmount,
-          currency: 'IQD',
-          newBalance: updatedFinance.availableBalance,
-          date: nowIso,
-          triggeredBy: actorName,
-        });
-      } catch (waErr) {
-        console.error('[MemberFinanceWhatsApp] Non-blocking commission notification error:', waErr);
-      }
+      const compTxId = `COM-${updated.orderCode || String(updated._id)}`;
+      const compQueued = enqueueWhatsAppJob({
+        key: `mfin_com_${compTxId}_${creditedUserId}`,
+        label: `commission-complete:${updated.orderCode}`,
+        run: async () => {
+          const [creditedAccount, allRewards, allTransactions] = await Promise.all([
+            findDashboardAccountById(creditedUserId),
+            fetchAllRewards(),
+            fetchAllTransactions(),
+          ]);
+          const updatedFinance = computeMemberFinancialSummary(creditedUserId, allRewards, allTransactions);
+          await notifyMemberCommissionCredited({
+            transactionId: compTxId,
+            orderNumber: updated.orderCode,
+            memberId: creditedUserId,
+            memberName: creditedAccount?.name || updated.acceptedByName || updated.assignedMemberName || 'Member',
+            memberPhone: creditedAccount?.phone || '',
+            amount: rewardAmount,
+            currency: 'IQD',
+            newBalance: updatedFinance.availableBalance,
+            date: nowIso,
+            triggeredBy: actorName,
+          });
+        },
+      });
+      whatsappNotification = {
+        triggered: true,
+        messageType: 'COMMISSION',
+        status: compQueued.duplicate ? 'duplicate' : 'queued',
+        eventKey: `mfin_com_${compTxId}`,
+      } as any;
     }
 
     return res.json({
@@ -3747,10 +3897,14 @@ router.post('/:id/cancel', requireDashboardRoles('admin', 'staff'), async (req: 
   }
 });
 
-// GET /api/member-orders/:id/reminders - Reminder eligibility, preview, cooldown, and notification history (Admin & Staff)
-router.get('/:id/reminders', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+// GET /api/member-orders/:id/reminders - Reminder eligibility, preview, cooldown, and notification history
+// STRICT: Main Admin OR Administrative Staff ('admin_staff') with explicit 'members.sendReminders' permission ONLY.
+router.get('/:id/reminders', requireMemberReminderAccess, async (req: AuthRequest, res: Response) => {
   try {
     const rawId = String(req.params.id || '').trim();
+    const actorId = String(req.user?.id || '');
+    const actorName = String(req.user?.name || req.user?.email || 'Order Center Admin');
+    const actorRole = getEffectiveRole(req.user);
     const order: any = await loadOrderByIdOrCode(rawId);
     if (!order) {
       return res.status(404).json({ message: 'Member order not found.' });
@@ -3758,9 +3912,13 @@ router.get('/:id/reminders', requireDashboardRoles('admin', 'staff'), async (req
 
     const settings = await getLiveMemberSettings();
     const cooldownMinutes = normalizeCooldownMinutes(settings.reminderCooldownMinutes);
-    const eligible = isOrderEligibleForReminder(order);
     const ownerId = String(order.acceptedById || order.assignedMemberId || '');
     const ownerAcc = ownerId ? await findDashboardAccountById(ownerId) : null;
+    const ownerRole = String(ownerAcc?.role || '').toLowerCase();
+    const validRecipientRole = ownerRole === 'member' || ownerRole === 'staff';
+    const isSelf = Boolean(ownerId && actorId && ownerId === actorId);
+    const eligible = isOrderEligibleForReminder(order) && Boolean(ownerAcc) && validRecipientRole && !isSelf;
+
     const memberName = String(order.acceptedByName || order.assignedMemberName || ownerAcc?.name || 'Member');
     const rawPhone = String(ownerAcc?.phone || '');
     const phoneCheck = formatMemberWhatsAppPhone(rawPhone);
@@ -3776,14 +3934,20 @@ router.get('/:id/reminders', requireDashboardRoles('admin', 'staff'), async (req
       specifications: String(order.specifications || ''),
       quantity: Number(order.quantity || 1),
       productLink: String(order.link || ''),
+      currentStatus: String(order.status || 'Pending'),
+      senderName: actorName,
       taskUrl,
       assignedAt,
       elapsedTime,
       instructions: String(order.note || ''),
     });
 
-    const history = await getOrderNotificationHistory(String(order._id), String(order.orderCode));
-    const reminderLogs = history.filter((l) => (l.notificationType || '') === 'task_reminder');
+    const allHistory = await getOrderNotificationHistory(String(order._id), String(order.orderCode));
+    const history =
+      actorRole === 'admin'
+        ? allHistory
+        : allHistory.filter((l) => (l.notificationType || '') === 'task_reminder');
+    const reminderLogs = allHistory.filter((l) => (l.notificationType || '') === 'task_reminder');
     const sentReminders = reminderLogs.filter((l) => l.status === 'sent' || l.status === 'delivered');
     const lastReminder = sentReminders[0] || reminderLogs[0] || null;
 
@@ -3809,6 +3973,7 @@ router.get('/:id/reminders', requireDashboardRoles('admin', 'staff'), async (req
       },
       productName: String(order.productName || ''),
       quantity: Number(order.quantity || 1),
+      currentStatus: String(order.status || 'Pending'),
       assignedAt,
       elapsedTime,
       taskUrl,
@@ -3826,12 +3991,14 @@ router.get('/:id/reminders', requireDashboardRoles('admin', 'staff'), async (req
   }
 });
 
-// POST /api/member-orders/:id/send-reminder - Manually send WhatsApp task reminder (Admin & Staff)
-router.post('/:id/send-reminder', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+// POST /api/member-orders/:id/send-reminder - Manually send WhatsApp task reminder TO THE ASSIGNED MEMBER ONLY.
+// STRICT: Main Admin OR Administrative Staff ('admin_staff') with explicit 'members.sendReminders' permission ONLY.
+// Members, Procurement Staff, and unauthorized users are ALWAYS blocked (403).
+router.post('/:id/send-reminder', requireMemberReminderAccess, async (req: AuthRequest, res: Response) => {
   try {
     const rawId = String(req.params.id || '').trim();
     const actorId = String(req.user?.id || '');
-    const actorName = String(req.user?.name || req.user?.email || 'Admin');
+    const actorName = String(req.user?.name || req.user?.email || 'Order Center Admin');
     const actorRole = getEffectiveRole(req.user);
     const customMessage = String(req.body?.customMessage || '').trim().slice(0, 800);
     const clientRequestId = String(req.body?.clientRequestId || '').trim();
@@ -3846,10 +4013,22 @@ router.post('/:id/send-reminder', requireDashboardRoles('admin', 'staff'), async
       });
     }
 
+    // Recipient is ALWAYS resolved strictly from the database order assignment — never from request body or current user.
     const ownerId = String(order.acceptedById || order.assignedMemberId || '');
     const ownerAcc = ownerId ? await findDashboardAccountById(ownerId) : null;
     if (!ownerId || !ownerAcc) {
       return res.status(400).json({ message: 'Responsible member account could not be found.' });
+    }
+    const ownerRole = String(ownerAcc.role || '').toLowerCase();
+    if (ownerRole !== 'member' && ownerRole !== 'staff') {
+      return res.status(400).json({
+        message: 'Task reminders can only be sent to an assigned Member account, never to Admin or Administrative Staff.',
+      });
+    }
+    if (ownerId === actorId) {
+      return res.status(400).json({
+        message: 'You cannot send a pending-order reminder to yourself.',
+      });
     }
 
     const settings = await getLiveMemberSettings();
@@ -3885,6 +4064,8 @@ router.post('/:id/send-reminder', requireDashboardRoles('admin', 'staff'), async
       specifications: String(order.specifications || ''),
       quantity: Number(order.quantity || 1),
       productLink: String(order.link || ''),
+      currentStatus: String(order.status || 'Pending'),
+      senderName: actorName,
       taskUrl,
       assignedAt,
       elapsedTime,
@@ -3900,6 +4081,7 @@ router.post('/:id/send-reminder', requireDashboardRoles('admin', 'staff'), async
       memberPhone: ownerAcc.phone || '',
       adminId: actorId,
       adminName: actorName,
+      senderRole: actorRole,
       messageText,
       clientRequestId,
     });
@@ -3955,18 +4137,27 @@ router.post('/:id/send-reminder', requireDashboardRoles('admin', 'staff'), async
   }
 });
 
-// POST /api/member-orders/:id/notifications/:eventKey/retry - Retry failed notification (Admin & Staff)
-router.post('/:id/notifications/:eventKey/retry', requireDashboardRoles('admin', 'staff'), async (req: AuthRequest, res: Response) => {
+// POST /api/member-orders/:id/notifications/:eventKey/retry - Retry failed notification
+// STRICT: Main Admin OR Administrative Staff ('admin_staff') with explicit 'members.sendReminders' (task_reminder logs only).
+router.post('/:id/notifications/:eventKey/retry', requireMemberReminderAccess, async (req: AuthRequest, res: Response) => {
   try {
     const rawId = String(req.params.id || '').trim();
     const eventKey = String(req.params.eventKey || '').trim();
     const actorId = String(req.user?.id || '');
-    const actorName = String(req.user?.name || req.user?.email || 'Admin');
+    const actorName = String(req.user?.name || req.user?.email || 'Order Center Admin');
     const actorRole = getEffectiveRole(req.user);
 
     const order: any = await loadOrderByIdOrCode(rawId);
     if (!order) {
       return res.status(404).json({ message: 'Member order not found.' });
+    }
+
+    if (actorRole === 'admin_staff') {
+      const orderLogs = await getOrderNotificationHistory(String(order._id), String(order.orderCode));
+      const targetLog = orderLogs.find((l) => l.eventKey === eventKey);
+      if (!targetLog || (targetLog.notificationType || '') !== 'task_reminder') {
+        return res.status(403).json({ message: 'Administrative Staff may only retry manual Member Order reminders.' });
+      }
     }
 
     const result = await retryMemberOrderNotification({
@@ -3975,6 +4166,7 @@ router.post('/:id/notifications/:eventKey/retry', requireDashboardRoles('admin',
       orderCode: String(order.orderCode),
       adminId: actorId,
       adminName: actorName,
+      senderRole: actorRole,
     });
     if (!result) {
       return res.status(404).json({ message: 'Notification log entry not found.' });
@@ -4120,24 +4312,36 @@ router.post('/:id/voice-notes', requireDashboardRoles('admin', 'staff'), rawAudi
       }
     );
 
-    // Notify assigned/accepting member via existing WhatsApp integration (unless batch-uploading during brand-new creation)
+    // Notify assigned/accepting member in background via existing WhatsApp integration (unless batch-uploading during brand-new creation)
     const assignedId = String(order.acceptedById || order.assignedMemberId || '');
     let notification: any = null;
     if (!silent && assignedId && order.status !== 'Completed' && order.status !== 'Cancelled') {
-      const assignedAcc = await findDashboardAccountById(assignedId);
-      notification = await notifyAssignedMemberOnVoiceInstructionsUpdated({
-        orderId: String(order._id),
-        orderCode: String(order.orderCode),
-        voiceNoteId: noteId,
-        action: 'added',
-        memberId: assignedId,
-        memberName: order.acceptedByName || order.assignedMemberName || assignedAcc?.name || 'Member',
-        memberPhone: assignedAcc?.phone || '',
-        adminId: actorId,
-        adminName: actorName,
-        productName: String(order.productName || ''),
-        taskUrl: buildDirectMemberOrderTaskUrl(req, String(order._id)),
+      const vOrderId = String(order._id);
+      const vOrderCode = String(order.orderCode);
+      const vName = order.acceptedByName || order.assignedMemberName || '';
+      const vProduct = String(order.productName || '');
+      const vUrl = buildDirectMemberOrderTaskUrl(req, vOrderId);
+      const q = enqueueWhatsAppJob({
+        key: `mvoice_${vOrderId}_${noteId}_added`,
+        label: `voice-added:${vOrderCode}:${noteId}`,
+        run: async () => {
+          const assignedAcc = await findDashboardAccountById(assignedId);
+          await notifyAssignedMemberOnVoiceInstructionsUpdated({
+            orderId: vOrderId,
+            orderCode: vOrderCode,
+            voiceNoteId: noteId,
+            action: 'added',
+            memberId: assignedId,
+            memberName: vName || assignedAcc?.name || 'Member',
+            memberPhone: assignedAcc?.phone || '',
+            adminId: actorId,
+            adminName: actorName,
+            productName: vProduct,
+            taskUrl: vUrl,
+          });
+        },
       });
+      notification = { triggered: true, sent: false, duplicate: q.duplicate, status: 'queued' };
     }
 
     return res.status(201).json({
@@ -4247,20 +4451,32 @@ router.put('/:id/voice-notes/:noteId', requireDashboardRoles('admin', 'staff'), 
     const assignedId = String(order.acceptedById || order.assignedMemberId || '');
     let notification: any = null;
     if (assignedId && order.status !== 'Completed' && order.status !== 'Cancelled') {
-      const assignedAcc = await findDashboardAccountById(assignedId);
-      notification = await notifyAssignedMemberOnVoiceInstructionsUpdated({
-        orderId: String(order._id),
-        orderCode: String(order.orderCode),
-        voiceNoteId: noteId,
-        action: 'replaced',
-        memberId: assignedId,
-        memberName: order.acceptedByName || order.assignedMemberName || assignedAcc?.name || 'Member',
-        memberPhone: assignedAcc?.phone || '',
-        adminId: actorId,
-        adminName: actorName,
-        productName: String(order.productName || ''),
-        taskUrl: buildDirectMemberOrderTaskUrl(req, String(order._id)),
+      const vOrderId = String(order._id);
+      const vOrderCode = String(order.orderCode);
+      const vName = order.acceptedByName || order.assignedMemberName || '';
+      const vProduct = String(order.productName || '');
+      const vUrl = buildDirectMemberOrderTaskUrl(req, vOrderId);
+      const q = enqueueWhatsAppJob({
+        key: `mvoice_${vOrderId}_${noteId}_replaced`,
+        label: `voice-replaced:${vOrderCode}:${noteId}`,
+        run: async () => {
+          const assignedAcc = await findDashboardAccountById(assignedId);
+          await notifyAssignedMemberOnVoiceInstructionsUpdated({
+            orderId: vOrderId,
+            orderCode: vOrderCode,
+            voiceNoteId: noteId,
+            action: 'replaced',
+            memberId: assignedId,
+            memberName: vName || assignedAcc?.name || 'Member',
+            memberPhone: assignedAcc?.phone || '',
+            adminId: actorId,
+            adminName: actorName,
+            productName: vProduct,
+            taskUrl: vUrl,
+          });
+        },
       });
+      notification = { triggered: true, sent: false, duplicate: q.duplicate, status: 'queued' };
     }
 
     return res.json({
@@ -4329,20 +4545,32 @@ router.delete('/:id/voice-notes/:noteId', requireDashboardRoles('admin', 'staff'
     const assignedId = String(order.acceptedById || order.assignedMemberId || '');
     let notification: any = null;
     if (assignedId && order.status !== 'Completed' && order.status !== 'Cancelled') {
-      const assignedAcc = await findDashboardAccountById(assignedId);
-      notification = await notifyAssignedMemberOnVoiceInstructionsUpdated({
-        orderId: String(order._id),
-        orderCode: String(order.orderCode),
-        voiceNoteId: noteId,
-        action: 'removed',
-        memberId: assignedId,
-        memberName: order.acceptedByName || order.assignedMemberName || assignedAcc?.name || 'Member',
-        memberPhone: assignedAcc?.phone || '',
-        adminId: actorId,
-        adminName: actorName,
-        productName: String(order.productName || ''),
-        taskUrl: buildDirectMemberOrderTaskUrl(req, String(order._id)),
+      const vOrderId = String(order._id);
+      const vOrderCode = String(order.orderCode);
+      const vName = order.acceptedByName || order.assignedMemberName || '';
+      const vProduct = String(order.productName || '');
+      const vUrl = buildDirectMemberOrderTaskUrl(req, vOrderId);
+      const q = enqueueWhatsAppJob({
+        key: `mvoice_${vOrderId}_${noteId}_removed`,
+        label: `voice-removed:${vOrderCode}:${noteId}`,
+        run: async () => {
+          const assignedAcc = await findDashboardAccountById(assignedId);
+          await notifyAssignedMemberOnVoiceInstructionsUpdated({
+            orderId: vOrderId,
+            orderCode: vOrderCode,
+            voiceNoteId: noteId,
+            action: 'removed',
+            memberId: assignedId,
+            memberName: vName || assignedAcc?.name || 'Member',
+            memberPhone: assignedAcc?.phone || '',
+            adminId: actorId,
+            adminName: actorName,
+            productName: vProduct,
+            taskUrl: vUrl,
+          });
+        },
       });
+      notification = { triggered: true, sent: false, duplicate: q.duplicate, status: 'queued' };
     }
 
     return res.json({
@@ -4417,8 +4645,8 @@ router.get('/:id/voice-notes/:noteId/audio', requireDashboardRoles('admin', 'sta
   }
 });
 
-// 3B. GET /api/member-orders/:id - Dedicated Member Order Details (RBAC scoped; NEVER auto-marks reviewed!)
-router.get('/:id', requireDashboardRoles('admin', 'staff', 'member'), async (req: AuthRequest, res: Response) => {
+// 3B. GET /api/member-orders/:id - Dedicated Member Order Details (RBAC scoped; read-only allowed for authorized admin_staff)
+router.get('/:id', requireMemberOrdersReadAccess, async (req: AuthRequest, res: Response) => {
   try {
     const role = getEffectiveRole(req.user);
     const userId = String(req.user?.id || '');

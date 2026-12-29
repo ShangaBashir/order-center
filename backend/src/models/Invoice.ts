@@ -178,6 +178,8 @@ const invoicePaymentEntrySchema = new mongoose.Schema(
     amountIqd: { type: Number, required: true, min: 0, default: 0 },
     exchangeRate: { type: Number, required: true, min: 1, default: 1500 },
     paidAt: { type: String, required: true, trim: true },
+    paymentMethod: { type: String, default: '', trim: true },
+    recordedBy: { type: String, default: '', trim: true },
     adminNote: { type: String, default: '', trim: true },
   },
   { _id: false }

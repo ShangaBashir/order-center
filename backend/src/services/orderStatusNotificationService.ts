@@ -17,6 +17,11 @@ import {
   isWhatsAppCloudConfigured,
 } from './whatsappCloudService';
 import {
+  KURDISH_COMPANY_NAME,
+  formatKurdishDateTime,
+  formatKurdishOrderStatus,
+} from '../utils/kurdishWhatsApp';
+import {
   getLinkedWhatsAppStatus,
   isLinkedWhatsAppConnected,
   sendTextMessageViaLinkedWhatsApp,
@@ -69,51 +74,47 @@ export function isSupportedNotificationStatus(status: string): status is Support
 }
 
 export function formatOrderStatusUpdateDate(raw?: string | Date): string {
-  const d = raw instanceof Date ? raw : raw ? new Date(raw) : new Date();
-  const safeDate = isNaN(d.getTime()) ? new Date() : d;
-  try {
-    const datePart = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Baghdad',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(safeDate);
-    const timePart = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Asia/Baghdad',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    }).format(safeDate);
-    return `${datePart} - ${timePart}`;
-  } catch {
-    return safeDate.toISOString().replace('T', ' ').slice(0, 16);
-  }
+  return formatKurdishDateTime(raw).dateTime;
 }
 
 export function buildOrderStatusWhatsAppMessage(params: {
   orderNumber: string;
   newStatus: SupportedOrderNotificationStatus;
   updatedAt?: string | Date;
+  customerName?: string;
 }): string {
   const orderNumber = String(params.orderNumber || '').trim();
-  const kuLabel = STATUS_KURDISH_LABELS[params.newStatus];
-  const displayStatus = kuLabel ? `${kuLabel} (${params.newStatus})` : params.newStatus;
+  const kuStatus = STATUS_KURDISH_LABELS[params.newStatus] || formatKurdishOrderStatus(params.newStatus);
   const formattedDate = formatOrderStatusUpdateDate(params.updatedAt);
+  const greetingName = String(params.customerName || '').trim();
+  const greetingLine = greetingName ? `بەڕێز ${greetingName}` : 'بەڕێز کڕیاری خۆشەویست';
+
+  if (params.newStatus === 'Arrived') {
+    return [
+      `📦 *${KURDISH_COMPANY_NAME} | گەیشتنی کاڵا*`,
+      '',
+      greetingLine,
+      '',
+      `کاڵاکەی داواکاریی ژمارە ${orderNumber} گەیشتووە.`,
+      '',
+      `📅 بەروار: ${formattedDate}`,
+      '',
+      'سوپاس بۆ متمانەتان.',
+    ].join('\n');
+  }
 
   return [
-    '*📦 Order Center | نوێترین زانیاری ئۆردەرەکەت*',
+    `📦 *${KURDISH_COMPANY_NAME} | نوێکردنەوەی دۆخی داواکاری*`,
     '',
-    'بەڕێز کڕیاری خۆشەویست،',
+    greetingLine,
     '',
-    'ئاگادارت دەکەینەوە کە دۆخی ئۆردەرەکەت نوێ کرایەوە.',
+    'ئاگادارتان دەکەینەوە کە دۆخی داواکارییەکەتان نوێ کرایەوە.',
     '',
-    `📋 ژمارەی ئۆردەر: ${orderNumber}`,
-    '',
-    `📍 دۆخی نوێ: ${displayStatus}`,
-    '',
+    `📋 ژمارەی داواکاری: ${orderNumber}`,
+    `📍 دۆخی نوێ: ${kuStatus}`,
     `📅 بەرواری نوێکردنەوە: ${formattedDate}`,
     '',
-    'سوپاس بۆ متمانەت بە Order Center.',
+    'سوپاس بۆ متمانەتان.',
   ].join('\n');
 }
 
@@ -276,11 +277,22 @@ async function resolveCustomerForOrder(order: any): Promise<any | null> {
   const ordEmail = String(order?.email || '').trim().toLowerCase();
   if (ordPhoneKey.length < 7 && !ordEmail) return null;
 
-  const allCustomers: any[] = isDbConnected()
-    ? await Customer.find().lean()
-    : memoryStore.getAllCustomers();
+  let candidateCustomers: any[] = [];
+  if (isDbConnected()) {
+    const orClauses: any[] = [];
+    if (ordEmail) {
+      orClauses.push({ email: new RegExp(`^${escapeRegex(ordEmail)}$`, 'i') });
+    }
+    if (ordPhoneKey.length >= 7) {
+      const tailRegex = new RegExp(`${escapeRegex(ordPhoneKey.slice(-7))}\\D*$`);
+      orClauses.push({ phone: tailRegex }, { secondaryPhone: tailRegex });
+    }
+    candidateCustomers = orClauses.length > 0 ? await Customer.find({ $or: orClauses }).limit(10).lean() : [];
+  } else {
+    candidateCustomers = memoryStore.getAllCustomers();
+  }
 
-  const matches = allCustomers.filter((c: any) => {
+  const matches = candidateCustomers.filter((c: any) => {
     const custPhones = [c.phone, c.secondaryPhone].map(phoneKey).filter((p) => p.length >= 7);
     const custEmail = String(c.email || '').trim().toLowerCase();
     return (
@@ -554,6 +566,7 @@ export async function notifyCustomerOnOrderStatusChange(params: {
         orderNumber: orderId,
         newStatus: nextNorm,
         updatedAt: statusUpdatedAtIso,
+        customerName: String(customer.name || order.customerName || ''),
       });
 
       let channel: OrderNotificationChannel = 'none';

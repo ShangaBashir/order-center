@@ -25,6 +25,7 @@ export interface IMemberOrderWhatsAppLog {
   messageContent?: string;
   adminId?: string;
   adminName?: string;
+  senderRole?: string;
   failureReason?: string;
   retryCount?: number;
   whatsappMessageId: string;
@@ -61,6 +62,7 @@ const memberOrderWhatsAppLogSchema = new mongoose.Schema(
     messageContent: { type: String, default: '' },
     adminId: { type: String, default: '' },
     adminName: { type: String, default: '' },
+    senderRole: { type: String, default: '' },
     failureReason: { type: String, default: '' },
     retryCount: { type: Number, default: 0 },
     whatsappMessageId: { type: String, default: '' },
