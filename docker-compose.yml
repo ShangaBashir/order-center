@@ -39,6 +39,11 @@ services:
       WHATSAPP_INVOICE_TEMPLATE_NAME: ${WHATSAPP_INVOICE_TEMPLATE_NAME:-}
       WHATSAPP_INVOICE_TEMPLATE_LANG: ${WHATSAPP_INVOICE_TEMPLATE_LANG:-en_US}
       WHATSAPP_USE_TEMPLATE_FIRST: ${WHATSAPP_USE_TEMPLATE_FIRST:-true}
+    volumes:
+      # Files the backend saves (WhatsApp link, voice notes, invoice PDFs, stamp/signature), kept outside the container so a redeploy never deletes them
+      - ./.runtime/backend-data:/app/data
+      - ./.runtime/backend-uploads:/app/uploads
+      - ./.runtime/backend-private:/app/private_assets
     depends_on:
       db:
         condition: service_healthy
